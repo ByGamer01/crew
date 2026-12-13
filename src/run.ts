@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Store, type UsageTotals } from './db.ts';
+import { Store, type RunMode, type UsageTotals } from './db.ts';
 import { parseDirectives } from './protocol.ts';
 import type { MemberConfig, RunOptions } from './config.ts';
 import { peerPrompt, renderBoard, renderInbox } from './prompt.ts';
@@ -65,7 +65,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   mkdirSync(turnsDir, { recursive: true });
 
   const store = new Store(join(repo, '.crew', 'crew.db'));
-  store.createRun(runId, goal);
+  store.createRun(runId, goal, options.mode ?? 'work');
 
   for (const m of config.members) {
     store.addMember(runId, { name: m.name, provider: m.provider, model: m.model ?? null, role: m.role ?? null });
@@ -91,11 +91,41 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   const sessions = new Map<string, string>();
   /** The last recap each member saw, so a round does not repeat what it already read. */
   const seenRecap = new Map<string, Map<string, string>>();
+  /** What each member's last call cost, to price the next one before starting it. */
+  const lastCost = new Map<string, number>();
+  /** The mode each member was last prompted with, to announce switches in the next prompt. */
+  const lastModeSent = new Map<string, RunMode>();
   let spentUsd = 0;
   let budgetHit = false;
   let rounds = 0;
 
   const overBudget = () => budgetUsd !== null && spentUsd >= budgetUsd;
+
+  const noteBudgetHit = () => {
+    if (budgetHit) return;
+    budgetHit = true;
+    warn(`budget of $${budgetUsd?.toFixed(2)} reached; no new calls`);
+  };
+
+  /**
+   * A cap checked after the call is a cap you have already broken: a member
+   * that cost $1.30 five times over a $5 budget stops at $6.50. So the next
+   * call is priced with what that member's last call cost, and a call expected
+   * to cross the line never starts. The first call has no history to price, so
+   * it always runs.
+   */
+  const wouldOverspend = (member: MemberConfig) => {
+    if (budgetUsd === null) return false;
+    const expected = lastCost.get(member.name);
+    if (expected === undefined) {
+      if (spentUsd < budgetUsd) return false;
+      noteBudgetHit();
+      return true;
+    }
+    if (spentUsd + expected <= budgetUsd) return false;
+    noteBudgetHit();
+    return true;
+  };
 
   const recap = () => {
     const last = store.lastSummaries(runId);
@@ -123,6 +153,11 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const tree = treeFor(member);
     // A resumed session already carries the rules; repeating them is paid input.
     const resumes = sessions.has(member.name) && getProvider(member.provider)?.resumable === true;
+    // The mode is read fresh every round: the human can switch it live (crew
+    // mode, the app) and the next prompt in the same conversation picks it up.
+    const mode = (store.getRun(runId)?.mode ?? 'work') as RunMode;
+    const modeChanged = lastModeSent.get(member.name) !== undefined && lastModeSent.get(member.name) !== mode;
+    lastModeSent.set(member.name, mode);
     return {
       unread,
       others,
@@ -138,6 +173,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         others,
         worktree: tree ? { branch: tree.branch, path: tree.path } : undefined,
         rules: !resumes,
+        mode,
+        modeChanged,
       }),
     };
   };
@@ -184,13 +221,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     if (call.session) sessions.set(member.name, call.session);
     if (call.usage) {
       store.recordUsage(runId, member.name, call.usage);
-      spentUsd += call.usage.costUsd ?? 0;
+      if (call.usage.costUsd !== null) {
+        spentUsd += call.usage.costUsd;
+        lastCost.set(member.name, call.usage.costUsd);
+      }
       step(member.name, dim(describeUsage(call.usage)));
     }
-    if (overBudget() && !budgetHit) {
-      budgetHit = true;
-      warn(`budget of $${budgetUsd?.toFixed(2)} reached; no new calls`);
-    }
+    if (overBudget()) noteBudgetHit();
     saveTurn(member.name, round, prompt, call);
     const said = parseDirectives(call.text);
     const summary = [...said].reverse().find((d) => d.kind === 'done');
@@ -254,6 +291,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   // Round 0: everybody reads the repo and writes the work on the board.
   await Promise.allSettled(
     config.members.map(async (member) => {
+      if (wouldOverspend(member)) return;
       const built = promptFor(member, 0);
       const call = await takeTurn(member, 0, built.prompt, built.others);
       apply(member, call.text);
@@ -289,7 +327,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     await Promise.allSettled(
       active.map(async (member) => {
         // The budget can run out between two peers of the same round.
-        if (overBudget()) return;
+        if (overBudget() || wouldOverspend(member)) return;
         const built = promptFor(member, round);
         const call = await takeTurn(member, round, built.prompt, built.others);
         store.markRead(built.unread.map((m) => m.id));

@@ -10,6 +10,13 @@ export type MemberRow = {
   role: string | null;
 };
 
+/**
+ * What the peers are asked to do: `plan` analyses and debates (nobody claims,
+ * nobody edits), `work` claims and executes. The human switches freely; the
+ * next round picks the new mode up in the same peer conversations.
+ */
+export type RunMode = 'plan' | 'work';
+
 export type TaskRow = {
   id: number;
   title: string;
@@ -28,7 +35,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 create table if not exists runs (
@@ -37,7 +44,8 @@ create table if not exists runs (
   status text not null default 'running',
   started_at text not null,
   ended_at text,
-  report text
+  report text,
+  mode text not null default 'work'
 );
 create table if not exists members (
   run_id text not null,
@@ -129,6 +137,12 @@ export class Store {
           `.crew/crew.db was written by crew 0.1 (leader and employees). Delete .crew/crew.db and run the team again.`,
         );
       }
+      if (version < SCHEMA_VERSION) {
+        this.db.close();
+        throw new Error(
+          `.crew/crew.db was written by an older crew and its schema is too old. Delete .crew/crew.db (it only holds run history) and run the team again.`,
+        );
+      }
     }
 
     this.db.exec(SCHEMA);
@@ -139,8 +153,13 @@ export class Store {
     this.db.close();
   }
 
-  createRun(id: string, goal: string) {
-    this.db.prepare('insert into runs(id, goal, started_at) values (?, ?, ?)').run(id, goal, now());
+  createRun(id: string, goal: string, mode: RunMode = 'work') {
+    this.db.prepare('insert into runs(id, goal, started_at, mode) values (?, ?, ?, ?)').run(id, goal, now(), mode);
+  }
+
+  /** The run's current mode: `plan` analyses and debates, `work` claims and executes. */
+  setRunMode(id: string, mode: RunMode) {
+    this.db.prepare('update runs set mode = ? where id = ?').run(mode, id);
   }
 
   finishRun(id: string, status: 'done' | 'failed', report?: string) {
@@ -151,19 +170,34 @@ export class Store {
 
   getRun(id: string) {
     return this.db.prepare('select * from runs where id = ?').get(id) as
-      | { id: string; goal: string; status: string; started_at: string; ended_at: string | null; report: string | null }
+      | {
+          id: string;
+          goal: string;
+          status: string;
+          started_at: string;
+          ended_at: string | null;
+          report: string | null;
+          mode: RunMode;
+        }
       | undefined;
   }
 
   listRuns(limit = 30) {
     return this.db
-      .prepare('select id, goal, status, started_at, ended_at from runs order by started_at desc limit ?')
-      .all(limit) as Array<{ id: string; goal: string; status: string; started_at: string; ended_at: string | null }>;
+      .prepare('select id, goal, status, started_at, ended_at, mode from runs order by started_at desc limit ?')
+      .all(limit) as Array<{
+        id: string;
+        goal: string;
+        status: string;
+        started_at: string;
+        ended_at: string | null;
+        mode: RunMode;
+      }>;
   }
 
   latestRun() {
     return this.db.prepare('select * from runs order by started_at desc limit 1').get() as
-      | { id: string; goal: string; status: string; started_at: string }
+      | { id: string; goal: string; status: string; started_at: string; mode: RunMode }
       | undefined;
   }
 

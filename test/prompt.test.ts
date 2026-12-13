@@ -69,3 +69,25 @@ test('the board folds old closed tasks instead of growing forever', () => {
   assert.doesNotMatch(board, /#1 \[done\]/, 'the oldest closed tasks are the ones folded');
   store.close();
 });
+
+test('plan mode asks for proposals and forbids editing', () => {
+  const prompt = peerPrompt({ ...base, round: 0, mode: 'plan' });
+  assert.match(prompt, /PLANNING phase/);
+  assert.match(prompt, /proposals only: in planning nobody owns or executes anything/);
+  assert.match(prompt, /Do NOT claim tasks, close tasks or edit files/);
+  assert.match(prompt, /disagreement is the point of planning/);
+});
+
+test('work mode keeps the claiming instructions', () => {
+  const prompt = peerPrompt({ ...base, mode: 'work' });
+  assert.match(prompt, /task claim <id>/);
+  assert.doesNotMatch(prompt, /PLANNING phase/);
+});
+
+test('a mode switch is announced in the next prompt', () => {
+  const toWork = peerPrompt({ ...base, mode: 'work', modeChanged: true });
+  assert.match(toWork, /switched this run to WORK mode/);
+  const toPlan = peerPrompt({ ...base, mode: 'plan', modeChanged: true });
+  assert.match(toPlan, /switched this run to PLANNING mode/);
+  assert.doesNotMatch(peerPrompt({ ...base, mode: 'work' }), /switched this run/);
+});

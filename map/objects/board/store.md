@@ -16,9 +16,9 @@ One SQLite file in the target repo is the board, the mailbox and the run log at 
 
 ## Shape
 
-- Five tables: `runs` (`src/db.ts:33`), `members` (`src/db.ts:41`), `tasks` (`src/db.ts:50`), `messages` (`src/db.ts:59`), `turns` (`src/db.ts:69`); all `create table if not exists`.
-- `SCHEMA_VERSION = 2`, stamped into `pragma user_version` on every open (`src/db.ts:104`); a db whose `user_version < 2` throws with instructions to delete it (`src/db.ts:94`).
-- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run.
+- Six tables: `runs` (with a `mode` column, `plan` or `work`, `src/db.ts:33`), `members`, `tasks`, `messages`, `turns`, `worktrees`; all `create table if not exists`.
+- `SCHEMA_VERSION = 5`, stamped into `pragma user_version` on every open; a db written by an older `crew` throws with instructions to delete it (v0.1 leader-era, and any pre-mode schema).
+- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live (`src/db.ts`).
 - Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:86`.
 
 Citations: `src/db.ts:30`, `src/db.ts:83`, `src/db.ts:94`

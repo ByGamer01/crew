@@ -149,6 +149,14 @@
   .status-chip.running .dot { background: var(--warning); animation: pulse 1.4s infinite; }
   .status-chip.done .dot { background: var(--ok); }
   .status-chip.failed .dot, .status-chip.offline .dot { background: var(--error); }
+  .mode-chip {
+    flex: none; font: 11px var(--mono); color: var(--muted);
+    background: none; border: 1px solid var(--border-2); border-radius: 999px;
+    padding: 4px 10px; cursor: pointer;
+  }
+  .mode-chip:hover { color: var(--text); border-color: #3a3a3a; }
+  .mode-chip.plan { color: var(--accent-soft); border-color: #22304d; }
+  .mode-chip b { color: inherit; font-weight: 500; }
 
   .split {
     flex: 1; display: grid; min-height: 0;
@@ -313,6 +321,7 @@
     <div class="top">
       <div class="goal placeholder" id="goal-title">no runs yet</div>
       <span class="status-chip" id="status"></span>
+      <button class="mode-chip hidden" id="mode-chip" title="switch between proposing and executing"></button>
     </div>
 
     <div class="split">
@@ -348,6 +357,10 @@
 
     <footer>
       <textarea id="goal" placeholder="What should the crew do? e.g. Make the tests pass and document divide()"></textarea>
+      <select id="mode" title="first phase of the run">
+        <option value="work" selected>Work mode — claim and execute</option>
+        <option value="plan">Plan mode — propose and debate</option>
+      </select>
       <select id="turns" title="rounds">
         <option value="2">2 rounds</option>
         <option value="4" selected>4 rounds</option>
@@ -575,6 +588,17 @@ function render(s) {
     (maxTurns ? `<span style="color:var(--muted)">· round ${maxTurns}</span>` : '') +
     (run && run.ended_at ? `<span style="color:var(--muted)">· ${esc(relTime(run.ended_at))}</span>` : '');
 
+  /* Mode chip: the run's current mode; click to switch live. */
+  const chip = $('mode-chip');
+  const mode = run?.mode || 'work';
+  chip.classList.toggle('hidden', !run);
+  chip.classList.toggle('plan', mode === 'plan');
+  chip.dataset.run = run ? run.id : '';
+  chip.dataset.next = mode === 'plan' ? 'work' : 'plan';
+  chip.innerHTML = mode === 'plan'
+    ? 'mode: <b>plan</b> ⇄ work'
+    : 'mode: <b>work</b> ⇄ plan';
+
   /* Board. */
   const tasks = run?.tasks || [];
   const open = tasks.filter((t) => t.status !== 'done' && !t.assignee);
@@ -649,6 +673,18 @@ $('runs').addEventListener('click', (e) => {
   tick();
 });
 
+/* Switch the run's mode without a new session: same peers, same conversations. */
+$('mode-chip').addEventListener('click', async (e) => {
+  const chip = e.currentTarget;
+  const res = await fetch('/api/mode', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode: chip.dataset.next, run: chip.dataset.run || undefined }),
+  });
+  if (res.ok) tick();
+  else alert(((await res.json().catch(() => ({}))).error) || 'could not switch the mode');
+});
+
 async function startRun() {
   const goal = $('goal').value.trim();
   if (!goal) return;
@@ -656,7 +692,7 @@ async function startRun() {
   const res = await fetch('/api/runs', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ goal, maxTurns: Number($('turns').value) }),
+    body: JSON.stringify({ goal, maxTurns: Number($('turns').value), mode: $('mode').value }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'failed' }));

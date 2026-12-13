@@ -16,7 +16,7 @@ A browser tab needed zero install beyond Node, and the server is the single read
 
 ## Shape
 
-- Routes: `GET /` (the page — `src/server.ts:111`), `GET /api/state` (repo, config, run list, board, mail, active run — `statePayload`, `src/server.ts:51`, route `src/server.ts:122`), `GET /api/report` (`src/server.ts:127`), `POST /api/runs` (start a run; needs goal + config — `src/server.ts:146`).
+- Routes: `GET /` (the page), `GET /api/state` (repo, config, run list, board, mail, active run, the run's `mode` — `statePayload`, `src/server.ts:51`), `GET /api/report`, `POST /api/runs` (start a run; goal + config, optional `mode`), `POST /api/mode` (switch a run between `plan` and `work` live: same run, same peer conversations).
 - One active run at a time per server (`active: ActiveRun | null` — `src/server.ts:105`), run in a child process (`spawn` — `src/server.ts:7`).
 - `startUi` picks a port (default 4321), optionally opens the browser, and with `--json` prints one JSON line with the URL instead — the desktop shell's contract (`src/server.ts:212`).
 - Body limit 1 MB (`src/server.ts:34`); port 0 means "assign one".

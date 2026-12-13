@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { Store } from './db.ts';
+import { Store, type RunMode } from './db.ts';
 import { loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, loginCommand, logoutCommand, signOut } from './auth.ts';
@@ -156,6 +156,7 @@ function statePayload(
       id: run.id,
       goal: run.goal,
       status: run.status,
+      mode: run.mode,
       started_at: run.started_at,
       ended_at: run.ended_at,
       members: store.listMembers(run.id),
@@ -337,15 +338,49 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/mode') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { mode?: string; run?: string };
+        const mode = payload.mode;
+        if (mode !== 'plan' && mode !== 'work') {
+          json(res, 400, { error: 'mode must be plan or work' });
+          return;
+        }
+        const path = dbPath(repo);
+        if (!existsSync(path)) {
+          json(res, 404, { error: 'no run here' });
+          return;
+        }
+        const store = new Store(path);
+        const run = payload.run
+          ? store.getRun(payload.run)
+          : active?.id
+            ? store.getRun(active.id)
+            : store.latestRun();
+        if (!run) {
+          store.close();
+          json(res, 404, { error: 'no such run' });
+          return;
+        }
+        store.setRunMode(run.id, mode as RunMode);
+        store.close();
+        step('app', dim(`run ${run.id} switched to ${mode} mode`));
+        json(res, 200, { run: run.id, mode });
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/runs') {
         if (active && active.id) {
           json(res, 409, { error: 'a run is already going', run: active.id });
           return;
         }
-        const body = JSON.parse((await readBody(req)) || '{}') as { goal?: string; maxTurns?: number; maxUsd?: number };
+        const body = JSON.parse((await readBody(req)) || '{}') as { goal?: string; maxTurns?: number; maxUsd?: number; mode?: string };
         const goal = (body.goal ?? '').trim();
         if (!goal) {
           json(res, 400, { error: 'a goal is required' });
+          return;
+        }
+        if (body.mode !== undefined && body.mode !== 'plan' && body.mode !== 'work') {
+          json(res, 400, { error: 'mode must be plan or work' });
           return;
         }
         let config: Config;
@@ -359,7 +394,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         active = { id: null, goal, startedAt: new Date().toISOString(), error: null };
         step('app', dim(`run started: ${goal}`));
 
-        runTeam({ repo, goal, config, maxTurns: body.maxTurns, maxUsd: body.maxUsd })
+        runTeam({ repo, goal, config, maxTurns: body.maxTurns, maxUsd: body.maxUsd, mode: body.mode as RunMode | undefined })
           .then((result) => {
             ok(`run ${result.runId} finished`);
             if (active) active.id = result.runId;
