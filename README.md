@@ -110,6 +110,8 @@ Agents are billed per token, so `crew` treats tokens as a first-class number:
 - **The rules ride once.** The protocol block and its rules go in the first prompt of a member; a resumed session already has them, so later prompts are just what changed.
 - **Only what changed is repeated.** The recap of "what the others did" carries only the peers whose summary changed since that member last read it.
 - **Every call is priced.** `claude` reports its own cost, `agy` reports tokens, and the run stores both per call, per member. `crew status`, the report and the app show the total.
+- **The board does not grow forever.** Open tasks are always in the prompt; closed ones fold to the last eight, with the ids of the rest on one line.
+- **Effort is a per-member dial.** `"effort": "low"` for the seat doing small edits, `"high"` for the one on the hard task: claude takes `low…max`, agy `none…max`.
 - **A cap stops the run.** `limits.maxUsd` in `crew.json`, or `--budget <usd>` on the command line: once the priced calls cross it, no new turn starts and the report says the run stopped on the budget, not because the board was empty.
 
 ```
@@ -122,6 +124,8 @@ claude     $0.99 · 514.3k in (439.6k cached) / 946 out
 `maxTurns` is the other half of the same idea: a team that answers itself forever is a team that spends forever, so rounds exist to move the board, not to talk. A peer that ignores the protocol is not called again.
 
 Providers that do not price their calls (`agy`, `codex`, `ollama`) still report tokens; the dollar figure is then the sum of the calls that did, so treat it as a floor.
+
+What crew does **not** do is shrink what the agent reads inside its own loop: logs, diffs, tool output. That belongs to whatever sits between the CLI and the provider, and [caveman](https://github.com/JuliusBrussee/caveman) does exactly that (Apache-2.0, a local proxy with a skill per agent). Install it and crew's calls get those savings for free — `crew doctor` says so when it finds the binary. No code was copied; the two ideas taken from it are the folded board and the reusable script under `.crew/blocks/`.
 
 ### What everyone sees
 
@@ -182,7 +186,7 @@ It binds to `127.0.0.1` only: nothing leaves the machine.
 | `ollama` | `ollama` | Local model, no subscription |
 | `custom` | — | Escape hatch: `"command": "my-agent --prompt {prompt}"` |
 
-Members are just names: use the same provider twice with different roles if you want two seats on one subscription. `role` is a speciality, never an authority.
+Members are just names: use the same provider twice with different roles if you want two seats on one subscription. `role` is a speciality, never an authority. `effort` is optional and lowers the bill on easy seats: claude accepts `low, medium, high, xhigh, max`, agy also `none`; anything else is refused before a call is made.
 
 `permission` decides what a member can do:
 

@@ -49,6 +49,16 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
   if (!config.members.length) throw new Error('the team has no members');
 
+  // Effort is the cheapest lever a member has, so a typo should not reach the
+  // CLI and look like a provider failure.
+  for (const member of config.members) {
+    if (!member.effort) continue;
+    const provider = getProvider(member.provider);
+    if (provider?.efforts?.length && !provider.efforts.includes(member.effort)) {
+      throw new Error(`${member.name}: effort "${member.effort}" is not one of ${provider.efforts.join(', ')} for ${provider.id}`);
+    }
+  }
+
   const runId = uniqueRunId();
   const dir = join(repo, '.crew', 'runs', runId);
   const turnsDir = join(dir, 'turns');

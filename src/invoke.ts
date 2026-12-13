@@ -38,6 +38,7 @@ export function invoke(args: {
     command: args.member.command,
     permission: args.member.permission ?? 'edits',
     session: args.session ?? undefined,
+    effort: args.member.effort,
   });
 
   return new Promise((resolve) => {

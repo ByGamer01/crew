@@ -127,7 +127,12 @@ function cmdDoctor() {
   for (const member of config.members) {
     const info = describe(member.provider);
     const mark = info.ok ? green('✓') : cyan('?');
-    line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.role ? ` · ${member.role}` : ''}`);
+    line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.effort ? ` · effort ${member.effort}` : ''}${member.role ? ` · ${member.role}` : ''}`);
+  }
+  // Caveman shrinks what an agent reads before the model sees it; it wraps the
+  // CLIs crew already calls, so there is nothing for crew to reimplement.
+  if (which('caveman')) {
+    line(dim('  caveman is installed: your agents already shrink their own tool output before the model reads it.'));
   }
 }
 

@@ -10,6 +10,8 @@ export type MemberConfig = {
   command?: string;
   /** "edits" (default) writes files only; "full" may also run commands. */
   permission?: 'edits' | 'full';
+  /** How hard the agent thinks (claude: low…max, agy: none…max). Lower is cheaper. */
+  effort?: string;
 };
 
 export type Config = {
