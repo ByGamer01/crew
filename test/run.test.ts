@@ -12,7 +12,7 @@ import type { Config } from '../src/config.ts';
 const PEER = [
   "printf '%s' {prompt} | grep -q 'first round'",
   "&& printf '%s\\n' '```crew' 'task add: write the guard' 'done: board written' '```'",
-  "|| printf '%s\\n' '```crew' 'task claim 1' 'task done 1: guard written' 'msg ana #1: the guard is in src/pay.ts' 'done: closed it' '```'",
+  "|| printf '%s\\n' '```crew' 'task claim 1' 'task done 1: guard written' 'msg ana #1: the guard is in src/pay.ts' 'msg human: keep the guard or move it to middleware?' 'done: closed it' '```'",
 ].join(' ');
 
 const peers: Config = {
@@ -42,10 +42,13 @@ test('two peers write the board together and each owns what it wrote', async () 
 
   const about = result.messages.filter((m) => m.task_id !== null);
   assert.ok(about.length > 0, 'messages should be able to hang off a task');
+  assert.ok(result.messages.some((m) => m.to_name === 'human'), 'a peer can ask the human');
 
   const report = readFileSync(result.reportPath, 'utf8');
   assert.match(report, /## Board/);
   assert.match(report, /## Conversation/);
+  assert.match(report, /## Needs you/);
+  assert.match(report, /keep the guard or move it to middleware/);
   assert.match(report, /write the guard/);
   assert.match(report, /peers/);
 

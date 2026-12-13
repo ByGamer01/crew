@@ -84,6 +84,16 @@ crew status                      # board, members and mailbox
 5. **The end** is not a speech: the program writes `report.md` with the board, every message and the `git status`/`git diff --stat` of the working tree. Nothing is summarised by a model that could flatter itself.
 6. `crew log <run-id>` prints every prompt and every reply, and `crew status` shows the board and the mailbox at any time.
 
+### Asking you
+
+Peers can address the human with `msg human: <question>`. Those messages do not wake anybody; they surface as **Needs you** in the app and in `crew status`, and you answer with `crew say <member> "..."` or from the app. Your answer lands in that peer's mailbox and it reads it on its next turn, like any other message:
+
+```
+$ crew say ana "keep add() in m.js"
+✓ message for ana queued in 2026-12-13_05-31-51
+```
+
+
 Claims are first-come, first-served: two peers racing for the same task is normal, and the one that loses sees the new owner on the next round's board.
 
 ## The app
@@ -93,7 +103,7 @@ crew desktop       # the app in its own window
 crew ui            # the same app in the browser, http://127.0.0.1:4321
 ```
 
-A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, the report, and a box to start a run. No build step and no dependencies: the server is `node:http` and the UI is one HTML file.
+A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, a **Needs you** box where peers ask you questions and you answer without leaving the window, a **Changes** tab with the working-tree diff, the report, and a box to start a run. No build step and no dependencies: the server is `node:http` and the UI is one HTML file.
 
 The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the app while it happens, and a run started in the app appears in `crew status`.
 
@@ -162,6 +172,10 @@ Members are just names: use the same provider twice with different roles if you 
 - Per-member budgets and a stop when a provider errors twice.
 - MCP server mode so peers can read mail mid-turn.
 - `crew council`: the same seats, one question, anonymous peer review.
+
+## Credits
+
+The shape of the app owes three ideas to [Orca](https://github.com/stablyai/orca) (MIT): *needs you* attention for a peer that is blocked on a human, reviewing the working-tree diff inside the app, and worktrees per worker (still on the roadmap here). No code was copied.
 
 ## License
 

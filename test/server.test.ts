@@ -63,6 +63,23 @@ test('the app serves its page and drives a run to the report', async () => {
     const report = await fetch(ui.url + '/api/report?run=' + state.run.id);
     assert.equal(report.status, 200);
     assert.match(await report.text(), /add the retry guard/);
+
+    const said = await fetch(ui.url + '/api/say', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: 'ana', body: 'keep the guard where it is' }),
+    });
+    assert.equal(said.status, 202);
+
+    const reply = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.ok(reply.run.messages.some((m: any) => m.from_name === 'you' && m.body.includes('keep the guard')));
+
+    const wrong = await fetch(ui.url + '/api/say', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: 'nobody', body: 'hello' }),
+    });
+    assert.equal(wrong.status, 400);
   } finally {
     await ui.close();
   }
