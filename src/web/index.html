@@ -476,7 +476,7 @@ function aiRow(p) {
   const who = !p.installed
     ? p.note || 'not installed'
     : [p.account, p.plan, p.note].filter(Boolean).join(' · ') || AUTH_HINT[String(p.signedIn)];
-  const canSignIn = p.installed && p.id !== 'ollama';
+  const canSignIn = p.installed && p.canSignIn !== false;
   const action = p.signedIn === true
     ? `<button data-signout="${esc(p.id)}">Sign out</button>`
     : canSignIn

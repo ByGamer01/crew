@@ -47,6 +47,9 @@ jobs:
       - name: Build the window
         run: cargo build --manifest-path desktop/Cargo.toml
 
+      - name: The state the window parses
+        run: cargo test --manifest-path desktop/Cargo.toml
+
       - name: Open a window under Xvfb (Linux)
         if: runner.os == 'Linux'
         run: |

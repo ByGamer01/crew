@@ -179,6 +179,29 @@ struct RunDetail {
     worktrees: Vec<Worktree>,
 }
 
+/// One agent CLI, as it answers about its own session.
+#[derive(Clone, Default)]
+struct ProviderRow {
+    id: String,
+    label: String,
+    installed: bool,
+    version: Option<String>,
+    signed_in: Option<bool>,
+    can_sign_in: bool,
+    account: Option<String>,
+    plan: Option<String>,
+    note: Option<String>,
+}
+
+/// A sign-in the server is driving right now, with its output.
+#[derive(Clone, Default)]
+struct LoginRow {
+    provider: String,
+    status: String,
+    output: String,
+    code: Option<i64>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     repo: String,
@@ -189,6 +212,8 @@ struct State {
     run: Option<RunDetail>,
     report: String,
     diff: Option<Diff>,
+    providers: Vec<ProviderRow>,
+    login: Option<LoginRow>,
     offline: bool,
 }
 
@@ -238,6 +263,32 @@ fn parse_state(v: &Value) -> State {
             started_at: text(r, "started_at"),
         })
         .collect();
+    st.providers = array(v, "providers")
+        .iter()
+        .map(|p| ProviderRow {
+            id: text(p, "id"),
+            label: text(p, "label"),
+            installed: field(p, "installed").as_bool().unwrap_or(false),
+            version: opt_text(p, "version"),
+            signed_in: field(p, "signedIn").as_bool(),
+            can_sign_in: field(p, "canSignIn").as_bool().unwrap_or(false),
+            account: opt_text(p, "account"),
+            plan: opt_text(p, "plan"),
+            note: opt_text(p, "note"),
+        })
+        .collect();
+    if let Some(login) = field(v, "login").as_object() {
+        let provider = text(&Value::Object(login.clone()), "provider");
+        if !provider.is_empty() {
+            let login = Value::Object(login.clone());
+            st.login = Some(LoginRow {
+                provider,
+                status: text(&login, "status"),
+                output: text(&login, "output"),
+                code: login.get("code").and_then(|c| c.as_i64()),
+            });
+        }
+    }
     st.active = matches!(field(v, "active"), Value::Object(_));
     if let Some(run) = field(v, "run").as_object() {
         let run = Value::Object(run.clone());
@@ -482,6 +533,7 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
+    Ais,
     Board,
     Report,
     Changes,
@@ -507,10 +559,15 @@ struct AppUi {
     /// Sidebar search: filters the run list by goal or id.
     search: String,
     search_focus: FocusHandle,
+    /// The code a CLI prints while it signs in, pasted here.
+    code: String,
+    code_focus: FocusHandle,
     /// Sidebar: reveal every settled run instead of the six most recent.
     settled_open: bool,
     /// Timeline: show the peer-to-peer traffic instead of folding it.
     thread_open: bool,
+    /// The first state decides where to open: sign-in if a CLI needs it.
+    tab_chosen: bool,
     /// macOS can restore a stale frame; the first render forces ours once.
     sized: bool,
     dirty: Arc<AtomicBool>,
@@ -536,8 +593,11 @@ impl AppUi {
             composer_focus: cx.focus_handle(),
             search: String::new(),
             search_focus: cx.focus_handle(),
+            code: String::new(),
+            code_focus: cx.focus_handle(),
             settled_open: false,
             thread_open: false,
+            tab_chosen: false,
             sized: false,
             dirty: Arc::new(AtomicBool::new(true)),
         }
@@ -582,6 +642,53 @@ impl AppUi {
         if let Some(run) = self.state.run.as_mut() {
             run.mode = next.to_string();
         }
+        cx.notify();
+    }
+
+
+    /// Start a CLI's own sign-in. The server drives it; the poller shows the output.
+    fn post_login(&mut self, provider: String, cx: &mut Context<Self>) {
+        let payload = json!({ "provider": provider }).to_string();
+        self.post_to("/api/login", payload, cx);
+    }
+
+    /// Hand the code the browser showed to the CLI that is waiting for it.
+    fn post_code(&mut self, cx: &mut Context<Self>) {
+        let Some(login) = self.state.login.clone() else { return };
+        let text = self.code.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let payload = json!({ "provider": login.provider, "text": text }).to_string();
+        self.post_to("/api/login/input", payload, cx);
+        self.code.clear();
+        cx.notify();
+    }
+
+    /// Sign a CLI out here; it clears that CLI's own session, nothing is stored by crew.
+    fn post_logout(&mut self, provider: String, cx: &mut Context<Self>) {
+        let payload = json!({ "provider": provider }).to_string();
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", "/api/logout", Some(&payload)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
+    }
+
+    fn post_to(&mut self, path: &'static str, payload: String, cx: &mut Context<Self>) {
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", path, Some(&payload)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
         cx.notify();
     }
 
@@ -645,6 +752,30 @@ impl AppUi {
         });
         if let Some(ch) = ch {
             self.search.push_str(&ch);
+            cx.notify();
+        }
+    }
+
+    fn handle_code(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = ev.keystroke.clone();
+        if ks.key == "enter" {
+            self.post_code(cx);
+            return;
+        }
+        if ks.modifiers.platform && ks.key == "v" {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                self.code.push_str(pasted.trim());
+                cx.notify();
+            }
+            return;
+        }
+        if ks.key == "backspace" {
+            self.code.pop();
+            cx.notify();
+            return;
+        }
+        if let Some(ch) = ks.key_char.clone() {
+            self.code.push_str(&ch);
             cx.notify();
         }
     }
@@ -1208,6 +1339,230 @@ impl AppUi {
             .children(blocks)
     }
 
+
+    /// "Your AIs": each CLI's own answer about its session, and the sign-in it
+    /// drives. crew never holds a credential; it asks and forwards.
+    fn ais(&self, cx: &Context<Self>, window: &Window) -> impl IntoElement {
+        let st = &self.state;
+        let mut cards: Vec<gpui::AnyElement> = Vec::new();
+
+        for provider in &st.providers {
+            let id = provider.id.clone();
+            let signed = provider.signed_in == Some(true);
+            let meta = match (&provider.account, &provider.plan) {
+                (Some(account), Some(plan)) => format!("{account} · {plan}"),
+                (Some(account), None) => account.clone(),
+                (None, Some(plan)) => plan.clone(),
+                (None, None) => provider
+                    .version
+                    .clone()
+                    .or_else(|| provider.note.clone())
+                    .unwrap_or_else(|| "—".into()),
+            };
+            let button = if !provider.installed {
+                div()
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .child(provider.note.clone().unwrap_or_else(|| "not installed".into()))
+                    .into_any_element()
+            } else if !provider.can_sign_in {
+                div()
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .child(provider.note.clone().unwrap_or_else(|| "no account".into()))
+                    .into_any_element()
+            } else if signed {
+                let id = id.clone();
+                div()
+                    .id(SharedString::from(format!("out-{}", provider.id)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.post_logout(id.clone(), cx);
+                    }))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .hover(|el| el.bg(RAISED).text_color(TEXT))
+                    .child("Sign out")
+                    .into_any_element()
+            } else {
+                let id = id.clone();
+                div()
+                    .id(SharedString::from(format!("in-{}", provider.id)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.code.clear();
+                        ui.post_login(id.clone(), cx);
+                    }))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(ACCENT)
+                    .text_size(px(11.))
+                    .text_color(WHITE)
+                    .hover(|el| el.opacity(0.9))
+                    .child("Sign in")
+                    .into_any_element()
+            };
+
+            cards.push(
+                div()
+                    .id(SharedString::from(format!("provider-{}", provider.id)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .mb_2()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(BORDER)
+                    .rounded_xl()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(if !provider.installed {
+                                        rgba(0xffffff, 0.18)
+                                    } else if signed {
+                                        GOOD
+                                    } else {
+                                        WARNING
+                                    }),
+                            )
+                            .child(div().text_size(px(13.)).text_color(TEXT).child(provider.label.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(rgba(0xffffff, 0.3))
+                                    .child(provider.id.clone()),
+                            )
+                            .child(div().flex_1())
+                            .child(button),
+                    )
+                    .child(div().text_size(px(11.)).text_color(MUTED).child(meta))
+                    .into_any_element(),
+            );
+        }
+
+        if cards.is_empty() {
+            cards.push(
+                div()
+                    .p_3()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("no CLI answered yet")
+                    .into_any_element(),
+            );
+        }
+
+        // The sign-in in flight: the CLI's own words, and a place for the code.
+        if let Some(login) = &st.login {
+            let running = login.status == "running";
+            let focused = self.code_focus.is_focused(window);
+            let focus = self.code_focus.clone();
+            let code = self.code.clone();
+            let shown = if code.is_empty() && !focused {
+                "paste the code the browser showed".to_string()
+            } else {
+                code
+            };
+            let color = if shown.starts_with("paste") && !focused { MUTED } else { TEXT };
+            cards.push(
+                div()
+                    .id("signin")
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(if running { BORDER2 } else { BORDER })
+                    .rounded_xl()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_size(px(11.5)).text_color(TEXT).child(format!("Signing in · {}", login.provider)))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(match login.status.as_str() {
+                                        "done" => GOOD,
+                                        "failed" => ERROR,
+                                        _ => WARNING,
+                                    })
+                                    .child(login.status.clone()),
+                            )
+                            .child(div().flex_1())
+                            .when_some(login.code, |el, code| {
+                                el.child(div().text_size(px(11.)).text_color(MUTED).child(format!("exit {code}")))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("signin-out")
+                            .max_h(px(170.))
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p_2()
+                            .bg(INPUT)
+                            .rounded_md()
+                            .font_family("monospace")
+                            .text_size(px(10.5))
+                            .text_color(if login.output.is_empty() { MUTED } else { TEXT })
+                            .child(if login.output.is_empty() {
+                                "waiting for the CLI…".to_string()
+                            } else {
+                                login.output.clone()
+                            }),
+                    )
+                    .when(running, |el| {
+                        el.child(
+                            div()
+                                .id("code")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .py_1()
+                                .bg(INPUT)
+                                .border_1()
+                                .border_color(if focused { FOCUS } else { BORDER2 })
+                                .rounded_md()
+                                .track_focus(&focus)
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
+                                        window.focus(&focus, cx);
+                                    }),
+                                )
+                                .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
+                                    ui.handle_code(ev, cx);
+                                }))
+                                .cursor(gpui::CursorStyle::IBeam)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(12.))
+                                        .text_color(color)
+                                        .child(shown),
+                                )
+                                .child(caret(focused, "caret-code")),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+
+        div().flex().flex_col().children(cards)
+    }
+
     /// T3's second pane: the questions that need a human, then the surface tabs.
     fn right_panel(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = self.state.clone();
@@ -1331,8 +1686,19 @@ impl AppUi {
         }
 
         // Surface tabs: board first, like T3's pane lists its surfaces.
+        let waiting = st
+            .providers
+            .iter()
+            .filter(|p| p.installed && p.can_sign_in && p.signed_in != Some(true))
+            .count();
+        let ais_label = if waiting > 0 {
+            format!("Your AIs ({waiting})")
+        } else {
+            "Your AIs".to_string()
+        };
         let tabs = [
             (Tab::Board, format!("Board ({})", run.tasks.len())),
+            (Tab::Ais, ais_label),
             (Tab::Report, "Report".to_string()),
             (Tab::Changes, "Changes".to_string()),
         ];
@@ -1364,6 +1730,7 @@ impl AppUi {
             }));
 
         let content = match self.tab {
+            Tab::Ais => self.ais(cx, window).into_any_element(),
             Tab::Board => self.board().into_any_element(),
             Tab::Report => markdown(&st.report).into_any_element(),
             Tab::Changes => changes(&st),
@@ -1716,6 +2083,18 @@ impl Render for AppUi {
             window.activate_window();
             if window.viewport_size().width < px(900.) || window.viewport_size().height < px(600.) {
                 window.resize(size(px(1280.), px(832.)));
+            }
+        }
+        // Open where the work is: a CLI that is not signed in comes first.
+        if !self.tab_chosen && !self.state.providers.is_empty() {
+            self.tab_chosen = true;
+            if self
+                .state
+                .providers
+                .iter()
+                .any(|p| p.installed && p.can_sign_in && p.signed_in != Some(true))
+            {
+                self.tab = Tab::Ais;
             }
         }
         let sidebar = self.sidebar(cx, window);
@@ -2290,5 +2669,50 @@ async fn poll_loop(
                 .timer(Duration::from_millis(50))
                 .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The window reads the same /api/state the browser does, so the sign-in
+    // surface depends on this parse: a provider that cannot sign in must not
+    // offer it, and a running login must carry its output through.
+
+    const STATE: &str = r#"{
+        "repo": "/tmp/demo",
+        "providers": [
+            { "id": "claude", "label": "Claude Code", "installed": true, "version": "2.1.332",
+              "signedIn": true, "account": "someone@example.com", "plan": "max",
+              "canSignIn": true, "note": "expires 2027-01-01" },
+            { "id": "ollama", "label": "Ollama", "installed": true, "version": "0.40.21",
+              "signedIn": null, "account": null, "plan": null,
+              "canSignIn": false, "note": "local models, no account" }
+        ],
+        "login": { "provider": "agy", "status": "running", "output": "open this URL", "code": null },
+        "runs": [], "run": null, "report": "", "active": null
+    }"#;
+
+    #[test]
+    fn providers_keep_who_can_sign_in() {
+        let state = parse_state(&serde_json::from_str(STATE).unwrap());
+        assert_eq!(state.providers.len(), 2);
+        assert_eq!(state.providers[0].id, "claude");
+        assert_eq!(state.providers[0].signed_in, Some(true));
+        assert!(state.providers[0].can_sign_in);
+        assert_eq!(state.providers[0].account.as_deref(), Some("someone@example.com"));
+        assert!(!state.providers[1].can_sign_in);
+        assert_eq!(state.providers[1].signed_in, None);
+    }
+
+    #[test]
+    fn a_running_login_carries_its_output() {
+        let state = parse_state(&serde_json::from_str(STATE).unwrap());
+        let login = state.login.expect("login");
+        assert_eq!(login.provider, "agy");
+        assert_eq!(login.status, "running");
+        assert_eq!(login.output, "open this URL");
+        assert_eq!(login.code, None);
     }
 }
