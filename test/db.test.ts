@@ -61,6 +61,28 @@ test('mail is unread once, only for its recipient, and can hang off a task', () 
   s.close();
 });
 
+test('questions for the human are separated from peer mail', () => {
+  const s = store();
+  s.send('r1', 'ana', 'bruno', 'peer to peer', null);
+  s.send('r1', 'bruno', 'human', 'should I touch the schema?', 2);
+
+  const questions = s.questionsForHuman('r1');
+  assert.equal(questions.length, 1);
+  assert.equal(questions[0].from_name, 'bruno');
+  assert.equal(questions[0].task_id, 2);
+  assert.equal(s.unreadFor('r1', 'bruno').length, 1);
+  s.close();
+});
+
+test('the human can write into the mailbox', () => {
+  const s = store();
+  s.say('r1', 'ana', 'keep it in the middleware');
+  const [mail] = s.unreadFor('r1', 'ana');
+  assert.equal(mail.from_name, 'you');
+  assert.equal(mail.body, 'keep it in the middleware');
+  s.close();
+});
+
 test('turns are counted per member', () => {
   const s = store();
   s.recordTurn('r1', 'bruno', 1, 0, null, new Date().toISOString());

@@ -23,11 +23,12 @@ export function buildReport(args: {
   goal: string;
   tasks: ReturnType<Store['listTasks']>;
   messages: ReturnType<Store['messages']>;
+  questions: ReturnType<Store['questionsForHuman']>;
   members: MemberConfig[];
   rounds: number;
   repo: string;
 }) {
-  const { goal, tasks, messages, members, rounds, repo } = args;
+  const { goal, tasks, messages, questions, members, rounds, repo } = args;
   const done = tasks.filter((t) => t.status === 'done');
   const open = tasks.filter((t) => t.status !== 'done');
   const stat = gitStat(repo);
@@ -48,6 +49,9 @@ export function buildReport(args: {
     '',
     open.length ? `Open: ${open.length} task(s). Run \`crew up\` again on the same goal, or finish them by hand.` : 'Everything on the board is closed.',
     '',
+    ...(questions.length
+      ? ['## Needs you', '', ...questions.map((q) => `- **${q.from_name}**${q.task_id ? ` on #${q.task_id}` : ''}: ${q.body.replace(/\n/g, ' ')}`), '']
+      : []),
     '## Conversation',
     '',
     ...(messages.length
