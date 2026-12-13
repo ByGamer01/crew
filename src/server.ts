@@ -4,7 +4,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Store } from './db.ts';
-import { loadConfig, runTeam, type Config } from './run.ts';
+import { loadConfig, type Config } from './config.ts';
+import { runTeam } from './run.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

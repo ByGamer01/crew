@@ -1,0 +1,61 @@
+import { execFileSync } from 'node:child_process';
+import type { MemberConfig } from './config.ts';
+import type { Store } from './db.ts';
+
+/**
+ * The report is written by the program, not by a member, so nobody grades
+ * their own work. It reads the board and the mail at the end of a run and
+ * adds the repository diff as evidence.
+ */
+
+function gitStat(repo: string) {
+  try {
+    const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] as const };
+    const status = execFileSync('git', ['status', '--short'], opts).trim();
+    const stat = execFileSync('git', ['diff', '--stat'], opts).trim();
+    return [status && `Untracked or modified:\n${status}`, stat && `Diff:\n${stat}`].filter(Boolean).join('\n\n');
+  } catch {
+    return '';
+  }
+}
+
+export function buildReport(args: {
+  goal: string;
+  tasks: ReturnType<Store['listTasks']>;
+  messages: ReturnType<Store['messages']>;
+  members: MemberConfig[];
+  rounds: number;
+  repo: string;
+}) {
+  const { goal, tasks, messages, members, rounds, repo } = args;
+  const done = tasks.filter((t) => t.status === 'done');
+  const open = tasks.filter((t) => t.status !== 'done');
+  const stat = gitStat(repo);
+
+  const taskLine = (t: (typeof tasks)[number]) => {
+    const who = t.assignee ?? 'nobody';
+    return `- ${t.status === 'done' ? '[x]' : '[ ]'} #${t.id} ${who}: ${t.title}${t.result ? `\n      → ${t.result.replace(/\n/g, ' ')}` : ''}`;
+  };
+
+  return [
+    `# ${goal}`,
+    '',
+    `Run \`${new Date().toISOString().slice(0, 16).replace('T', ' ')}\` · ${members.length} peers · ${rounds} round(s) · ${done.length}/${tasks.length} tasks closed`,
+    '',
+    '## Board',
+    '',
+    ...(tasks.length ? tasks.map(taskLine) : ['(empty)']),
+    '',
+    open.length ? `Open: ${open.length} task(s). Run \`crew up\` again on the same goal, or finish them by hand.` : 'Everything on the board is closed.',
+    '',
+    '## Conversation',
+    '',
+    ...(messages.length
+      ? messages.map((m) => `- ${m.task_id ? `[task #${m.task_id}] ` : ''}**${m.from_name} → ${m.to_name}**: ${m.body.replace(/\n/g, ' ')}`)
+      : ['(nobody wrote to anybody)']),
+    '',
+    stat ? `## Repository\n\n~~~\n${stat}\n~~~\n` : '',
+    'Turns and full replies live in the run folder: `crew log` prints them.',
+    '',
+  ].join('\n');
+}

@@ -1,0 +1,121 @@
+import { Store, type MessageRow } from './db.ts';
+import type { Config, MemberConfig, RunOptions } from './config.ts';
+
+/**
+ * What each peer sees every round: the goal, the team, the board, its own
+ * tasks and its inbox — plus the rules of the protocol block it must answer
+ * with. Everyone gets the same shape; nobody gets a special role.
+ */
+
+const F = '```';
+const block = (lines: string[]) => [F + 'crew', ...lines, F].join('\n');
+
+const PROTOCOL_RULES = [
+  'Protocol rules:',
+  '- End your reply with exactly one ' + F + 'crew block and nothing after it.',
+  '- Inside the block use only these line forms:',
+  '  task add: <a task you are taking; it becomes yours>',
+  '  task add unowned: <work for whoever wants it>',
+  '  task claim <id>',
+  '  task done <id>: <what you changed>',
+  '  msg <member>: <message>',
+  '  msg <member> #<id>: <message about that task>',
+  '  done: <one line summary of your round>',
+  '- Never invent ids: use the ids on the board.',
+].join('\n');
+
+export function renderBoard(store: Store, runId: string) {
+  const tasks = store.listTasks(runId);
+  if (!tasks.length) return '(nothing on the board yet)';
+  return tasks
+    .map((t) => {
+      const who = t.status === 'done' ? 'done' : t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
+      return `- #${t.id} [${who}] ${t.title}${t.result ? ` — ${t.result}` : ''}`;
+    })
+    .join('\n');
+}
+
+export function renderInbox(messages: MessageRow[]) {
+  if (!messages.length) return '(no new messages)';
+  return messages
+    .map((m) => `${m.task_id ? `[task #${m.task_id}] ` : ''}${m.from_name}: ${m.body}`)
+    .join('\n');
+}
+
+export function renderTeam(config: Config, self: string) {
+  return config.members
+    .map((m) => `${m.name} (${m.provider}${m.role ? `, ${m.role}` : ''})${m.name === self ? ' — you' : ''}`)
+    .join(', ');
+}
+
+export function peerPrompt(args: {
+  config: Config;
+  goal: string;
+  member: MemberConfig;
+  board: string;
+  inbox: string;
+  mine: string;
+  round: number;
+  maxTurns: number;
+}) {
+  const { config, goal, member, board, inbox, mine, round, maxTurns } = args;
+  const kickoff = round === 0;
+  return [
+    `You are ${member.name}, one of ${config.members.length} developers working in this repository as equals. There is no leader and nobody assigns you work: the team coordinates on a shared board and by messaging each other.${member.role ? ` Your speciality: ${member.role}.` : ''}`,
+    `Goal the team shares: ${goal}`,
+    `Team: ${renderTeam(config, member.name)}.`,
+    kickoff ? 'This is the first round: the board is still empty.' : `Round ${round} of at most ${maxTurns}.`,
+    `Shared board:\n${board}`,
+    `Your open tasks:\n${mine || '(nothing claimed by you — take something unclaimed or add what is missing)'}`,
+    `Inbox (messages since your last turn):\n${inbox}`,
+    [
+      'What to do this round:',
+      kickoff
+        ? '- Read the repository enough to know what this goal needs. Then write the parts YOU are taking with `task add:` (one per file you will touch; what you add is yours). If you spot work that belongs to someone else, write it as `task add unowned:` so they can take it.'
+        : '- Take unclaimed work from the board with `task claim <id>`, do your own tasks in the repository, and close each one with `task done <id>: <result>`. Only the owner closes a task.',
+      '- If you find something nobody wrote down (a test, a doc line, a broken edge case), add it.',
+      '- Answer whoever wrote to you. If you need a decision or a hand, message the person who owns that part, quoting the task id.',
+      '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',
+      '- You are allowed to disagree. If a task on the board is wrong or duplicated, say so in a message and explain why.',
+      '- Do not wait for permission: if the work is clear and small, do it this round.',
+    ].join('\n'),
+    'Reply with a short account of your round for the humans reading later, then exactly one protocol block:',
+    block([
+      'task add: <only if you are taking work nobody wrote down>',
+      'task add unowned: <work that belongs to someone else>',
+      'task claim <id>',
+      'task done <id>: <what you changed>',
+      'msg <member> #<id>: <what they need to know>',
+      'done: <one line summary of your round>',
+    ]),
+    PROTOCOL_RULES,
+  ].join('\n\n');
+}
+
+/** The prompts `crew up --dry-run` prints, with a mocked board: nothing is called. */
+export function dryRunPrompts(options: RunOptions) {
+  const { config } = options;
+  const member = config.members[0];
+  return {
+    kickoff: peerPrompt({
+      config,
+      goal: options.goal,
+      member,
+      board: '(nothing on the board yet)',
+      inbox: '(no new messages)',
+      mine: '',
+      round: 0,
+      maxTurns: options.maxTurns ?? config.limits?.maxTurns ?? 4,
+    }),
+    round: peerPrompt({
+      config,
+      goal: options.goal,
+      member,
+      board: '- #1 [unclaimed] fix the failing test in calc.js',
+      inbox: '[task #1] otro: the helper lives in lib/math.js',
+      mine: '',
+      round: 1,
+      maxTurns: options.maxTurns ?? config.limits?.maxTurns ?? 4,
+    }),
+  };
+}

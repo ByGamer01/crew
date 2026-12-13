@@ -7,7 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store } from './db.ts';
 import { describe, PROVIDERS, which } from './providers.ts';
-import { dryRunPrompts, loadConfig, runTeam, type Config } from './run.ts';
+import { loadConfig, type Config } from './config.ts';
+import { dryRunPrompts } from './prompt.ts';
+import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
