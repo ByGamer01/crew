@@ -436,7 +436,12 @@ impl AppUi {
                 }
                 // shortcut: crew.json's check as it is now, not as it was when this run ran.
                 if let Some(check) = &st.check {
-                    parts.push(format!("check: {check}"));
+                    let outcome = match run.check_passed() {
+                        Some(true) => " passed",
+                        Some(false) => " failed",
+                        None => "",
+                    };
+                    parts.push(format!("check: {check}{outcome}"));
                 }
                 if let Some(cost) = run.cost_usd {
                     parts.push(format!("${cost:.2}"));

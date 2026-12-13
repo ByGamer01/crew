@@ -82,6 +82,30 @@ pub struct RunDetail {
     pub worktrees: Vec<(String, String)>,
 }
 
+impl RunDetail {
+    /// How the project's check ended the last time crew ran it, read from its mail.
+    pub fn check_passed(&self) -> Option<bool> {
+        let last = self.messages.iter().rev().find(|m| m.from == "check")?;
+        Some(last.body.contains("` passed after"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_check_message_decides() {
+        let msg = |body: &str| Message { from: "check".into(), body: body.into(), ..Message::default() };
+        let mut run = RunDetail::default();
+        assert_eq!(run.check_passed(), None);
+        run.messages = vec![msg("`npm test` failed after #1 was closed, so it is open again"), msg("`npm test` passed after #1 was closed.")];
+        assert_eq!(run.check_passed(), Some(true));
+        run.messages.push(msg("`npm test` still fails after #1 was closed 3 times"));
+        assert_eq!(run.check_passed(), Some(false));
+    }
+}
+
 /// A provider CLI signing in: its output so far, and whether it still waits for input.
 #[derive(Clone, Default)]
 pub struct Login {
