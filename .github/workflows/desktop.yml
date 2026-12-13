@@ -42,6 +42,29 @@ jobs:
       - name: Build the window
         run: cargo build --manifest-path desktop/Cargo.toml
 
+      - name: Open a window under Xvfb (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers x11-utils
+          Xvfb :99 -screen 0 1400x1000x24 &
+          export DISPLAY=:99
+          ./desktop/target/debug/crew-desktop demo &
+          pid=$!
+          for _ in $(seq 1 40); do
+            sleep 1
+            if xwininfo -root -tree | grep -qi 'crew'; then
+              echo "window is up"
+              found=1
+              break
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "the app exited before drawing a window" >&2
+              exit 1
+            fi
+          done
+          kill "$pid" 2>/dev/null || true
+          test "${found:-0}" = 1
+
       - name: Start it against a demo repo
         shell: bash
         run: |
