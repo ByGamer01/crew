@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { describeUsage, getProvider, parseOutput } from '../src/providers.ts';
+
+// The CLIs answer with their own JSON shape; the crew reads text, session and
+// price from it, so one turn can continue the conversation and be accounted.
+
+test('claude JSON becomes text, session and cost', () => {
+  const stdout = JSON.stringify({
+    result: 'done, guard added',
+    session_id: 'f29d0da8',
+    total_cost_usd: 0.7879925,
+    usage: {
+      input_tokens: 2,
+      output_tokens: 43,
+      cache_read_input_tokens: 82998,
+      cache_creation_input_tokens: 2777,
+    },
+  });
+  const parsed = parseOutput('claude', stdout);
+  assert.equal(parsed.text, 'done, guard added');
+  assert.equal(parsed.session, 'f29d0da8');
+  assert.deepEqual(parsed.usage, { input: 2, output: 43, cacheRead: 82998, cacheWrite: 2777, costUsd: 0.7879925 });
+});
+
+test('agy JSON becomes text, session and tokens', () => {
+  const stdout = JSON.stringify({
+    conversation_id: '3451bae5',
+    status: 'done',
+    response: 'tests are green',
+    usage: { input_tokens: 1200, output_tokens: 80, thinking_tokens: 10, cache_read_tokens: 400, total_tokens: 1690 },
+  });
+  const parsed = parseOutput('agy', stdout);
+  assert.equal(parsed.text, 'tests are green');
+  assert.equal(parsed.session, '3451bae5');
+  assert.deepEqual(parsed.usage, { input: 1200, output: 80, cacheRead: 400, cacheWrite: 0, costUsd: null });
+});
+
+test('warnings before the JSON do not hide it', () => {
+  const stdout = `warn: skill "x" not found\n${JSON.stringify({ conversation_id: 'c1', response: 'hi' })}`;
+  const parsed = parseOutput('agy', stdout);
+  assert.equal(parsed.text, 'hi');
+  assert.equal(parsed.session, 'c1');
+});
+
+test('a provider that prints plain text keeps its reply', () => {
+  const parsed = parseOutput('codex', 'plain answer\n```crew\ndone: ok\n```\n');
+  assert.equal(parsed.text, 'plain answer\n```crew\ndone: ok\n```\n');
+  assert.equal(parsed.session, null);
+  assert.equal(parsed.usage, null);
+});
+
+test('broken JSON falls back to the raw output', () => {
+  const parsed = parseOutput('claude', '{"result": "unterminated');
+  assert.equal(parsed.text, '{"result": "unterminated');
+  assert.equal(parsed.usage, null);
+});
+
+test('only claude and agy can resume a conversation', () => {
+  assert.equal(getProvider('claude')?.resumable, true);
+  assert.equal(getProvider('agy')?.resumable, true);
+  assert.notEqual(getProvider('codex')?.resumable, true);
+  assert.notEqual(getProvider('ollama')?.resumable, true);
+});
+
+test('resuming passes the session back to the CLI', () => {
+  const claude = getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', session: 'abc' });
+  assert.deepEqual(claude.args.slice(0, 2), ['--resume', 'abc']);
+  assert.ok(claude.args.includes('json'));
+
+  const agy = getProvider('agy')!.build('hello', { repo: '.', permission: 'edits', session: 'c1' });
+  assert.ok(agy.args.includes('--conversation'));
+  assert.ok(agy.args.includes('c1'));
+
+  const fresh = getProvider('claude')!.build('hello', { repo: '.', permission: 'edits' });
+  assert.ok(!fresh.args.includes('--resume'));
+});
+
+test('usage reads the same in the CLI and the report', () => {
+  assert.equal(describeUsage({ input: 100, output: 5, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 }), '$0.50 · 100 in / 5 out');
+  assert.equal(
+    describeUsage({ input: 2, output: 43, cacheRead: 82998, cacheWrite: 2777, costUsd: 1.2 }),
+    '$1.20 · 85.8k in (83.0k cached) / 43 out',
+  );
+  assert.equal(describeUsage({ input: 10, output: 2, cacheRead: 0, cacheWrite: 0, costUsd: null }), '10 in / 2 out');
+  assert.equal(describeUsage(null), 'no usage reported');
+});

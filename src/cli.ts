@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store } from './db.ts';
-import { describe, PROVIDERS, which } from './providers.ts';
+import { describe, describeUsage, PROVIDERS, which } from './providers.ts';
 import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
+import { landBranches, removeWorktrees } from './worktrees.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
 const VERSION = (() => {
@@ -31,6 +32,7 @@ ${bold('Usage')}
   crew status [run-id]           board, members and mail of a run
   crew report [run-id]           print the final report
   crew log <run-id> [member]     print the stored turns
+  crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew ui [options]              open the app on this folder
   crew desktop [folder]          same app in a desktop window (needs electron installed)
@@ -43,8 +45,10 @@ ui options
 ${bold('up options')}
   --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
   --timeout <s>     seconds per agent call (default 900)
+  --budget <usd>    stop the run when the agents have spent this much (default: no cap)
   --dry-run         print the prompts and exit, calling nothing
   --yes             skip the confirmation
+  --worktrees       give every member its own worktree and branch
 
 ${bold('Examples')}
   crew init
@@ -56,7 +60,7 @@ The team works in the current directory. Everything is stored in .crew/.
 `;
 
 /** Flags that take the next token as their value; every other flag is boolean. */
-const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run']);
+const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget']);
 
 function args(argv: string[]) {
   const rest: string[] = [];
@@ -91,7 +95,7 @@ async function cmdInit(force: boolean) {
   const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
   const config: Config = {
     members,
-    limits: { maxTurns: 4, timeoutSeconds: 900 },
+    limits: { maxTurns: 4, timeoutSeconds: 900, maxUsd: 5 },
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
 
@@ -176,6 +180,8 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     config,
     maxTurns: flags.turns ? Number(flags.turns) : undefined,
     timeoutSeconds: flags.timeout ? Number(flags.timeout) : undefined,
+    worktrees: flags.worktrees === true ? true : undefined,
+    maxUsd: flags.budget ? Number(flags.budget) : undefined,
   });
 
   heading('Run finished');
@@ -184,6 +190,11 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
   const done = result.tasks.filter((t) => t.status === 'done').length;
   line(`  tasks:  ${done}/${result.tasks.length} closed · ${result.rounds} round(s)`);
   line(`  mail:   ${result.messages.length} messages`);
+  if (result.spend.calls) {
+    const usage = { input: result.spend.input, output: result.spend.output, cacheRead: result.spend.cacheRead, cacheWrite: result.spend.cacheWrite, costUsd: result.spend.costUsd };
+    line(`  spend:  ${describeUsage(usage)} over ${result.spend.calls} call(s)`);
+  }
+  if (result.budgetHit) warn('the run stopped on the budget, not because the board was empty');
   if (result.failures.length) {
     warn(`${result.failures.length} failed call(s)`);
     for (const f of result.failures) line(`  ${f.member}: ${f.error}`);
@@ -230,6 +241,36 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
   if (run.status !== 'running') warn('that run is closed, so nobody will read it');
 }
 
+function cmdLand(runId: string | undefined, flags: Record<string, string | boolean>) {
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
+  if (!run) {
+    fail(`run ${runId ?? '(latest)'} not found`);
+    process.exit(1);
+  }
+  const worktrees = store.listWorktrees(run.id);
+  store.close();
+  if (!worktrees.length) {
+    warn(`run ${run.id} has no worktrees: the peers worked in this folder`);
+    return;
+  }
+  heading(`Landing ${worktrees.length} branch(es) into the current checkout`);
+  const results = landBranches(repo, worktrees);
+  for (const result of results) {
+    if (result.ok) ok(`${result.branch}`);
+    else fail(`${result.branch}: ${result.error}`);
+  }
+  const merged = results.filter((r) => r.ok).map((r) => worktrees.find((w) => w.branch === r.branch)).filter(Boolean);
+  if (flags.clean === true && merged.length) {
+    removeWorktrees(repo, merged as typeof worktrees);
+    ok(`removed ${merged.length} worktree(s)`);
+  }
+  if (results.some((r) => !r.ok)) {
+    warn('some branches did not land; fix the conflicts and run `crew land` again');
+  }
+}
+
 function openStore(): Store | null {
   const path = join(repo, '.crew', 'crew.db');
   if (!existsSync(path)) {
@@ -256,9 +297,20 @@ function cmdStatus(id?: string) {
   line(`  status: ${run.status} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`);
 
   heading('Members');
+  const spendByMember = new Map(store.spendByMember(run.id).map((row) => [row.member, row]));
   for (const member of store.listMembers(run.id)) {
     const unread = store.unreadFor(run.id, member.name).length;
-    line(`  ${member.name.padEnd(10)} ${member.provider.padEnd(10)} turns: ${String(member.turns).padEnd(3)} unread: ${unread}`);
+    const used = spendByMember.get(member.name);
+    const money = used ? ` · ${used.costUsd === null ? `${used.input + used.cacheRead + used.cacheWrite + used.output} tokens` : `$${used.costUsd.toFixed(2)}`}` : '';
+    line(`  ${member.name.padEnd(10)} ${member.provider.padEnd(10)} turns: ${String(member.turns).padEnd(3)} unread: ${unread}${money}`);
+  }
+  const spend = store.spend(run.id);
+  if (spend.calls) {
+    line(
+      dim(
+        `  total: ${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })} over ${spend.calls} call(s)`,
+      ),
+    );
   }
 
   heading('Board');
@@ -359,6 +411,9 @@ async function main() {
       return;
     case 'desktop':
       await cmdDesktop(positional[0]);
+      return;
+    case 'land':
+      cmdLand(positional[0], flags);
       return;
     case 'say':
       cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);

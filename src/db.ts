@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { Usage } from './providers.ts';
 
 export type MemberRow = {
   name: string;
@@ -27,7 +28,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 create table if not exists runs (
@@ -66,6 +67,25 @@ create table if not exists messages (
   read integer not null default 0,
   created_at text not null
 );
+create table if not exists worktrees (
+  run_id text not null,
+  member text not null,
+  path text not null,
+  branch text not null,
+  base text not null,
+  primary key (run_id, member)
+);
+create table if not exists usage (
+  id integer primary key autoincrement,
+  run_id text not null,
+  member text not null,
+  input_tokens integer not null default 0,
+  output_tokens integer not null default 0,
+  cache_read integer not null default 0,
+  cache_write integer not null default 0,
+  cost_usd real,
+  created_at text not null
+);
 create table if not exists turns (
   id integer primary key autoincrement,
   run_id text not null,
@@ -73,10 +93,21 @@ create table if not exists turns (
   n integer not null,
   exit_code integer,
   error text,
+  summary text,
   started_at text not null,
   ended_at text not null
 );
 `;
+
+export type UsageTotals = {
+  calls: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** null when no call in the run was priced. */
+  costUsd: number | null;
+};
 
 const now = () => new Date().toISOString();
 
@@ -92,7 +123,7 @@ export class Store {
       .get();
     if (hasTasks) {
       const version = (this.db.prepare('pragma user_version').get() as { user_version?: number })?.user_version ?? 0;
-      if (version < SCHEMA_VERSION) {
+      if (version < 2) {
         this.db.close();
         throw new Error(
           `.crew/crew.db was written by crew 0.1 (leader and employees). Delete .crew/crew.db and run the team again.`,
@@ -243,10 +274,96 @@ export class Store {
       .all(runId, limit) as MessageRow[];
   }
 
-  recordTurn(runId: string, member: string, n: number, exitCode: number | null, error: string | null, startedAt: string) {
+  recordTurn(
+    runId: string,
+    member: string,
+    n: number,
+    exitCode: number | null,
+    error: string | null,
+    startedAt: string,
+    summary: string | null = null,
+  ) {
     this.db
-      .prepare('insert into turns(run_id, member, n, exit_code, error, started_at, ended_at) values (?, ?, ?, ?, ?, ?, ?)')
-      .run(runId, member, n, exitCode, error, startedAt, now());
+      .prepare('insert into turns(run_id, member, n, exit_code, error, summary, started_at, ended_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(runId, member, n, exitCode, error, summary, startedAt, now());
+  }
+
+  /** The last thing each member said it did, for the "what the others did" recap. */
+  lastSummaries(runId: string) {
+    const rows = this.db
+      .prepare(
+        "select member, summary from turns where run_id = ? and summary is not null and summary <> '' order by id desc",
+      )
+      .all(runId) as Array<{ member: string; summary: string }>;
+    const seen = new Map<string, string>();
+    for (const row of rows) if (!seen.has(row.member)) seen.set(row.member, row.summary);
+    return seen;
+  }
+
+  /** What one call cost, so a run can be priced and capped. */
+  recordUsage(runId: string, member: string, usage: Usage) {
+    this.db
+      .prepare(
+        'insert into usage(run_id, member, input_tokens, output_tokens, cache_read, cache_write, cost_usd, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(runId, member, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.costUsd, now());
+  }
+
+  spend(runId: string): UsageTotals {
+    const row = this.db
+      .prepare(
+        'select count(*) as calls, coalesce(sum(input_tokens), 0) as input, coalesce(sum(output_tokens), 0) as output, coalesce(sum(cache_read), 0) as cache_read, coalesce(sum(cache_write), 0) as cache_write, sum(cost_usd) as cost from usage where run_id = ?',
+      )
+      .get(runId) as { calls: number; input: number; output: number; cache_read: number; cache_write: number; cost: number | null };
+    return {
+      calls: row.calls,
+      input: row.input,
+      output: row.output,
+      cacheRead: row.cache_read,
+      cacheWrite: row.cache_write,
+      // Providers that do not price their calls leave the cost unknown.
+      costUsd: row.cost ?? null,
+    };
+  }
+
+  spendByMember(runId: string) {
+    const rows = this.db
+      .prepare(
+        'select member, count(*) as calls, coalesce(sum(input_tokens), 0) as input, coalesce(sum(output_tokens), 0) as output, coalesce(sum(cache_read), 0) as cache_read, coalesce(sum(cache_write), 0) as cache_write, sum(cost_usd) as cost from usage where run_id = ? group by member order by member',
+      )
+      .all(runId) as Array<{
+      member: string;
+      calls: number;
+      input: number;
+      output: number;
+      cache_read: number;
+      cache_write: number;
+      cost: number | null;
+    }>;
+    return rows.map((row) => ({
+      member: row.member,
+      calls: row.calls,
+      input: row.input,
+      output: row.output,
+      cacheRead: row.cache_read,
+      cacheWrite: row.cache_write,
+      costUsd: row.cost ?? null,
+    }));
+  }
+
+  addWorktree(runId: string, w: { member: string; path: string; branch: string; base: string }) {
+    this.db
+      .prepare('insert or replace into worktrees(run_id, member, path, branch, base) values (?, ?, ?, ?, ?)')
+      .run(runId, w.member, w.path, w.branch, w.base);
+  }
+
+  listWorktrees(runId: string) {
+    return this.db.prepare('select member, path, branch, base from worktrees where run_id = ? order by rowid').all(runId) as Array<{
+      member: string;
+      path: string;
+      branch: string;
+      base: string;
+    }>;
   }
 
   turns(runId: string) {

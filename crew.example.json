@@ -21,6 +21,7 @@
   ],
   "limits": {
     "maxTurns": 4,
-    "timeoutSeconds": 900
+    "timeoutSeconds": 900,
+    "maxUsd": 5
   }
 }

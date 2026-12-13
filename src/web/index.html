@@ -218,7 +218,9 @@ function render(s) {
   const run = s.run;
   $('board-run').textContent = run ? run.goal : (s.hint || 'no runs yet');
   const status = s.active ? 'running' : (run?.status || 'idle');
-  $('status').innerHTML = `<span class="dot ${status}"></span>${status}`;
+  const spend = run?.spend;
+  const money = spend && spend.calls ? (spend.costUsd === null ? `${spend.calls} call(s)` : `$${spend.costUsd.toFixed(2)}`) : '';
+  $('status').innerHTML = `<span class="dot ${status}"></span>${status}${money ? ` · <b>${money}</b>` : ''}`;
 
   const tasks = run?.tasks || [];
   const open = tasks.filter((t) => t.status !== 'done' && !t.assignee);
@@ -251,10 +253,16 @@ function render(s) {
     : '';
 
   const d = s.diff;
-  $('changes').innerHTML = d
-    ? `<pre class="diff">${esc([d.stat, d.untracked ? 'untracked:\n' + d.untracked : '', d.patch].filter(Boolean).join('\n\n') || 'nothing changed in the working tree')}</pre>
-       ${d.truncated ? '<div class="empty">diff truncated</div>' : ''}`
-    : '<div class="empty">not a git repository</div>';
+  const trees = run?.worktrees || [];
+  const branchList = trees.length
+    ? `<div class="empty">each peer works on its own branch: ${trees.map((t) => `${esc(t.member)} → <code>${esc(t.branch)}</code>`).join(' · ')} — <code>crew land</code> merges them</div>`
+    : '';
+  $('changes').innerHTML =
+    branchList +
+    (d
+      ? `<pre class="diff">${esc([d.stat, d.untracked ? 'untracked:\n' + d.untracked : '', d.patch].filter(Boolean).join('\n\n') || 'nothing changed in the working tree')}</pre>
+         ${d.truncated ? '<div class="empty">diff truncated</div>' : ''}`
+      : '<div class="empty">not a git repository</div>');
 
   const busy = Boolean(s.active);
   $('start').disabled = busy || !(s.config?.members || []).length;

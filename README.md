@@ -21,6 +21,7 @@ run:    2026-12-13_05-02-11
 report: .crew/runs/2026-12-13_05-02-11/report.md
 tasks:  2/2 closed · 2 round(s)
 mail:   3 messages
+spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
 ```
 
 ## Why
@@ -68,7 +69,7 @@ crew status                      # board, members and mailbox
 
 1. `crew` opens a run under `.crew/runs/<id>/` and a SQLite database at `.crew/crew.db`.
 2. **Round 0, the board**: every member reads the repository and writes the work it is taking, with `task add:`. What a peer writes belongs to that peer; `task add unowned:` leaves work for whoever wants it. Nobody is told what to do first: the plan is what the team wrote.
-3. **Working rounds**: every member with something to do or mail to read gets one turn, all in parallel. Each turn is a fresh process (`claude -p …`, `agy --print …`) whose prompt carries the whole board, its own tasks and its inbox.
+3. **Working rounds**: every member with something to do or mail to read gets one turn, all in parallel. A turn is one CLI call (`claude -p …`, `agy --print …`) whose prompt carries the board, its own tasks and its inbox; the next turn of the same member *continues the same conversation* (`--resume`, `--conversation`), so it does not re-read the repository from scratch.
 4. Members cannot call back into the program, so replies end with a protocol block:
 
    ````text
@@ -83,6 +84,48 @@ crew status                      # board, members and mailbox
    `crew` parses it, applies the claims, closes tasks, files messages under their task and marks read mail.
 5. **The end** is not a speech: the program writes `report.md` with the board, every message and the `git status`/`git diff --stat` of the working tree. Nothing is summarised by a model that could flatter itself.
 6. `crew log <run-id>` prints every prompt and every reply, and `crew status` shows the board and the mailbox at any time.
+
+### Worktrees
+
+By default every peer works in your checkout, so they see each other's files as they go. When the work is risky, give each one a copy:
+
+```json
+{ "worktrees": true }
+```
+
+or `crew up "..." --worktrees`. Each member gets `.crew/worktrees/<run>/<member>` and a branch `crew/<run>/<member>` cut from the current commit. At the end of the run the program commits whatever they left and the report lists every branch with its diff. Merge them with:
+
+```
+$ crew land            # one merge per branch, conflicts reported, tree left usable
+$ crew land --clean    # and remove the worktrees that landed
+```
+
+Landing is one branch at a time: if a conflict stops one, the others still go in and you can retry after fixing.
+
+### What a run costs
+
+Agents are billed per token, so `crew` treats tokens as a first-class number:
+
+- **Sessions are reused.** `claude` and `agy` hand back a conversation id and `crew` passes it on the next turn. Re-reading the repo and the rules from zero every round is the most expensive thing a multi-agent loop can do.
+- **The rules ride once.** The protocol block and its rules go in the first prompt of a member; a resumed session already has them, so later prompts are just what changed.
+- **Only what changed is repeated.** The recap of "what the others did" carries only the peers whose summary changed since that member last read it.
+- **Every call is priced.** `claude` reports its own cost, `agy` reports tokens, and the run stores both per call, per member. `crew status`, the report and the app show the total.
+- **A cap stops the run.** `limits.maxUsd` in `crew.json`, or `--budget <usd>` on the command line: once the priced calls cross it, no new turn starts and the report says the run stopped on the budget, not because the board was empty.
+
+```
+$ crew up "Fix the failing tests" --budget 2
+claude     round 0…
+claude     $0.99 · 514.3k in (439.6k cached) / 946 out
+! budget of $2.00 reached; no new calls
+```
+
+`maxTurns` is the other half of the same idea: a team that answers itself forever is a team that spends forever, so rounds exist to move the board, not to talk. A peer that ignores the protocol is not called again.
+
+Providers that do not price their calls (`agy`, `codex`, `ollama`) still report tokens; the dollar figure is then the sum of the calls that did, so treat it as a floor.
+
+### What everyone sees
+
+Before each turn a peer gets, besides the board and its inbox, one line per teammate saying what that teammate did on its last turn. That is the difference between a pile of parallel sessions and a crew: nobody needs to ask "what are you doing", it is already in the prompt.
 
 ### Asking you
 
@@ -127,7 +170,7 @@ It binds to `127.0.0.1` only: nothing leaves the machine.
     { "name": "agy", "provider": "agy", "model": "gemini-4-hydrogen-medium", "role": "tests and docs" },
     { "name": "local", "provider": "ollama", "model": "qwen3:4b", "role": "small refactors" }
   ],
-  "limits": { "maxTurns": 4, "timeoutSeconds": 900 }
+  "limits": { "maxTurns": 4, "timeoutSeconds": 900, "maxUsd": 5 }
 }
 ```
 
@@ -158,24 +201,25 @@ Members are just names: use the same provider twice with different roles if you 
 
 ## Limits of the current version
 
-- No worktrees: members share one working tree.
 - No MCP: the mailbox is a prompt protocol, so `msg` is read at the start of the next turn, never mid-turn.
 - Rounds are synchronous: a fast peer waits for the slow one before the next round.
-- No token accounting per provider; only turns and failures are stored.
+- With worktrees on, peers cannot see each other's edits while they work; the recap tells them what changed, not how it looks.
+- Only `claude` prices its own calls; for the rest you get tokens, not dollars.
+- The budget is a soft cap: the peer whose turn crosses it still finishes.
 - The board is flat: no epics, no dependencies between tasks.
 
 ## Roadmap
 
-- `--worktree`: one git worktree per member, merged by whoever closes the last task.
 - `crew watch`: a live terminal board.
 - Task dependencies (`task add after #2`).
-- Per-member budgets and a stop when a provider errors twice.
+- Per-member budgets, and a stop when a provider errors twice.
+- Cache-aware prompt ordering (stable text first) so repeated providers get cache hits too.
 - MCP server mode so peers can read mail mid-turn.
 - `crew council`: the same seats, one question, anonymous peer review.
 
 ## Credits
 
-The shape of the app owes three ideas to [Orca](https://github.com/stablyai/orca) (MIT): *needs you* attention for a peer that is blocked on a human, reviewing the working-tree diff inside the app, and worktrees per worker (still on the roadmap here). No code was copied.
+Four ideas come from [Orca](https://github.com/stablyai/orca) (MIT): *needs you* attention for a peer blocked on a human, reviewing the diff inside the app, worktrees per worker, and showing each agent what the others are doing. No code was copied.
 
 ## License
 
