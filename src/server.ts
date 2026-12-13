@@ -14,6 +14,8 @@ export type UiOptions = {
   repo: string;
   port: number;
   open: boolean;
+  /** Print one JSON line with the URL instead of human output: used by the desktop shell. */
+  json?: boolean;
 };
 
 type ActiveRun = {
@@ -208,8 +210,12 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
 
 export async function startUi(options: UiOptions): Promise<void> {
   const handle = await createUiServer(options);
-  ok(`crew ui on ${handle.url}`);
-  line(dim('press ctrl-c to stop'));
+  if (options.json) {
+    process.stdout.write(JSON.stringify({ url: handle.url, port: handle.port }) + '\n');
+  } else {
+    ok(`crew ui on ${handle.url}`);
+    line(dim('press ctrl-c to stop'));
+  }
 
   if (options.open) opener(handle.url);
 

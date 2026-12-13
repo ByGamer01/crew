@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store } from './db.ts';
 import { describe, PROVIDERS, which } from './providers.ts';
@@ -27,10 +30,12 @@ ${bold('Usage')}
   crew report [run-id]           print the final report
   crew log <run-id> [member]     print the stored turns
   crew ui [options]              open the app on this folder
+  crew desktop [folder]          same app in a desktop window (needs electron installed)
 
 ui options
   --port <n>        port to listen on (default 4321)
   --no-open         do not open the browser
+  --json            print one JSON line with the URL (used by the desktop app)
 
 ${bold('up options')}
   --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
@@ -176,6 +181,24 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
   }
 }
 
+async function cmdDesktop(folder?: string) {
+  const target = folder ? resolve(folder) : process.cwd();
+  let electronPath: string;
+  try {
+    electronPath = createRequire(import.meta.url)('electron') as unknown as string;
+  } catch {
+    fail('electron is not installed here. Run `npm i -D electron`, or use `crew ui` for the browser.');
+    process.exit(1);
+  }
+  const main = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'main.cjs');
+  if (!existsSync(main)) {
+    fail(`desktop shell missing at ${main}`);
+    process.exit(1);
+  }
+  const child = spawn(electronPath, [main, target], { stdio: 'inherit' });
+  child.on('exit', (code) => process.exit(code ?? 0));
+}
+
 function openStore(): Store | null {
   const path = join(repo, '.crew', 'crew.db');
   if (!existsSync(path)) {
@@ -295,11 +318,15 @@ async function main() {
     case 'log':
       cmdLog(positional[0], positional[1]);
       return;
+    case 'desktop':
+      await cmdDesktop(positional[0]);
+      return;
     case 'ui':
       await startUi({
         repo,
         port: flags.port ? Number(flags.port) : 4321,
         open: flags['no-open'] !== true,
+        json: flags.json === true,
       });
       return;
     default:

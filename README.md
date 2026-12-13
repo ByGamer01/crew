@@ -89,8 +89,8 @@ Claims are first-come, first-served: two peers racing for the same task is norma
 ## The app
 
 ```bash
-crew ui            # http://127.0.0.1:4321
-crew ui --port 5000 --no-open
+crew desktop       # the app in its own window
+crew ui            # the same app in the browser, http://127.0.0.1:4321
 ```
 
 A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, the report, and a box to start a run. No build step and no dependencies: the server is `node:http` and the UI is one HTML file.
@@ -103,6 +103,8 @@ The app and the CLI share `.crew/crew.db`, so a run started in the terminal show
 | `--no-open` | Do not open the browser |
 
 It binds to `127.0.0.1` only: nothing leaves the machine.
+
+`crew desktop` needs Electron once: `npm i -D electron`. The window spawns the same server as a child process on a free port, so closing the window closes the server. There is no build step and no second copy of the UI.
 
 ## Configuration
 
