@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
-import { runTeam, type Config } from '../src/run.ts';
+import { runTeam } from '../src/run.ts';
+import type { Config } from '../src/config.ts';
 
 // The custom provider runs a shell command, so the whole loop can be exercised
 // without calling a real agent. It answers differently on the first round.

@@ -1,0 +1,44 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { warn } from './ui.ts';
+
+export type MemberConfig = {
+  name: string;
+  provider: string;
+  model?: string;
+  role?: string;
+  command?: string;
+  /** "edits" (default) writes files only; "full" may also run commands. */
+  permission?: 'edits' | 'full';
+};
+
+export type Config = {
+  members: MemberConfig[];
+  limits?: {
+    maxTurns?: number;
+    timeoutSeconds?: number;
+  };
+};
+
+export type RunOptions = {
+  repo: string;
+  goal: string;
+  config: Config;
+  maxTurns?: number;
+  timeoutSeconds?: number;
+};
+
+export function loadConfig(repo: string): Config {
+  const path = join(repo, 'crew.json');
+  if (!existsSync(path)) {
+    throw new Error(`No crew.json in ${repo}. Run \`crew init\` first.`);
+  }
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as Config & { leader?: string };
+  if (!Array.isArray(raw.members) || raw.members.length === 0) {
+    throw new Error('crew.json has no members.');
+  }
+  if (raw.leader) {
+    warn('"leader" is ignored: every member is a peer now, delete the field');
+  }
+  return { members: raw.members, limits: raw.limits };
+}
