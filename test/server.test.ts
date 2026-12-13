@@ -20,7 +20,7 @@ async function until(fn: () => Promise<boolean>, timeoutMs = 15000) {
   return false;
 }
 
-test('the window API drives a run to the report', async () => {
+test('the window API drives a run to the end', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
   writeFileSync(
     join(repo, 'crew.json'),
@@ -54,7 +54,6 @@ test('the window API drives a run to the report', async () => {
     assert.equal(state.run.tasks[0].status, 'done');
     assert.equal(state.run.messages.length, 1);
     assert.equal(state.run.messages[0].task_id, 1);
-    assert.match(state.report, /## Board/);
 
     const fromAPage = await fetch(ui.url + '/api/runs', {
       method: 'POST',

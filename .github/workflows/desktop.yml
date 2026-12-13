@@ -81,11 +81,3 @@ jobs:
           out=$(cargo run --quiet --manifest-path desktop/Cargo.toml -- demo --smoke)
           echo "$out"
           grep -q SMOKE_OK <<<"$out"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: crew-desktop-${{ matrix.os }}
-          path: |
-            desktop/target/debug/crew-desktop
-            desktop/target/debug/crew-desktop.exe
-          if-no-files-found: error

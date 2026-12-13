@@ -94,7 +94,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
   } catch {
     config = null;
   }
-  const base = { repo, config, login: loginState(login), active, runs: [] as unknown[], run: null as unknown, report: '', diff: null as unknown };
+  const base = { repo, config, login: loginState(login), active, runs: [] as unknown[], run: null as unknown, diff: null as unknown };
   if (!existsSync(dbPath(repo))) return base;
 
   const store = new Store(dbPath(repo));
@@ -120,7 +120,6 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
         spend: store.spend(run.id),
       },
-      report: run.report ?? '',
       diff: repoDiff(repo),
     };
   } finally {

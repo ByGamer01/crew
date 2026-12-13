@@ -1,11 +1,9 @@
-// Native desktop window for `crew ui`: spawns the Node server as a child
-// process (same `--json` contract the Electron shell used) and renders the
-// board, mailbox, report, changes and composer natively with GPUI.
-// No webview, no HTML, no browser engine: one process, one GPU-drawn window.
+// Native window for `crew ui`: runs `node src/cli.ts serve --port 0`, reads the
+// port from its first JSON line, and draws the group chat, board and diff with GPUI.
 
 use gpui::prelude::*;
 use gpui::{
-    rgb, Animation, AnimationExt, App, AppContext, AsyncApp, Bounds, ClickEvent, Context, Entity,
+    rgb, Animation, AnimationExt, App, AppContext, AsyncApp, Bounds, ClickEvent, Context, WeakEntity,
     FocusHandle, KeyDownEvent, Render, SharedString, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, ease_in_out, px, size,
 };
@@ -29,7 +27,7 @@ const TITLE_INSET: f32 = 76.;
 #[cfg(not(target_os = "macos"))]
 const TITLE_INSET: f32 = 12.;
 
-// ── palette (borrowed from T3 Code's dark theme) ───────────────────────────
+// ── palette ────────────────────────────────────────────────────────────────
 const fn rgba(hex: u32, a: f32) -> gpui::Rgba {
     let mut color = hex_rgb(hex);
     color.a = a;
@@ -46,9 +44,7 @@ const fn hex_rgb(hex: u32) -> gpui::Rgba {
     }
 }
 
-// T3 Code's dark theme, taken from its own tokens (apps/web/src/index.css):
-// a true black canvas, surfaces one step above it, hairline white borders and
-// one blue accent read from oklch(0.571 0.21 264).
+// A black canvas, surfaces one step above it, hairline white borders and one soft blue accent.
 const CANVAS: gpui::Rgba = hex_rgb(0x000000);
 const SURFACE: gpui::Rgba = hex_rgb(0x0a0a0a);
 const RAISED: gpui::Rgba = hex_rgb(0x121316);
@@ -178,7 +174,6 @@ struct State {
     runs: Vec<RunBrief>,
     active: bool,
     run: Option<RunDetail>,
-    report: String,
     diff: Option<Diff>,
     offline: bool,
 }
@@ -287,7 +282,6 @@ fn parse_state(v: &Value) -> State {
             .collect();
         st.run = Some(rd);
     }
-    st.report = text(v, "report");
     if field(v, "diff").is_object() {
         let d = field(v, "diff");
         st.diff = Some(Diff {
@@ -301,31 +295,6 @@ fn parse_state(v: &Value) -> State {
 }
 
 // ── tiny localhost HTTP client (no dependencies) ──────────────────────────
-
-/// Decode a chunked transfer-coding body (what Node's http server sends).
-fn dechunk(mut rest: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    loop {
-        let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
-        let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..line_end]).trim(), 16)
-            .unwrap_or(0);
-        if size == 0 {
-            break;
-        }
-        let start = line_end + 2;
-        let end = (start + size).min(rest.len());
-        out.extend_from_slice(&rest[start..end]);
-        rest = &rest[end..];
-        if rest.len() >= 2 && &rest[..2] == b"\r\n" {
-            rest = &rest[2..];
-        } else {
-            break;
-        }
-    }
-    out
-}
 
 fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
@@ -353,11 +322,8 @@ fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> Result<Strin
         let status = head.lines().next().unwrap_or("");
         return Err(format!("{status} {}", String::from_utf8_lossy(rest)));
     }
-    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        Ok(String::from_utf8_lossy(&dechunk(rest)).into_owned())
-    } else {
-        Ok(String::from_utf8_lossy(rest).into_owned())
-    }
+    // The server always sends Content-Length, never chunks.
+    Ok(String::from_utf8_lossy(rest).into_owned())
 }
 
 // ── spawning the crew ui server ────────────────────────────────────────────
@@ -384,9 +350,10 @@ impl Drop for Server {
         #[cfg(not(unix))]
         let _ = self.child.kill();
 
+        // Node leaves quickly; its agents may not, so the group SIGKILL always follows.
         for _ in 0..20 {
             match self.child.try_wait() {
-                Ok(Some(_)) => return,
+                Ok(Some(_)) => break,
                 _ => thread::sleep(Duration::from_millis(100)),
             }
         }
@@ -400,9 +367,9 @@ impl Drop for Server {
     }
 }
 
-fn cli_path() -> &'static str {
-    // desktop/../src/cli.ts, resolved at compile time from the manifest dir.
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../src/cli.ts")
+fn cli_path() -> String {
+    // shortcut: defaults to the checkout that built the binary; CREW_CLI points a shipped build elsewhere.
+    std::env::var("CREW_CLI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../src/cli.ts").to_string())
 }
 
 fn spawn_server(repo: &str) -> Result<Server, String> {
@@ -422,6 +389,8 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
         .arg(cli_path())
         .args(["serve", "--port", "0"])
         .current_dir(repo)
+        // The server watches this pipe: when the window dies, even by SIGKILL, it ends.
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
@@ -454,12 +423,12 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
             break;
         }
         if let Ok(Some(_)) = child.try_wait() {
-            return Err("crew ui exited before printing its URL".into());
+            return Err("crew serve exited before printing its URL".into());
         }
         thread::sleep(Duration::from_millis(50));
     }
     let Some(port) = port else {
-        return Err("crew ui did not report a port in 20s".into());
+        return Err("crew serve did not report a port in 20s".into());
     };
     Ok(Server { child, port })
 }
@@ -469,17 +438,14 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
     Board,
-    Report,
     Changes,
 }
 
 const ROUNDS: [u64; 3] = [2, 4, 6];
 
 struct AppUi {
-    /// Owned for its Drop: closing the window kills the whole server tree.
-    #[allow(dead_code)]
+    /// Owned for its Drop, which kills the server's process group.
     server: Server,
-    port: u16,
     state: State,
     selected: Option<String>,
     /// "New chat": show the empty composer even though the server has runs.
@@ -504,10 +470,8 @@ struct AppUi {
 
 impl AppUi {
     fn new(cx: &mut Context<Self>, server: Server) -> Self {
-        let port = server.port;
         Self {
             server,
-            port,
             state: State {
                 offline: true,
                 ..State::default()
@@ -528,7 +492,6 @@ impl AppUi {
         }
     }
 
-    /// The run on screen, unless "New chat" cleared it.
     fn shown_run(&self) -> Option<&RunDetail> {
         if self.new_thread {
             None
@@ -545,10 +508,7 @@ impl AppUi {
         if text.is_empty() {
             return;
         }
-        let live = self
-            .shown_run()
-            .filter(|_| self.state.active)
-            .map(|r| (r.id.clone(), r.members.clone()));
+        let live = self.live_run().map(|r| (r.id.clone(), r.members.clone()));
         let (path, body) = match live {
             Some((run, members)) => {
                 let (to, said) = split_mention(&text, &members);
@@ -572,31 +532,38 @@ impl AppUi {
             }
         };
         self.draft.clear();
-        let port = self.port;
+        self.post(path, body, Some(text), cx);
+        cx.notify();
+    }
+
+    /// The run on screen when its crew is working: the composer talks to it.
+    fn live_run(&self) -> Option<&RunDetail> {
+        self.shown_run().filter(|r| r.status == "running")
+    }
+
+    /// POSTs off the UI thread, then refreshes. A refused send puts the text back.
+    fn post(&self, path: &'static str, body: String, draft: Option<String>, cx: &mut Context<Self>) {
+        let port = self.server.port;
         let dirty = self.dirty.clone();
-        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
-            let _ = cx
-                .background_spawn(async move { http(port, "POST", path, Some(&body)) })
-                .await;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let sent = cx.background_spawn(async move { http(port, "POST", path, Some(&body)) }).await;
             dirty.store(true, Ordering::Relaxed);
+            if let (Err(_), Some(text)) = (sent, draft) {
+                let _ = this.update(cx, |ui, cx| {
+                    if ui.draft.is_empty() {
+                        ui.draft = text;
+                    }
+                    cx.notify();
+                });
+            }
         })
         .detach();
-        cx.notify();
     }
 
     /// POST a mode switch: the same run keeps its peer conversations and the
     /// next round picks the new mode up.
     fn post_mode(&mut self, next: &'static str, run: Option<String>, cx: &mut Context<Self>) {
-        let payload = json!({ "mode": next, "run": run }).to_string();
-        let port = self.port;
-        let dirty = self.dirty.clone();
-        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
-            let _ = cx
-                .background_spawn(async move { http(port, "POST", "/api/mode", Some(&payload)) })
-                .await;
-            dirty.store(true, Ordering::Relaxed);
-        })
-        .detach();
+        self.post("/api/mode", json!({ "mode": next, "run": run }).to_string(), None, cx);
         // Optimistic: the chip flips immediately, the poller confirms it.
         if let Some(run) = self.state.run.as_mut() {
             run.mode = next.to_string();
@@ -611,7 +578,8 @@ impl AppUi {
         if ks.key == "enter" {
             return true;
         }
-        if ks.modifiers.control || ks.modifiers.platform {
+        // Option (macOS) and AltGr (ctrl+alt on Windows) compose characters such as @.
+        if ks.modifiers.platform || (ks.modifiers.control && !ks.modifiers.alt) {
             if ks.key == "v" {
                 if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     target.push_str(&pasted);
@@ -621,7 +589,7 @@ impl AppUi {
             target.clear();
         } else if ks.key == "backspace" {
             target.pop();
-        } else if !ks.modifiers.alt {
+        } else {
             let ch = ks.key_char.clone().or_else(|| {
                 (ks.key.chars().count() == 1).then(|| ks.key.clone())
             });
@@ -645,17 +613,13 @@ impl AppUi {
 
     // ── render pieces ──────────────────────────────────────────────────────
 
-    /// T3's conversation header: repo tile, breadcrumb, status, panel icons.
-    fn header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.state.clone();
-        let st = &state;
-        let active = state.active;
-        let repo_name = std::path::Path::new(&st.repo)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| st.repo.clone());
+    /// Header: repo, goal, run status, mode chip, panel toggle.
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = &self.state;
+        let repo_name = repo_name(&st.repo);
         let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
         let shown = self.shown_run().cloned();
+        let working = self.live_run().is_some();
         let has_run = shown.is_some();
         let panel_open = self.panel_open;
         let goal = shown
@@ -675,7 +639,7 @@ impl AppUi {
             ("offline".to_string(), ERROR)
         } else if !has_run {
             (String::new(), MUTED)
-        } else if st.active {
+        } else if working {
             ("working".to_string(), WARNING)
         } else {
             match shown.as_ref().map(|r| r.status.clone()) {
@@ -729,19 +693,7 @@ impl AppUi {
                         .text_size(px(11.))
                         .text_color(MUTED)
                         .child(
-                            div()
-                                .size(px(5.))
-                                .rounded_full()
-                                .bg(color)
-                                .with_animation(
-                                    "status-dot",
-                                    Animation::new(Duration::from_millis(1200))
-                                        .repeat()
-                                        .with_easing(ease_in_out),
-                                    move |el, delta| {
-                                        el.opacity(if active { 0.30 + 0.70 * delta } else { 1.0 })
-                                    },
-                                ),
+                            div().size(px(5.)).rounded_full().bg(color),
                         )
                         .child(label.clone())
                         .when_some(money.clone(), |el, money| el.child(format!("· {money}")))
@@ -751,7 +703,7 @@ impl AppUi {
                         }),
                 )
             })
-            .when_some(shown.clone().filter(|_| active), |el, run| {
+            .when_some(shown.clone().filter(|_| working), |el, run| {
                 let planning = run.mode == "plan";
                 let next: &'static str = if planning { "work" } else { "plan" };
                 let run_id = run.id.clone();
@@ -789,15 +741,11 @@ impl AppUi {
             })
     }
 
-    /// T3's sidebar: title bar over the traffic lights, search, recent runs,
-    /// a "Settled N" row at the foot and the icon row.
+    /// Sidebar: title row (macOS), search, recent runs, the Settled toggle and the crew.
     fn sidebar(&self, cx: &Context<Self>, _window: &Window) -> impl IntoElement {
         let st = &self.state;
         let current = self.shown_run().map(|r| r.id.clone());
-        let repo_name = std::path::Path::new(&st.repo)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| st.repo.clone());
+        let repo_name = repo_name(&st.repo);
         let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
 
         let query = self.search.trim().to_lowercase();
@@ -1030,7 +978,7 @@ impl AppUi {
             )
     }
 
-    /// The run's tasks as plain sections, the way T3 lists surfaces in a pane.
+    /// The run's tasks: unclaimed, in progress, done.
     fn board(&self) -> impl IntoElement {
         let Some(run) = &self.state.run else {
             return div()
@@ -1176,10 +1124,8 @@ impl AppUi {
         let st = self.state.clone();
         let run = st.run.clone().unwrap_or_default();
 
-        // Surface tabs: board first, like T3's pane lists its surfaces.
         let tabs = [
             (Tab::Board, format!("Board ({})", run.tasks.len())),
-            (Tab::Report, "Report".to_string()),
             (Tab::Changes, "Changes".to_string()),
         ];
         let tab_row = div()
@@ -1211,7 +1157,6 @@ impl AppUi {
 
         let content = match self.tab {
             Tab::Board => self.board().into_any_element(),
-            Tab::Report => markdown(&st.report).into_any_element(),
             Tab::Changes => changes(&st),
         };
 
@@ -1270,7 +1215,7 @@ impl AppUi {
             });
         }
 
-        if self.state.active && run.status == "running" {
+        if run.status == "running" {
             items.push(
                 div()
                     .flex()
@@ -1282,7 +1227,7 @@ impl AppUi {
                     .text_color(MUTED)
                     .child(div().size(px(6.)).rounded_full().bg(WARNING).with_animation(
                         "working-dot",
-                        Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out),
+                        Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out).with_steps(4),
                         |el, delta| el.opacity(0.3 + 0.7 * delta),
                     ))
                     .child("the crew is working…")
@@ -1295,7 +1240,7 @@ impl AppUi {
 
     fn composer(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = &self.state;
-        let live = st.active && self.shown_run().is_some();
+        let live = self.live_run().is_some();
         let no_members = st.members_cfg.is_empty();
         let focus = self.composer_focus.clone();
         let focused = focus.is_focused(window);
@@ -1339,7 +1284,7 @@ impl AppUi {
                     .child(caret(focused, "caret-composer")),
             );
 
-        // The team sits where T3 puts the model picker: click one to address it.
+        // Clicking a member starts the draft with @name.
         let team = st.members_cfg.iter().map(|m| {
             let name = m.name.clone();
             div()
@@ -1494,10 +1439,7 @@ impl Render for AppUi {
             None => {
                 let st = &self.state;
                 let peers = st.members_cfg.len();
-                let repo_name = std::path::Path::new(&st.repo)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| st.repo.clone());
+                let repo_name = repo_name(&st.repo);
                 div()
                     .id("empty-state")
                     .flex_1()
@@ -1570,16 +1512,9 @@ impl Render for AppUi {
     }
 }
 
-impl Drop for AppUi {
-    fn drop(&mut self) {
-        // The window is gone; dropping the Server field kills the whole
-        // process group (see Server::drop).
-    }
-}
-
 // ── small render helpers ───────────────────────────────────────────────────
 
-/// "now", "15m", "2h", "1d": the run row's right-hand label, like T3's.
+/// "now", "15m", "2h", "1d" since an ISO timestamp.
 fn relative_time(started_at: &str) -> String {
     let Ok(when) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
         return String::new();
@@ -1619,10 +1554,9 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-#[allow(dead_code)]
-fn short_run_id(id: &str) -> String {
-    // "2026-12-13_05-02-11" → "12-13 05-02"
-    id.replace('_', " ").chars().skip(5).collect()
+/// The folder name of a repo path, for titles.
+fn repo_name(repo: &str) -> String {
+    std::path::Path::new(repo).file_name().map_or_else(|| repo.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// HH:MM of the run's end, for the status chip.
@@ -1647,92 +1581,11 @@ fn caret(focused: bool, id: impl Into<gpui::ElementId>) -> gpui::AnyElement {
             id,
             Animation::new(Duration::from_millis(1100))
                 .repeat()
-                .with_easing(ease_in_out),
+                .with_easing(ease_in_out)
+                .with_steps(2),
             |el, progress| el.opacity(if progress < 0.5 { 1.0 } else { 0.0 }),
         )
         .into_any_element()
-}
-
-/// Minimal markdown for the report: #/## headings, - lists, ``` fences.
-fn markdown(src: &str) -> impl IntoElement {
-    if src.is_empty() {
-        return div()
-            .py_2()
-            .text_size(px(12.))
-            .text_color(MUTED)
-            .child("no report yet");
-    }
-    let mut blocks: Vec<gpui::AnyElement> = Vec::new();
-    let mut in_code = false;
-    let mut code = String::new();
-    for line in src.lines() {
-        if line.starts_with("```") {
-            if in_code {
-                blocks.push(
-                    div()
-                        .p_2()
-                        .mb_2()
-                        .bg(CANVAS)
-                        .border_1()
-                        .border_color(BORDER)
-                        .rounded_md()
-                        .text_size(px(11.5))
-                        .font_family("monospace")
-                        .child(code.clone())
-                        .into_any_element(),
-                );
-            }
-            in_code = !in_code;
-            code.clear();
-            continue;
-        }
-        if in_code {
-            code.push_str(line);
-            code.push('\n');
-            continue;
-        }
-        let t = line.trim();
-        if t.starts_with("## ") {
-            blocks.push(
-                div()
-                    .mt_3()
-                    .mb_1()
-                    .text_size(px(10.5))
-                    .font_family("monospace")
-                    .text_color(MUTED)
-                    .child(t[3..].to_uppercase())
-                    .into_any_element(),
-            );
-        } else if t.starts_with("# ") {
-            blocks.push(
-                div()
-                    .mb_2()
-                    .text_size(px(15.))
-                    .child(t[2..].to_string())
-                    .into_any_element(),
-            );
-        } else if t.starts_with("- ") {
-            blocks.push(
-                div()
-                    .flex()
-                    .gap_1()
-                    .text_size(px(12.5))
-                    .child(div().text_color(ACCENT_SOFT).child("·"))
-                    .child(div().child(t[2..].to_string()))
-                    .into_any_element(),
-            );
-        } else if t.is_empty() {
-            // paragraph break
-        } else {
-            blocks.push(
-                div()
-                    .text_size(px(12.5))
-                    .child(t.to_string())
-                    .into_any_element(),
-            );
-        }
-    }
-    div().flex().flex_col().children(blocks)
 }
 
 /// The working-tree diff, colored per line, with the peers' branches above it.
@@ -1857,7 +1710,12 @@ fn chat_entries(run: &RunDetail) -> Vec<Entry> {
         let m = &run.messages[i];
         if m.from == "you" {
             let mut j = i + 1;
-            while j < run.messages.len() && run.messages[j].from == "you" && run.messages[j].body == m.body {
+            // Same text in the same second: one broadcast, stored once per peer.
+            while j < run.messages.len()
+                && run.messages[j].from == "you"
+                && run.messages[j].body == m.body
+                && run.messages[j].at.get(..19) == m.at.get(..19)
+            {
                 j += 1;
             }
             let to = (j - i == 1 && run.members.len() > 1).then(|| m.to.clone());
@@ -2068,13 +1926,17 @@ fn url_encode(s: &str) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke");
-    // Launched from Finder or `open -n`, argv is empty: CREW_REPO names the repo.
+    // With no argument, CREW_REPO names the repo.
     let repo_arg = args
         .iter()
         .find(|a| !a.starts_with('-'))
         .cloned()
-        .or_else(|| std::env::var("CREW_REPO").ok())
-        .unwrap_or_else(|| ".".into());
+        .or_else(|| std::env::var("CREW_REPO").ok());
+    // Launched bare (Dock, menu), the cwd is / or $HOME: never run agents there.
+    let Some(repo_arg) = repo_arg else {
+        eprintln!("usage: crew-desktop <repo>   (or set CREW_REPO; `crew ui` passes it)");
+        std::process::exit(2);
+    };
     let repo = std::fs::canonicalize(&repo_arg)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or(repo_arg);
@@ -2111,10 +1973,7 @@ fn main() {
         }
     }
 
-    let repo_name = std::path::Path::new(&repo)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let repo_name = repo_name(&repo);
     let title: SharedString = format!("crew — {}", repo_name).into();
 
     gpui_platform::application().run(move |cx: &mut App| {
@@ -2136,9 +1995,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                // T3 shape: the sidebar runs to the top edge and the app draws
-                // its own title row, so the system bar is hidden but the
-                // traffic lights stay, inset like T3's.
+                // macOS: the sidebar runs to the top edge under the traffic lights.
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.clone()),
                     appears_transparent: cfg!(target_os = "macos"),
@@ -2158,16 +2015,19 @@ fn main() {
             move |window, cx| {
                 #[cfg(target_os = "macos")]
                 show_without_animation(window);
-                cx.new(move |cx| {
+                let view = cx.new(move |cx| {
                     let ui = AppUi::new(cx, server);
-                    let entity = cx.entity();
                     let dirty = ui.dirty.clone();
-                    start_poller_via_context(cx, entity, port, dirty);
+                    cx.spawn(async move |this, cx| poll_loop(this, port, dirty, cx).await).detach();
                     ui
-                })
+                });
+                window.focus(&view.read(cx).composer_focus.clone(), cx);
+                view
             },
         )
         .detach();
+        // Closing the window quits, which drops AppUi and with it the server.
+        cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);
         cx.activate(true);
     });
 }
@@ -2189,60 +2049,34 @@ fn show_without_animation(window: &Window) {
     }
 }
 
-/// Bridge so the poller is spawned on the entity's own context (main thread).
-fn start_poller_via_context(
-    cx: &mut Context<AppUi>,
-    entity: Entity<AppUi>,
-    port: u16,
-    dirty: Arc<AtomicBool>,
-) {
-    cx.spawn(async move |this: gpui::WeakEntity<AppUi>, cx: &mut AsyncApp| {
-        let _ = this;
-        poll_loop(entity, port, dirty, cx).await;
-    })
-    .detach();
-}
-
-async fn poll_loop(
-    entity: Entity<AppUi>,
-    port: u16,
-    dirty: Arc<AtomicBool>,
-    cx: &mut AsyncApp,
-) {
+/// Fetches /api/state off the UI thread once a second, or right after a POST.
+/// Holds the view weakly, so closing the window ends the loop.
+async fn poll_loop(this: WeakEntity<AppUi>, port: u16, dirty: Arc<AtomicBool>, cx: &mut AsyncApp) {
     loop {
-        let selected = entity.update(cx, |ui, _| ui.selected.clone());
+        let Ok(selected) = this.update(cx, |ui: &mut AppUi, _| ui.selected.clone()) else { return };
         let path = match &selected {
             Some(id) => format!("/api/state?run={}", url_encode(id)),
             None => "/api/state".to_string(),
         };
-        let fetched = cx
-            .background_spawn(async move { http(port, "GET", &path, None) })
-            .await;
-        let st = match fetched {
-            Ok(body) => serde_json::from_str::<Value>(&body)
-                .map(|v| parse_state(&v))
-                .unwrap_or(State {
-                    offline: true,
-                    ..State::default()
-                }),
-            Err(_) => State {
-                offline: true,
-                ..State::default()
-            },
-        };
-        entity.update(cx, |ui, cx| {
-            ui.state = st;
+        let fetched = cx.background_spawn(async move { http(port, "GET", &path, None) }).await;
+        let parsed = fetched.ok().and_then(|body| serde_json::from_str::<Value>(&body).ok());
+        let alive = this.update(cx, |ui, cx| {
+            // A failed poll keeps what is on screen and only marks it offline.
+            match &parsed {
+                Some(v) => ui.state = parse_state(v),
+                None => ui.state.offline = true,
+            }
             cx.notify();
         });
+        if alive.is_err() {
+            return;
+        }
 
-        // Refresh sooner when a POST just landed, otherwise once a second.
         for _ in 0..20 {
             if dirty.swap(false, Ordering::Relaxed) {
                 break;
             }
-            cx.background_executor()
-                .timer(Duration::from_millis(50))
-                .await;
+            cx.background_executor().timer(Duration::from_millis(50)).await;
         }
     }
 }
