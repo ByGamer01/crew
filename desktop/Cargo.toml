@@ -18,6 +18,13 @@ serde_json = "1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Already in gpui's tree: used to switch off the window's open animation,
+# which AppKit leaves frozen half-way when the app opens in the background.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSView", "NSWindow"] }
+raw-window-handle = "0.6"
+
 [profile.release]
 opt-level = 2
 strip = true

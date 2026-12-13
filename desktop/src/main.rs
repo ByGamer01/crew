@@ -10,7 +10,6 @@ use gpui::{
     WindowOptions, div, ease_in_out, px, size,
 };
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -53,19 +52,16 @@ const fn hex_rgb(hex: u32) -> gpui::Rgba {
 const CANVAS: gpui::Rgba = hex_rgb(0x000000);
 const SURFACE: gpui::Rgba = hex_rgb(0x0a0a0a);
 const RAISED: gpui::Rgba = hex_rgb(0x121316);
-const INPUT: gpui::Rgba = hex_rgb(0x16171b);
 const SIDEBAR_BG: gpui::Rgba = hex_rgb(0x0b0b0b);
 const SELECTED: gpui::Rgba = hex_rgb(0x1c1d20);
 const BORDER: gpui::Rgba = rgba(0xffffff, 0.08);
 const BORDER2: gpui::Rgba = rgba(0xffffff, 0.14);
 const TEXT: gpui::Rgba = hex_rgb(0xf5f5f5);
 const MUTED: gpui::Rgba = hex_rgb(0xa1a1a1);
-const ACCENT: gpui::Rgba = hex_rgb(0x3a5cfa);
 const ACCENT_SOFT: gpui::Rgba = hex_rgb(0x7b93ff);
 const ERROR: gpui::Rgba = hex_rgb(0xf87171);
 const WARNING: gpui::Rgba = hex_rgb(0xfbbf24);
 const GOOD: gpui::Rgba = hex_rgb(0x34d399);
-const FOCUS: gpui::Rgba = rgba(0x3a5cfa, 0.65);
 const WHITE: gpui::Rgba = hex_rgb(0xffffff);
 const CLEAR: gpui::Rgba = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
@@ -118,27 +114,23 @@ struct Task {
 }
 
 #[derive(Clone, Default)]
-#[allow(dead_code)]
 struct Message {
     from: String,
     to: String,
     task_id: Option<i64>,
     body: String,
-    time: String,
+    /// Full ISO timestamp: the chat interleaves messages and turns by it.
+    at: String,
 }
 
-#[derive(Clone, Default)]
-#[allow(dead_code)]
-struct Question {
-    id: i64,
-    from: String,
-    task_id: Option<i64>,
-    body: String,
-}
-
+/// One member's call in one round, with what it said it did.
 #[derive(Clone, Default)]
 struct Turn {
+    member: String,
     n: i64,
+    summary: Option<String>,
+    error: Option<String>,
+    at: String,
 }
 
 /// What the run cost so far; `cost_usd` is null when no call was priced.
@@ -170,11 +162,10 @@ struct RunDetail {
     status: String,
     mode: String,
     ended_at: String,
-    members: Vec<(String, i64)>,
+    members: Vec<String>,
     tasks: Vec<Task>,
     messages: Vec<Message>,
     turns: Vec<Turn>,
-    questions: Vec<Question>,
     spend: Spend,
     worktrees: Vec<Worktree>,
 }
@@ -251,7 +242,7 @@ fn parse_state(v: &Value) -> State {
         };
         rd.members = array(&run, "members")
             .iter()
-            .map(|m| (text(m, "name"), integer(m, "turns")))
+            .map(|m| text(m, "name"))
             .collect();
         rd.tasks = array(&run, "tasks")
             .iter()
@@ -270,13 +261,17 @@ fn parse_state(v: &Value) -> State {
                 to: text(m, "to_name"),
                 task_id: field(m, "task_id").as_i64(),
                 body: text(m, "body"),
-                time: text(m, "created_at").get(11..16).unwrap_or("").to_string(),
+                at: text(m, "created_at"),
             })
             .collect();
         rd.turns = array(&run, "turns")
             .iter()
             .map(|t| Turn {
+                member: text(t, "member"),
                 n: integer(t, "n"),
+                summary: opt_text(t, "summary").filter(|s| !s.trim().is_empty()),
+                error: opt_text(t, "error").filter(|s| !s.trim().is_empty()),
+                at: text(t, "ended_at"),
             })
             .collect();
         rd.spend = Spend {
@@ -288,15 +283,6 @@ fn parse_state(v: &Value) -> State {
             .map(|w| Worktree {
                 member: text(w, "member"),
                 branch: text(w, "branch"),
-            })
-            .collect();
-        rd.questions = array(&run, "questions")
-            .iter()
-            .map(|q| Question {
-                id: integer(q, "id"),
-                from: text(q, "from_name"),
-                task_id: field(q, "task_id").as_i64(),
-                body: text(q, "body"),
             })
             .collect();
         st.run = Some(rd);
@@ -434,7 +420,7 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
 
     let mut child = command
         .arg(cli_path())
-        .args(["ui", "--no-open", "--port", "0", "--json"])
+        .args(["serve", "--port", "0"])
         .current_dir(repo)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -496,21 +482,21 @@ struct AppUi {
     port: u16,
     state: State,
     selected: Option<String>,
+    /// "New chat": show the empty composer even though the server has runs.
+    new_thread: bool,
     tab: Tab,
-    goal: String,
+    /// The right-hand pane (board, report, changes) is open.
+    panel_open: bool,
+    draft: String,
     turns: usize,
     /// The mode a run started from the composer will begin in.
     starts_planning: bool,
-    replies: HashMap<i64, String>,
-    reply_focus: HashMap<i64, FocusHandle>,
     composer_focus: FocusHandle,
     /// Sidebar search: filters the run list by goal or id.
     search: String,
     search_focus: FocusHandle,
-    /// Sidebar: reveal every settled run instead of the six most recent.
+    /// Sidebar: reveal every settled run instead of the eight most recent.
     settled_open: bool,
-    /// Timeline: show the peer-to-peer traffic instead of folding it.
-    thread_open: bool,
     /// macOS can restore a stale frame; the first render forces ours once.
     sized: bool,
     dirty: Arc<AtomicBool>,
@@ -527,37 +513,70 @@ impl AppUi {
                 ..State::default()
             },
             selected: None,
+            new_thread: false,
             tab: Tab::Board,
-            goal: String::new(),
+            panel_open: true,
+            draft: String::new(),
             turns: 1,
             starts_planning: false,
-            replies: HashMap::new(),
-            reply_focus: HashMap::new(),
             composer_focus: cx.focus_handle(),
             search: String::new(),
             search_focus: cx.focus_handle(),
             settled_open: false,
-            thread_open: false,
             sized: false,
             dirty: Arc::new(AtomicBool::new(true)),
         }
     }
 
-    /// POST a run start; the poller refreshes the board right after.
-    fn post_start(&mut self, cx: &mut Context<Self>) {
-        let goal = self.goal.trim().to_string();
-        if goal.is_empty() || self.state.active {
+    /// The run on screen, unless "New chat" cleared it.
+    fn shown_run(&self) -> Option<&RunDetail> {
+        if self.new_thread {
+            None
+        } else {
+            self.state.run.as_ref()
+        }
+    }
+
+    /// The composer's one action. While the crew is working, what you type
+    /// goes into their chat (everyone, or one peer with "@name ..."); with
+    /// nobody working, it is the goal of a new run.
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let text = self.draft.trim().to_string();
+        if text.is_empty() {
             return;
         }
-        self.goal.clear();
-        self.state.active = true; // optimistic: the button flips immediately
-        let mode = if self.starts_planning { "plan" } else { "work" };
-        let body = json!({ "goal": goal, "maxTurns": ROUNDS[self.turns], "mode": mode }).to_string();
+        let live = self
+            .shown_run()
+            .filter(|_| self.state.active)
+            .map(|r| (r.id.clone(), r.members.clone()));
+        let (path, body) = match live {
+            Some((run, members)) => {
+                let (to, said) = split_mention(&text, &members);
+                if said.is_empty() {
+                    return;
+                }
+                ("/api/say", json!({ "to": to, "body": said, "run": run }).to_string())
+            }
+            None => {
+                if self.state.active || self.state.members_cfg.is_empty() {
+                    return;
+                }
+                self.state.active = true; // optimistic: the composer flips to chat
+                self.new_thread = false;
+                self.selected = None;
+                let mode = if self.starts_planning { "plan" } else { "work" };
+                (
+                    "/api/runs",
+                    json!({ "goal": text, "maxTurns": ROUNDS[self.turns], "mode": mode }).to_string(),
+                )
+            }
+        };
+        self.draft.clear();
         let port = self.port;
         let dirty = self.dirty.clone();
         cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
             let _ = cx
-                .background_spawn(async move { http(port, "POST", "/api/runs", Some(&body)) })
+                .background_spawn(async move { http(port, "POST", path, Some(&body)) })
                 .await;
             dirty.store(true, Ordering::Relaxed);
         })
@@ -585,133 +604,42 @@ impl AppUi {
         cx.notify();
     }
 
-    /// POST an answer to a member's question.
-    fn post_answer(&mut self, to: String, qid: i64, cx: &mut Context<Self>) {
-        let Some(draft) = self.replies.get(&qid) else {
-            return;
-        };
-        let body_text = draft.trim().to_string();
-        if body_text.is_empty() {
-            return;
+    /// Text editing shared by the composer and the sidebar search: GPUI ships
+    /// no input widget. Returns true when Enter was pressed.
+    fn edit(target: &mut String, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let ks = &ev.keystroke;
+        if ks.key == "enter" {
+            return true;
         }
-        self.replies.remove(&qid);
-        let payload = json!({ "to": to, "body": body_text }).to_string();
-        let port = self.port;
-        let dirty = self.dirty.clone();
-        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
-            let _ = cx
-                .background_spawn(async move { http(port, "POST", "/api/say", Some(&payload)) })
-                .await;
-            dirty.store(true, Ordering::Relaxed);
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// The sidebar search: same text editing as the composer, no submit.
-    fn handle_search(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let ks = ev.keystroke.clone();
         if ks.modifiers.control || ks.modifiers.platform {
             if ks.key == "v" {
                 if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    self.search.push_str(&pasted);
-                    cx.notify();
+                    target.push_str(&pasted);
                 }
             }
-            return;
-        }
-        if ks.modifiers.alt {
-            return;
-        }
-        if ks.key == "escape" {
-            self.search.clear();
-            cx.notify();
-            return;
-        }
-        if ks.key == "backspace" {
-            self.search.pop();
-            cx.notify();
-            return;
-        }
-        if ks.key == "enter" {
-            return;
-        }
-        let ch = ks.key_char.clone().or_else(|| {
-            ks.key
-                .chars()
-                .next()
-                .filter(|_| ks.key.chars().count() == 1)
-                .map(|c| c.to_string())
-        });
-        if let Some(ch) = ch {
-            self.search.push_str(&ch);
-            cx.notify();
-        }
-    }
-
-    fn handle_typing(&mut self, ev: &KeyDownEvent, field: Option<i64>, cx: &mut Context<Self>) {
-        let ks = ev.keystroke.clone();
-        if ks.key == "enter" {
-            match field {
-                Some(qid) => {
-                    let to = self
-                        .state
-                        .run
-                        .as_ref()
-                        .and_then(|r| r.questions.iter().find(|q| q.id == qid))
-                        .map(|q| q.from.clone());
-                    if let Some(to) = to {
-                        self.post_answer(to, qid, cx);
-                    }
-                }
-                None => self.post_start(cx),
-            }
-            return;
-        }
-        if ks.modifiers.control || ks.modifiers.platform {
-            // paste
-            if ks.key == "v" {
-                if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    match field {
-                        Some(qid) => self.replies.entry(qid).or_default().push_str(&pasted),
-                        None => self.goal.push_str(&pasted),
-                    }
-                    cx.notify();
-                }
-            }
-            return;
-        }
-        if ks.modifiers.alt {
-            return;
-        }
-        if ks.key == "backspace" {
-            match field {
-                Some(qid) => {
-                    self.replies.entry(qid).or_default().pop();
-                }
-                None => {
-                    self.goal.pop();
-                }
-            }
-            cx.notify();
-            return;
-        }
-        let ch = ks
-            .key_char
-            .clone()
-            .or_else(|| {
-                ks.key
-                    .chars()
-                    .next()
-                    .filter(|_| ks.key.chars().count() == 1)
-                    .map(|c| c.to_string())
+        } else if ks.key == "escape" {
+            target.clear();
+        } else if ks.key == "backspace" {
+            target.pop();
+        } else if !ks.modifiers.alt {
+            let ch = ks.key_char.clone().or_else(|| {
+                (ks.key.chars().count() == 1).then(|| ks.key.clone())
             });
-        if let Some(ch) = ch {
-            match field {
-                Some(qid) => self.replies.entry(qid).or_default().push_str(&ch),
-                None => self.goal.push_str(&ch),
+            if let Some(ch) = ch {
+                target.push_str(&ch);
             }
-            cx.notify();
+        }
+        cx.notify();
+        false
+    }
+
+    fn handle_search(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        Self::edit(&mut self.search, ev, cx);
+    }
+
+    fn handle_typing(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if Self::edit(&mut self.draft, ev, cx) {
+            self.send(cx);
         }
     }
 
@@ -727,28 +655,30 @@ impl AppUi {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| st.repo.clone());
         let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
-        let has_run = st.run.is_some();
-        let goal = st
-            .run
+        let shown = self.shown_run().cloned();
+        let has_run = shown.is_some();
+        let panel_open = self.panel_open;
+        let goal = shown
             .as_ref()
             .map(|r| r.goal.clone())
-            .unwrap_or_else(|| "new thread".into());
-        let round = st
-            .run
+            .unwrap_or_else(|| "New chat".into());
+        let round = shown
             .as_ref()
             .map(|r| r.turns.iter().map(|t| t.n).max().unwrap_or(0))
             .unwrap_or(0);
-        let money = st.run.as_ref().and_then(|r| match (r.spend.calls, r.spend.cost_usd) {
+        let money = shown.as_ref().and_then(|r| match (r.spend.calls, r.spend.cost_usd) {
             (0, _) => None,
             (_, Some(cost)) => Some(format!("${:.2}", cost)),
             (calls, None) => Some(format!("{} call(s)", calls)),
         });
         let (label, color) = if st.offline {
             ("offline".to_string(), ERROR)
+        } else if !has_run {
+            (String::new(), MUTED)
         } else if st.active {
-            ("running".to_string(), WARNING)
+            ("working".to_string(), WARNING)
         } else {
-            match st.run.as_ref().map(|r| r.status.clone()) {
+            match shown.as_ref().map(|r| r.status.clone()) {
                 Some(s) if s == "done" => ("done".to_string(), GOOD),
                 Some(s) => (s, MUTED),
                 None => (String::new(), MUTED),
@@ -816,12 +746,12 @@ impl AppUi {
                         .child(label.clone())
                         .when_some(money.clone(), |el, money| el.child(format!("· {money}")))
                         .when(round > 0, |el| el.child(format!("· round {round}")))
-                        .when_some(run_ended_time(st.run.as_ref()), |el, ended| {
+                        .when_some(run_ended_time(shown.as_ref()), |el, ended| {
                             el.child(format!("· {ended}"))
                         }),
                 )
             })
-            .when_some(st.run.clone(), |el, run| {
+            .when_some(shown.clone().filter(|_| active), |el, run| {
                 let planning = run.mode == "plan";
                 let next: &'static str = if planning { "work" } else { "plan" };
                 let run_id = run.id.clone();
@@ -840,16 +770,30 @@ impl AppUi {
                         .child(format!("{} ⇄ {next}", run.mode)),
                 )
             })
-            .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
-            .child(div().text_size(px(13.)).text_color(MUTED).child("⧉"))
-            .child(div().text_size(px(13.)).text_color(MUTED).child("◫"))
+            .when(has_run, |el| {
+                el.child(
+                    div()
+                        .id("panel-toggle")
+                        .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                            ui.panel_open = !ui.panel_open;
+                            cx.notify();
+                        }))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .text_size(px(11.5))
+                        .text_color(if panel_open { TEXT } else { MUTED })
+                        .hover(|el| el.bg(RAISED))
+                        .child("Board"),
+                )
+            })
     }
 
     /// T3's sidebar: title bar over the traffic lights, search, recent runs,
     /// a "Settled N" row at the foot and the icon row.
     fn sidebar(&self, cx: &Context<Self>, _window: &Window) -> impl IntoElement {
         let st = &self.state;
-        let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
+        let current = self.shown_run().map(|r| r.id.clone());
         let repo_name = std::path::Path::new(&st.repo)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -866,7 +810,7 @@ impl AppUi {
         let shown: Vec<&RunBrief> = if self.settled_open || !query.is_empty() {
             all.clone()
         } else {
-            all.iter().take(6).cloned().collect()
+            all.iter().take(8).cloned().collect()
         };
         let hidden = all.len().saturating_sub(shown.len());
 
@@ -878,6 +822,7 @@ impl AppUi {
                 div()
                     .id(SharedString::from(format!("run-{}", run.id)))
                     .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.new_thread = false;
                         ui.selected = Some(id.clone());
                         ui.dirty.store(true, Ordering::Relaxed);
                         cx.notify();
@@ -918,20 +863,15 @@ impl AppUi {
                                     .child(relative_time(&run.started_at)),
                             ),
                     )
-                    .child(div().text_size(px(13.5)).text_color(TEXT).child(run.goal.clone()))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().text_size(px(11.)).text_color(MUTED).child("▭ this Mac"))
-                            .child(div().flex_1())
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(if run.status == "running" { ACCENT_SOFT } else { MUTED })
-                                    .child("✳"),
-                            ),
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(13.5)).text_color(TEXT).child(run.goal.clone()))
+                            .when(run.status == "running", |el| {
+                                el.child(div().size(px(6.)).rounded_full().bg(WARNING))
+                            }),
                     )
                     .into_any_element(),
             );
@@ -999,11 +939,8 @@ impl AppUi {
                         gpui::MouseButton::Left,
                         |_: &gpui::MouseDownEvent, window: &mut Window, _| window.start_window_move(),
                     )
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
                     .child(div().text_size(px(13.5)).text_color(TEXT).child("crew"))
-                    .child(div().flex_1())
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("←"))
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("→"));
+                    .child(div().flex_1());
 
         div()
             .id("sidebar")
@@ -1046,27 +983,50 @@ impl AppUi {
                                     .text_color(search_color)
                                     .child(search_text),
                             )
-                            .child(div().text_size(px(12.5)).text_color(MUTED).child("⧉"))
-                            .child(div().text_size(px(12.5)).text_color(MUTED).child("✎")),
+                    )
+                    .child(
+                        div()
+                            .id("new-chat")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, window, cx| {
+                                ui.new_thread = true;
+                                ui.selected = None;
+                                window.focus(&ui.composer_focus, cx);
+                                cx.notify();
+                            }))
+                            .px_2()
+                            .py_1()
+                            .rounded_lg()
+                            .text_size(px(12.))
+                            .text_color(MUTED)
+                            .hover(|el| el.bg(RAISED).text_color(TEXT))
+                            .child("+ New"),
                     ),
             )
             .child(div().id("run-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_3()
+                    .flex_col()
+                    .gap_1()
                     .px_3()
-                    .py_2()
+                    .py_3()
                     .flex_shrink_0()
                     .border_t_1()
                     .border_color(BORDER)
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("⚙"))
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("⌘"))
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("◷"))
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
-                    .child(div().flex_1())
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("⤓")),
+                    .child(div().text_size(px(11.)).text_color(MUTED).mb_1().child("Your crew"))
+                    .children(st.members_cfg.iter().map(|m| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(avatar(&m.name, &m.provider, 18.))
+                            .child(div().text_size(px(12.5)).text_color(TEXT).child(m.name.clone()))
+                            .child(div().text_size(px(11.)).text_color(MUTED).child(m.provider.clone()))
+                            .into_any_element()
+                    }))
+                    .when(st.members_cfg.is_empty(), |el| {
+                        el.child(div().text_size(px(12.)).text_color(MUTED).child("nobody yet: run crew init"))
+                    }),
             )
     }
 
@@ -1107,18 +1067,21 @@ impl AppUi {
             ("Done", done),
         ];
         let mut blocks: Vec<gpui::AnyElement> = Vec::new();
+        if run.tasks.is_empty() {
+            blocks.push(
+                div()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("no tasks on the board yet")
+                    .into_any_element(),
+            );
+        }
         for (title, tasks) in sections {
-            let mut cards: Vec<gpui::AnyElement> = Vec::new();
             if tasks.is_empty() {
-                cards.push(
-                    div()
-                        .py_2()
-                        .text_size(px(12.))
-                        .text_color(MUTED)
-                        .child(empty_line(title))
-                        .into_any_element(),
-                );
+                continue;
             }
+            let mut cards: Vec<gpui::AnyElement> = Vec::new();
             for task in &tasks {
                 let claimed = task.assignee.is_some() && task.status != "done";
                 let card = div()
@@ -1208,127 +1171,10 @@ impl AppUi {
             .children(blocks)
     }
 
-    /// T3's second pane: the questions that need a human, then the surface tabs.
-    fn right_panel(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
+    /// The side pane: the run's board, report and working-tree diff.
+    fn right_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let st = self.state.clone();
         let run = st.run.clone().unwrap_or_default();
-
-        let mut children: Vec<gpui::AnyElement> = Vec::new();
-
-        // "Needs you" — questions from the crew; the pane keeps room for the tabs.
-        let waiting = run.questions.len();
-        for q in run.questions.iter().take(2) {
-            let qid = q.id;
-            let from = q.from.clone();
-            let focus = self
-                .reply_focus
-                .entry(q.id)
-                .or_insert_with(|| cx.focus_handle())
-                .clone();
-            let reply_focused = focus.is_focused(window);
-            let draft = self.replies.entry(q.id).or_default().clone();
-            let empty = draft.trim().is_empty();
-            children.push(
-                div()
-                    .id(SharedString::from(format!("need-{}", q.id)))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .mt_2()
-                    .ml_3()
-                    .mr_1()
-                    .p_3()
-                    .bg(SURFACE)
-                    .border_1()
-                    .border_color(BORDER)
-                    .rounded_xl()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(5.)).rounded_full().bg(WARNING))
-                            .child(div().text_size(px(11.)).text_color(MUTED).child("Needs you")),
-                    )
-                    .child(div().text_size(px(12.5)).child(q.body.clone()))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("reply-{}", q.id)))
-                            .flex()
-                            .items_center()
-                            .mt_1()
-                            .track_focus(&focus)
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
-                                    window.focus(&focus, cx);
-                                }),
-                            )
-                            .on_key_down(cx.listener(move |ui, ev: &KeyDownEvent, _, cx| {
-                                ui.handle_typing(ev, Some(qid), cx);
-                            }))
-                            .flex_1()
-                            .px_2()
-                            .py_1()
-                            .bg(INPUT)
-                            .border_1()
-                            .border_color(if reply_focused { FOCUS } else { BORDER2 })
-                            .rounded_md()
-                            .cursor(gpui::CursorStyle::IBeam)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(if draft.is_empty() && !reply_focused {
-                                                MUTED
-                                            } else {
-                                                TEXT
-                                            })
-                                            .child(if draft.is_empty() && !reply_focused {
-                                                format!("answer {}…", from)
-                                            } else {
-                                                draft
-                                            }),
-                                    )
-                                    .child(caret(reply_focused, q.id as u64)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("send-{}", q.id)))
-                            .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
-                                ui.post_answer(from.clone(), qid, cx);
-                            }))
-                            .mt_1()
-                            .px_3()
-                            .py_1()
-                            .self_start()
-                            .text_size(px(12.))
-                            .bg(if empty { RAISED } else { ACCENT })
-                            .text_color(WHITE)
-                            .rounded_md()
-                            .when(empty, |el| el.text_color(MUTED))
-                            .child("Send"),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        if waiting > 2 {
-            children.push(
-                div()
-                    .px_3()
-                    .pt_2()
-                    .text_size(px(11.5))
-                    .text_color(MUTED)
-                    .child(format!("+{} more waiting", waiting - 2))
-                    .into_any_element(),
-            );
-        }
 
         // Surface tabs: board first, like T3's pane lists its surfaces.
         let tabs = [
@@ -1379,21 +1225,7 @@ impl AppUi {
             .bg(CANVAS)
             .border_l_1()
             .border_color(BORDER)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h(px(44.))
-                    .px_3()
-                    .flex_shrink_0()
-                    .child(div().text_size(px(14.)).text_color(MUTED).child("+"))
-                    .child(div().flex_1())
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("⧉")),
-            )
-            .children(children)
-            .child(tab_row)
+            .child(div().h(px(44.)).flex_shrink_0().flex().items_end().child(tab_row))
             .child(
                 div()
                     .id("pane")
@@ -1406,165 +1238,86 @@ impl AppUi {
             )
     }
 
-    /// T3's timeline: the human's turns as bubbles, what the crew says to the
-    /// human as plain answers, and peer-to-peer traffic folded into "Thinking".
-    fn mailbox(&mut self, cx: &Context<Self>, run: &RunDetail) -> impl IntoElement {
-        let mut items: Vec<gpui::AnyElement> = Vec::new();
-        let thoughts: Vec<&Message> = run
-            .messages
-            .iter()
-            .filter(|m| m.from != "you" && m.to != "human")
-            .collect();
+    /// The group chat: your goal and messages on the right, and every peer on
+    /// the left under its own name and icon: what it did each round and what
+    /// it told a teammate (or you). One stream, in the order it happened.
+    fn timeline(&self, run: &RunDetail) -> impl IntoElement {
+        let provider_of = |name: &str| -> String {
+            self.state
+                .members_cfg
+                .iter()
+                .find(|m| m.name == name)
+                .map(|m| m.provider.clone())
+                .unwrap_or_default()
+        };
 
-        // The crew's own traffic stays out of the way: one line, open on click.
-        if !thoughts.is_empty() {
-            let mut rows: Vec<gpui::AnyElement> = Vec::new();
-            for m in &thoughts {
-                rows.push(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_3()
-                        .py_1()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(12.))
-                                .text_color(MUTED)
-                                .child(m.body.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(rgba(0xffffff, 0.30))
-                                .child(m.time.clone()),
-                        )
-                        .into_any_element(),
-                );
-            }
+        let mut items: Vec<gpui::AnyElement> = vec![you_bubble(&run.goal, None)];
+        for entry in chat_entries(run) {
+            items.push(match entry {
+                Entry::You { body, to } => you_bubble(&body, to.as_deref()),
+                Entry::Said { from, to, task, body } => {
+                    let tag = if to == "human" { "asks you".to_string() } else { format!("→ {to}") };
+                    peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false)
+                }
+                Entry::Did { member, n, summary, error } => {
+                    let (text, failed) = match (summary, error) {
+                        (_, Some(e)) => (e, true),
+                        (Some(s), None) => (s, false),
+                        (None, None) => ("took a turn".to_string(), false),
+                    };
+                    peer_row(&member, &provider_of(&member), format!("round {n}"), None, &text, false, failed)
+                }
+            });
+        }
+
+        if self.state.active && run.status == "running" {
             items.push(
                 div()
                     .flex()
-                    .flex_col()
-                    .mb_2()
-                    .child(
-                        div()
-                            .id("thoughts-toggle")
-                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.thread_open = !ui.thread_open;
-                                cx.notify();
-                            }))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .py_1()
-                            .rounded_md()
-                            .hover(|el| el.bg(RAISED))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgba(0xffffff, 0.45))
-                                    .child(if self.thread_open { "⌄" } else { "›" }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(MUTED)
-                                    .child(format!("Thinking · {} messages", thoughts.len())),
-                            ),
-                    )
-                    .when(self.thread_open, |el| {
-                        el.child(div().flex().flex_col().pl_4().children(rows))
-                    })
-                    .into_any_element(),
-            );
-        }
-
-        // What the crew tells the human is the conversation: bubbles for you,
-        // plain answers for them, in the order they happened.
-        for m in run.messages.iter().rev() {
-            if m.from == "you" {
-                items.push(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .py_1()
-                        .child(
-                            div()
-                                .max_w(px(520.))
-                                .px_3()
-                                .py_2()
-                                .bg(hex_rgb(0x26272b))
-                                .rounded_xl()
-                                .child(div().text_size(px(13.)).text_color(TEXT).child(m.body.clone())),
-                        )
-                        .into_any_element(),
-                );
-            } else if m.to == "human" {
-                items.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .py_2()
-                        .child(div().text_size(px(13.5)).text_color(TEXT).child(m.body.clone()))
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(rgba(0xffffff, 0.35))
-                                .child(m.time.clone()),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-
-        if items.is_empty() {
-            items.push(
-                div()
-                    .py_2()
+                    .items_center()
+                    .gap_2()
+                    .py_3()
+                    .pl(px(36.))
                     .text_size(px(12.))
                     .text_color(MUTED)
-                    .child("nothing yet")
+                    .child(div().size(px(6.)).rounded_full().bg(WARNING).with_animation(
+                        "working-dot",
+                        Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out),
+                        |el, delta| el.opacity(0.3 + 0.7 * delta),
+                    ))
+                    .child("the crew is working…")
                     .into_any_element(),
             );
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .children(items)
-            .with_animation(
-                SharedString::from(format!("thread-{}", run.messages.len())),
-                Animation::new(Duration::from_millis(200)).with_easing(ease_out),
-                |el, delta| el.opacity(0.35 + 0.65 * delta),
-            )
+        div().flex().flex_col().gap_1().children(items)
     }
 
     fn composer(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = &self.state;
-        let busy = st.active;
+        let live = st.active && self.shown_run().is_some();
         let no_members = st.members_cfg.is_empty();
-        let goal = self.goal.clone();
         let focus = self.composer_focus.clone();
-        let turns = self.turns;
-        let focused = self.composer_focus.is_focused(window);
+        let focused = focus.is_focused(window);
 
         let placeholder = if no_members {
-            "add members to crew.json first (crew init)".to_string()
+            "add members to crew.json first (crew init)"
+        } else if live {
+            "Message the crew — @name to talk to one of them"
+        } else if st.active {
+            "the crew is busy on another run"
         } else {
-            "Ask anything — what should the crew do?".to_string()
+            "What should the crew build?"
         };
-        let (shown, shown_color) = if goal.is_empty() {
-            (placeholder, MUTED)
+        let (shown, shown_color) = if self.draft.is_empty() {
+            (placeholder.to_string(), MUTED)
         } else {
-            (goal, TEXT)
+            (self.draft.clone(), TEXT)
         };
+        let can_send = !self.draft.trim().is_empty() && !no_members && (live || !st.active);
 
         let input = div()
             .id("composer-input")
-            .flex_1()
             .flex()
             .items_center()
             .track_focus(&focus)
@@ -1574,133 +1327,109 @@ impl AppUi {
                     window.focus(&focus, cx);
                 }),
             )
-            .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
-                ui.handle_typing(ev, None, cx);
-            }))
-            .min_h(px(24.))
+            .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| ui.handle_typing(ev, cx)))
+            .min_h(px(44.))
             .cursor(gpui::CursorStyle::IBeam)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .min_w_0()
-                    .child(div().text_size(px(13.5)).text_color(shown_color).child(shown))
+                    .child(div().text_size(px(14.)).text_color(shown_color).child(shown))
                     .child(caret(focused, "caret-composer")),
             );
 
-        let rounds_label = format!("{} rounds", ROUNDS[turns]);
+        // The team sits where T3 puts the model picker: click one to address it.
+        let team = st.members_cfg.iter().map(|m| {
+            let name = m.name.clone();
+            div()
+                .id(SharedString::from(format!("mention-{}", m.name)))
+                .on_click(cx.listener(move |ui, _: &ClickEvent, window, cx| {
+                    ui.draft = format!("@{name} {}", ui.draft.trim_start());
+                    window.focus(&ui.composer_focus, cx);
+                    cx.notify();
+                }))
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .hover(|el| el.bg(RAISED))
+                .child(avatar(&m.name, &m.provider, 16.))
+                .child(div().text_size(px(12.)).text_color(TEXT).child(m.name.clone()))
+                .into_any_element()
+        });
+
+        let seg = |id: &'static str, label: String, on: bool| {
+            div()
+                .id(id)
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .text_size(px(12.))
+                .text_color(if on { TEXT } else { MUTED })
+                .when(on, |el| el.bg(RAISED))
+                .hover(|el| el.text_color(TEXT))
+                .child(label)
+        };
 
         div()
             .id("composer")
             .flex()
             .flex_col()
-            .gap_2()
             .px_3()
-            .pt_2()
+            .pt_1()
             .pb_2()
             .bg(SURFACE)
             .border_1()
             .border_color(if focused { BORDER2 } else { BORDER })
-            .rounded_xl()
+            .rounded_2xl()
             .child(input)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(div().text_size(px(14.)).text_color(MUTED).child("⊕"))
-                    // First phase of the run: plan (propose and debate) or work (claim and execute).
-                    .child(
-                        div()
-                            .id("start-mode")
-                            .flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("mode-seg-plan")
-                                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                        ui.starts_planning = true;
-                                        cx.notify();
-                                    }))
-                                    .px_1()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .text_size(px(11.5))
-                                    .text_color(if self.starts_planning { TEXT } else { MUTED })
-                                    .hover(|el| el.text_color(TEXT))
-                                    .child("Plan"),
-                            )
-                            .child(
-                                div()
-                                    .id("mode-seg-work")
-                                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                        ui.starts_planning = false;
-                                        cx.notify();
-                                    }))
-                                    .px_1()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .text_size(px(11.5))
-                                    .text_color(if self.starts_planning { MUTED } else { TEXT })
-                                    .hover(|el| el.text_color(TEXT))
-                                    .child("Work"),
-                            ),
-                    )
+                    .gap_1()
+                    .children(team)
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("rounds")
-                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.turns = (ui.turns + 1) % ROUNDS.len();
+                    // Only a new run takes these: plan (propose and debate) or
+                    // work (claim and execute), and how many rounds at most.
+                    .when(!live, |el| {
+                        el.child(seg("mode-plan", "Plan".into(), self.starts_planning).on_click(cx.listener(
+                            |ui, _: &ClickEvent, _, cx| {
+                                ui.starts_planning = true;
                                 cx.notify();
-                            }))
-                            .px_2()
-                            .py_1()
-                            .text_size(px(11.5))
-                            .text_color(MUTED)
-                            .rounded_md()
-                            .hover(|el| el.bg(RAISED))
-                            .child(format!("✳ {rounds_label}")),
-                    )
-                    .child(div().text_size(px(14.)).text_color(MUTED).child("◍"))
+                            },
+                        )))
+                        .child(seg("mode-work", "Work".into(), !self.starts_planning).on_click(cx.listener(
+                            |ui, _: &ClickEvent, _, cx| {
+                                ui.starts_planning = false;
+                                cx.notify();
+                            },
+                        )))
+                        .child(
+                            seg("rounds", format!("{} rounds", ROUNDS[self.turns]), false)
+                                .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                    ui.turns = (ui.turns + 1) % ROUNDS.len();
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(
                         div()
-                            .id("start")
-                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.post_start(cx);
-                            }))
+                            .id("send")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| ui.send(cx)))
+                            .ml_1()
                             .size_8()
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(if busy { ERROR } else { ACCENT })
-                            .text_color(WHITE)
-                            .text_size(px(13.))
-                            .with_animation(
-                                "send-button",
-                                Animation::new(Duration::from_millis(900))
-                                    .repeat()
-                                    .with_easing(ease_in_out),
-                                move |el, delta| {
-                                    el.opacity(if busy { 0.6 + 0.4 * delta } else { 1.0 })
-                                },
-                            )
-                            .child(if busy { "■".to_string() } else { "↑".to_string() }),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(1.))
-                    .mt_1()
-                    .rounded_full()
-                    .bg(ACCENT)
-                    .with_animation(
-                        SharedString::from(if focused { "glow-on" } else { "glow-off" }),
-                        Animation::new(Duration::from_millis(180)),
-                        move |el, delta| {
-                            el.opacity(if focused { 0.75 * delta } else { 0.75 * (1. - delta) })
-                        },
+                            .bg(if can_send { WHITE } else { RAISED })
+                            .text_color(if can_send { CANVAS } else { MUTED })
+                            .text_size(px(14.))
+                            .child("↑"),
                     ),
             )
     }
@@ -1721,9 +1450,10 @@ impl Render for AppUi {
         let sidebar = self.sidebar(cx, window);
         let header = self.header(cx);
         let composer = self.composer(cx, window);
-        let right = self.right_panel(cx, window);
-        let run = self.state.run.clone();
+        let right = self.right_panel(cx);
+        let run = self.shown_run().cloned();
         let has_run = run.is_some();
+        let show_panel = has_run && self.panel_open;
 
         let body = match &run {
             Some(run) => {
@@ -1739,7 +1469,7 @@ impl Render for AppUi {
                                 .max_w(px(820.))
                                 .px_6()
                                 .py_4()
-                                .child(self.mailbox(cx, run)),
+                                .child(self.timeline(run)),
                         ),
                     )
                     .into_any_element();
@@ -1781,14 +1511,14 @@ impl Render for AppUi {
                         div()
                             .text_size(px(30.))
                             .text_color(TEXT)
-                            .child("What should the crew build?"),
+                            .child(format!("What should the crew build in {repo_name}?")),
                     )
                     .child(
                         div()
                             .mt_2()
                             .text_size(px(13.))
                             .text_color(MUTED)
-                            .child("or pick a run on the left"),
+                            .child("every AI below reads the repo, splits the work and talks it through here"),
                     )
                     .child(div().w_full().max_w(px(680.)).mt_8().child(composer))
                     .child(
@@ -1801,11 +1531,9 @@ impl Render for AppUi {
                             .gap_2()
                             .text_size(px(11.))
                             .text_color(MUTED)
-                            .child(format!("▭ {repo_name}"))
+                            .child(format!("{repo_name}"))
                             .child("·")
-                            .child(format!("✳ {peers} peers"))
-                            .child("·")
-                            .child("⊘ full access"),
+                            .child(format!("{peers} in the crew")),
                     )
                     .into_any_element()
             }
@@ -1833,7 +1561,7 @@ impl Render for AppUi {
                     .child(header)
                     .child(body),
             )
-            .when(has_run, |el| el.child(right))
+            .when(show_panel, |el| el.child(right))
             .with_animation(
                 "boot",
                 Animation::new(Duration::from_millis(240)).with_easing(ease_out),
@@ -1923,14 +1651,6 @@ fn caret(focused: bool, id: impl Into<gpui::ElementId>) -> gpui::AnyElement {
             |el, progress| el.opacity(if progress < 0.5 { 1.0 } else { 0.0 }),
         )
         .into_any_element()
-}
-
-fn empty_line(title: &str) -> &'static str {
-    match title {
-        "UNCLAIMED" => "nothing unclaimed",
-        "IN PROGRESS" => "nobody working",
-        _ => "nothing closed yet",
-    }
 }
 
 /// Minimal markdown for the report: #/## headings, - lists, ``` fences.
@@ -2116,6 +1836,218 @@ fn changes(st: &State) -> gpui::AnyElement {
         .into_any_element()
 }
 
+// ── chat pieces ────────────────────────────────────────────────────────────
+
+/// One line of the group chat.
+enum Entry {
+    /// You wrote it; `to` is one peer, or None when the whole crew got it.
+    You { body: String, to: Option<String> },
+    /// A peer wrote to a teammate, or to you ("human").
+    Said { from: String, to: String, task: Option<i64>, body: String },
+    /// A peer's turn ended: what it reports having done, or why it failed.
+    Did { member: String, n: i64, summary: Option<String>, error: Option<String> },
+}
+
+/// Messages and turns merged by time. A message you sent to everyone is
+/// stored once per peer; the chat shows it once.
+fn chat_entries(run: &RunDetail) -> Vec<Entry> {
+    let mut timed: Vec<(String, Entry)> = Vec::new();
+    let mut i = 0;
+    while i < run.messages.len() {
+        let m = &run.messages[i];
+        if m.from == "you" {
+            let mut j = i + 1;
+            while j < run.messages.len() && run.messages[j].from == "you" && run.messages[j].body == m.body {
+                j += 1;
+            }
+            let to = (j - i == 1 && run.members.len() > 1).then(|| m.to.clone());
+            timed.push((m.at.clone(), Entry::You { body: m.body.clone(), to }));
+            i = j;
+            continue;
+        }
+        timed.push((
+            m.at.clone(),
+            Entry::Said { from: m.from.clone(), to: m.to.clone(), task: m.task_id, body: m.body.clone() },
+        ));
+        i += 1;
+    }
+    for t in &run.turns {
+        timed.push((
+            t.at.clone(),
+            Entry::Did { member: t.member.clone(), n: t.n, summary: t.summary.clone(), error: t.error.clone() },
+        ));
+    }
+    // ISO timestamps sort as text; the stable sort keeps same-instant order.
+    timed.sort_by(|a, b| a.0.cmp(&b.0));
+    timed.into_iter().map(|(_, e)| e).collect()
+}
+
+/// The agent CLI's mark and colour, so each AI is recognisable at a glance.
+fn provider_mark(provider: &str) -> (&'static str, gpui::Rgba) {
+    match provider {
+        "claude" => ("✳", hex_rgb(0xd97757)),
+        "agy" | "gemini" => ("▲", hex_rgb(0x4f8ff7)),
+        "codex" => ("◎", hex_rgb(0xe5e5e5)),
+        "ollama" => ("◉", hex_rgb(0xb4b4b4)),
+        _ => ("●", hex_rgb(0x8b8b8b)),
+    }
+}
+
+fn avatar(name: &str, provider: &str, size: f32) -> gpui::AnyElement {
+    let (mark, color) = provider_mark(provider);
+    let color = if provider.is_empty() || provider == "custom" { member_color(name) } else { color };
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded_md()
+        .bg(RAISED)
+        .border_1()
+        .border_color(BORDER)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(size * 0.55))
+        .text_color(color)
+        .child(mark)
+        .into_any_element()
+}
+
+fn you_bubble(body: &str, to: Option<&str>) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_1()
+        .py_2()
+        .child(
+            div()
+                .max_w(px(560.))
+                .px_3()
+                .py_2()
+                .bg(hex_rgb(0x26272b))
+                .rounded_xl()
+                .text_size(px(13.5))
+                .text_color(TEXT)
+                .child(body.to_string()),
+        )
+        .when_some(to, |el, to| {
+            el.child(div().text_size(px(11.)).text_color(MUTED).child(format!("to {to} only")))
+        })
+        .into_any_element()
+}
+
+/// A peer speaking: icon, name, what kind of line it is, then the text.
+fn peer_row(
+    name: &str,
+    provider: &str,
+    tag: String,
+    task: Option<i64>,
+    body: &str,
+    to_you: bool,
+    failed: bool,
+) -> gpui::AnyElement {
+    div()
+        .flex()
+        .items_start()
+        .gap_3()
+        .py_2()
+        .child(avatar(name, provider, 24.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(TEXT)
+                                .child(name.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(if to_you { WARNING } else { MUTED })
+                                .child(tag),
+                        )
+                        .when_some(task, |el, id| {
+                            el.child(
+                                div()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(RAISED)
+                                    .text_size(px(11.))
+                                    .text_color(ACCENT_SOFT)
+                                    .child(format!("#{id}")),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .text_color(if failed { ERROR } else { TEXT })
+                        .when(to_you, |el| {
+                            el.px_3().py_2().rounded_lg().border_1().border_color(rgba(0xfbbf24, 0.35))
+                        })
+                        .child(body.to_string()),
+                ),
+        )
+        .into_any_element()
+}
+
+/// "@name rest" goes to that peer alone; anything else goes to everyone.
+fn split_mention(text: &str, members: &[String]) -> (String, String) {
+    if let Some(rest) = text.strip_prefix('@') {
+        let (name, said) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if members.iter().any(|m| m == name) {
+            return (name.to_string(), said.trim().to_string());
+        }
+    }
+    ("all".to_string(), text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mentions_pick_one_peer_or_everyone() {
+        let members = vec!["claude".to_string(), "gemini".to_string()];
+        assert_eq!(split_mention("@gemini check the tests", &members), ("gemini".into(), "check the tests".into()));
+        assert_eq!(split_mention("@nobody hi", &members), ("all".into(), "@nobody hi".into()));
+        assert_eq!(split_mention("ship it", &members), ("all".into(), "ship it".into()));
+    }
+
+    #[test]
+    fn a_message_to_everyone_shows_once_and_turns_interleave() {
+        let msg = |from: &str, to: &str, body: &str, at: &str| Message {
+            from: from.into(), to: to.into(), task_id: None, body: body.into(), at: at.into(),
+        };
+        let run = RunDetail {
+            members: vec!["a".into(), "b".into()],
+            messages: vec![
+                msg("you", "a", "go", "2026-01-01T00:00:02Z"),
+                msg("you", "b", "go", "2026-01-01T00:00:02Z"),
+                msg("a", "b", "done #1", "2026-01-01T00:00:04Z"),
+            ],
+            turns: vec![Turn { member: "b".into(), n: 1, summary: Some("wrote it".into()), error: None, at: "2026-01-01T00:00:03Z".into() }],
+            ..RunDetail::default()
+        };
+        let e = chat_entries(&run);
+        assert_eq!(e.len(), 3);
+        assert!(matches!(&e[0], Entry::You { to: None, .. }));
+        assert!(matches!(&e[1], Entry::Did { member, .. } if member == "b"));
+        assert!(matches!(&e[2], Entry::Said { from, .. } if from == "a"));
+    }
+}
+
 // ── poller: fetch /api/state once a second off the UI thread ───────────────
 
 fn url_encode(s: &str) -> String {
@@ -2218,9 +2150,14 @@ fn main() {
                 // .desktop entry matches; on macOS we drag it ourselves.
                 app_id: Some("crew".to_string()),
                 app_owns_titlebar_drag: cfg!(target_os = "macos"),
+                // macOS: created hidden, then shown by show_without_animation.
+                show: !cfg!(target_os = "macos"),
+                focus: !cfg!(target_os = "macos"),
                 ..Default::default()
             },
-            move |_, cx| {
+            move |window, cx| {
+                #[cfg(target_os = "macos")]
+                show_without_animation(window);
                 cx.new(move |cx| {
                     let ui = AppUi::new(cx, server);
                     let entity = cx.entity();
@@ -2233,6 +2170,23 @@ fn main() {
         .detach();
         cx.activate(true);
     });
+}
+
+/// AppKit zooms a new window in from a thumbnail, and when the app opens in
+/// the background that animation can stall half-way, leaving a skewed sliver
+/// on screen. The window is created hidden, loses the animation, then shows.
+#[cfg(target_os = "macos")]
+fn show_without_animation(window: &Window) {
+    use objc2_app_kit::{NSView, NSWindowAnimationBehavior};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
+    // Safety: GPUI hands out its own live NSView for this window.
+    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    if let Some(ns_window) = view.window() {
+        ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+        ns_window.makeKeyAndOrderFront(None);
+    }
 }
 
 /// Bridge so the poller is spawned on the entity's own context (main thread).

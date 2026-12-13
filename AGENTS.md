@@ -8,11 +8,10 @@ A crew of local coding agents: peers on a shared board and mailbox, driven throu
 |---|---|
 | `src/` | the program: one module per job (see below) |
 | `test/` | `node --test` suite; `npm test` |
-| `desktop/` | native window (Rust + GPUI) around `crew ui`; its look follows T3 Code |
-| `src/web/` | the single-page app the UI server serves |
+| `desktop/` | the app: a native window (Rust + GPUI), one chat with the whole crew; its look follows T3 Code |
 | `map/` | the System map: cards citing the code; open `map/AGENTS.md` first |
 
-`src/` modules: `cli.ts` (entry, all commands) · `config.ts` (crew.json types + loader) · `run.ts` (the round loop) · `prompt.ts` (what each agent sees) · `invoke.ts` (spawn one agent call) · `protocol.ts` (the ```crew block grammar) · `db.ts` (Store, `.crew/crew.db`) · `providers.ts` (agent CLI registry) · `report.ts` (end-of-run report) · `server.ts` (local web app) · `ui.ts` (terminal paint).
+`src/` modules: `cli.ts` (entry, all commands) · `config.ts` (crew.json types + loader) · `run.ts` (the round loop) · `prompt.ts` (what each agent sees) · `invoke.ts` (spawn one agent call) · `protocol.ts` (the ```crew block grammar) · `db.ts` (Store, `.crew/crew.db`) · `providers.ts` (agent CLI registry) · `report.ts` (end-of-run report) · `server.ts` (the window's local API, `crew serve`) · `ui.ts` (terminal paint).
 
 ## Route by what you want
 

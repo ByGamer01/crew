@@ -20,7 +20,7 @@ async function until(fn: () => Promise<boolean>, timeoutMs = 15000) {
   return false;
 }
 
-test('the app serves its page and drives a run to the report', async () => {
+test('the window API drives a run to the report', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
   writeFileSync(
     join(repo, 'crew.json'),
@@ -30,12 +30,8 @@ test('the app serves its page and drives a run to the report', async () => {
     }),
   );
 
-  const ui = await createUiServer({ repo, port: 0, open: false });
+  const ui = await createUiServer({ repo, port: 0 });
   try {
-    const page = await fetch(ui.url + '/');
-    assert.equal(page.status, 200);
-    assert.match(await page.text(), /crew/);
-
     const empty = (await (await fetch(ui.url + '/api/state')).json()) as any;
     assert.equal(empty.run, null);
     assert.equal(empty.config.members.length, 1);
@@ -74,6 +70,15 @@ test('the app serves its page and drives a run to the report', async () => {
     const reply = (await (await fetch(ui.url + '/api/state')).json()) as any;
     assert.ok(reply.run.messages.some((m: any) => m.from_name === 'you' && m.body.includes('keep the guard')));
 
+    const everyone = await fetch(ui.url + '/api/say', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ to: 'all', body: 'team: ship it' }),
+    });
+    assert.equal(everyone.status, 202);
+    const group = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.ok(group.run.messages.some((m: any) => m.from_name === 'you' && m.to_name === 'ana' && m.body === 'team: ship it'));
+
     const wrong = await fetch(ui.url + '/api/say', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -87,7 +92,7 @@ test('the app serves its page and drives a run to the report', async () => {
 
 test('the app refuses to start a run without a goal or config', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'crew-ui-empty-'));
-  const ui = await createUiServer({ repo, port: 0, open: false });
+  const ui = await createUiServer({ repo, port: 0 });
   try {
     const noGoal = await fetch(ui.url + '/api/runs', {
       method: 'POST',
@@ -118,7 +123,7 @@ test('runs expose their mode and it can be switched live', async () => {
     }),
   );
 
-  const ui = await createUiServer({ repo, port: 0, open: false });
+  const ui = await createUiServer({ repo, port: 0 });
   try {
     // A run started in plan mode says so in its state.
     const started = await fetch(ui.url + '/api/runs', {
