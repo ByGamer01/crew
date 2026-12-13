@@ -84,6 +84,7 @@ pub struct RunDetail {
 
 impl RunDetail {
     /// How the project's check ended the last time crew ran it, read from its mail.
+    // shortcut: reads the last check message only; with worktrees one round can send several, upgrade by storing the outcome per run.
     pub fn check_passed(&self) -> Option<bool> {
         let last = self.messages.iter().rev().find(|m| m.from == "check")?;
         Some(last.body.contains("` passed after"))
