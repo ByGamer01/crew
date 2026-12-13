@@ -19,6 +19,9 @@
       "role": "small refactors"
     }
   ],
+  "flow": "lead",
+  "lead": "claude",
+  "check": "npm test",
   "limits": {
     "maxTurns": 4,
     "timeoutSeconds": 900,

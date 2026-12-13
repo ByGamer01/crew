@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guessCheck, loadConfig } from '../src/config.ts';
@@ -64,4 +64,12 @@ test("init drafts the project's own test command as the check", () => {
   assert.equal(guessCheck(dir({ 'package.json': '{not json', 'Cargo.toml': '' })), 'cargo test');
   assert.equal(guessCheck(dir({ 'pyproject.toml': '[tool.pytest.ini_options]' })), 'pytest');
   assert.equal(guessCheck(dir({ 'README.md': '' })), undefined);
+});
+
+test('crew.example.json loads as a real config', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-example-'));
+  writeFileSync(join(dir, 'crew.json'), readFileSync(new URL('../crew.example.json', import.meta.url), 'utf8'));
+  const config = loadConfig(dir);
+  assert.equal(config.flow, 'lead');
+  assert.equal(config.check, 'npm test');
 });
