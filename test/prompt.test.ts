@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { peerPrompt } from '../src/prompt.ts';
+import { peerPrompt, renderBoard } from '../src/prompt.ts';
+import { Store } from '../src/db.ts';
 import type { Config } from '../src/config.ts';
 
 const config: Config = {
@@ -39,4 +40,32 @@ test('worktrees change what the prompt says about the folder', () => {
   assert.match(prompt, /your own copy of the repository/);
   assert.match(prompt, /crew\/r1\/ana/);
   assert.doesNotMatch(peerPrompt(base), /your own copy/);
+});
+
+test('the protocol rules ride once, not every round', () => {
+  assert.match(peerPrompt(base), /Protocol rules:/);
+  assert.doesNotMatch(peerPrompt({ ...base, rules: false }), /Protocol rules:/);
+});
+
+test('only a member that can run commands is told to keep a reusable script', () => {
+  const runner = peerPrompt({ ...base, member: { name: 'ana', provider: 'claude', permission: 'full' } });
+  assert.match(runner, /\.crew\/blocks\//);
+  assert.doesNotMatch(peerPrompt(base), /\.crew\/blocks\//);
+});
+
+test('the board folds old closed tasks instead of growing forever', () => {
+  const store = new Store(':memory:');
+  store.createRun('r1', 'goal');
+  for (let i = 0; i < 12; i++) {
+    const id = store.addTask('r1', `task ${i}`, null);
+    store.completeTask('r1', id, `done ${i}`, 'anyone');
+  }
+  store.addTask('r1', 'still open', null);
+
+  const board = renderBoard(store, 'r1');
+  assert.match(board, /4 older closed task\(s\) folded away: ids #1 #2 #3 #4/);
+  assert.match(board, /#13 \[unclaimed\] still open/);
+  assert.match(board, /#12 \[done\] task 11/);
+  assert.doesNotMatch(board, /#1 \[done\]/, 'the oldest closed tasks are the ones folded');
+  store.close();
 });

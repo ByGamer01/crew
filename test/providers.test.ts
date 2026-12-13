@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describeUsage, getProvider, parseOutput } from '../src/providers.ts';
+import { runTeam } from '../src/run.ts';
 
 // The CLIs answer with their own JSON shape; the crew reads text, session and
 // price from it, so one turn can continue the conversation and be accounted.
@@ -84,4 +88,25 @@ test('usage reads the same in the CLI and the report', () => {
   );
   assert.equal(describeUsage({ input: 10, output: 2, cacheRead: 0, cacheWrite: 0, costUsd: null }), '10 in / 2 out');
   assert.equal(describeUsage(null), 'no usage reported');
+});
+
+test('effort reaches the CLI, after the session it continues', () => {
+  const claude = getProvider('claude')!.build('hi', { repo: '.', permission: 'edits', session: 's1', effort: 'low' });
+  assert.deepEqual(claude.args.slice(claude.args.indexOf('--effort'), claude.args.indexOf('--effort') + 2), ['--effort', 'low']);
+  assert.ok(claude.args.indexOf('--resume') < claude.args.indexOf('--effort'));
+
+  const agy = getProvider('agy')!.build('hi', { repo: '.', permission: 'edits', effort: 'none' });
+  assert.ok(agy.args.includes('--effort'));
+});
+
+test('an effort the CLI does not know is refused before anything runs', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-effort-'));
+  await assert.rejects(
+    runTeam({
+      repo,
+      goal: 'typo',
+      config: { members: [{ name: 'claude', provider: 'claude', effort: 'turbo' }] },
+    }),
+    /effort "turbo" is not one of low, medium, high, xhigh, max/,
+  );
 });
