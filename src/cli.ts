@@ -11,6 +11,7 @@ import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
+import { landBranches, removeWorktrees } from './worktrees.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
 const VERSION = (() => {
@@ -31,6 +32,7 @@ ${bold('Usage')}
   crew status [run-id]           board, members and mail of a run
   crew report [run-id]           print the final report
   crew log <run-id> [member]     print the stored turns
+  crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew ui [options]              open the app on this folder
   crew desktop [folder]          same app in a desktop window (needs electron installed)
@@ -45,6 +47,7 @@ ${bold('up options')}
   --timeout <s>     seconds per agent call (default 900)
   --dry-run         print the prompts and exit, calling nothing
   --yes             skip the confirmation
+  --worktrees       give every member its own worktree and branch
 
 ${bold('Examples')}
   crew init
@@ -176,6 +179,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     config,
     maxTurns: flags.turns ? Number(flags.turns) : undefined,
     timeoutSeconds: flags.timeout ? Number(flags.timeout) : undefined,
+    worktrees: flags.worktrees === true ? true : undefined,
   });
 
   heading('Run finished');
@@ -228,6 +232,36 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
   store.close();
   ok(`message for ${who} queued in ${run.id}`);
   if (run.status !== 'running') warn('that run is closed, so nobody will read it');
+}
+
+function cmdLand(runId: string | undefined, flags: Record<string, string | boolean>) {
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
+  if (!run) {
+    fail(`run ${runId ?? '(latest)'} not found`);
+    process.exit(1);
+  }
+  const worktrees = store.listWorktrees(run.id);
+  store.close();
+  if (!worktrees.length) {
+    warn(`run ${run.id} has no worktrees: the peers worked in this folder`);
+    return;
+  }
+  heading(`Landing ${worktrees.length} branch(es) into the current checkout`);
+  const results = landBranches(repo, worktrees);
+  for (const result of results) {
+    if (result.ok) ok(`${result.branch}`);
+    else fail(`${result.branch}: ${result.error}`);
+  }
+  const merged = results.filter((r) => r.ok).map((r) => worktrees.find((w) => w.branch === r.branch)).filter(Boolean);
+  if (flags.clean === true && merged.length) {
+    removeWorktrees(repo, merged as typeof worktrees);
+    ok(`removed ${merged.length} worktree(s)`);
+  }
+  if (results.some((r) => !r.ok)) {
+    warn('some branches did not land; fix the conflicts and run `crew land` again');
+  }
 }
 
 function openStore(): Store | null {
@@ -359,6 +393,9 @@ async function main() {
       return;
     case 'desktop':
       await cmdDesktop(positional[0]);
+      return;
+    case 'land':
+      cmdLand(positional[0], flags);
       return;
     case 'say':
       cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);

@@ -109,6 +109,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
       messages: store.messages(run.id),
       turns: store.turns(run.id),
       questions: store.questionsForHuman(run.id),
+      worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
     },
     report: run.report ?? '',
     diff: repoDiff(repo),

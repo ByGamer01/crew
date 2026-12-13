@@ -27,8 +27,9 @@ export function buildReport(args: {
   members: MemberConfig[];
   rounds: number;
   repo: string;
+  branchDiffs?: Array<{ member: string; branch: string; stat: string }>;
 }) {
-  const { goal, tasks, messages, questions, members, rounds, repo } = args;
+  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [] } = args;
   const done = tasks.filter((t) => t.status === 'done');
   const open = tasks.filter((t) => t.status !== 'done');
   const stat = gitStat(repo);
@@ -58,6 +59,16 @@ export function buildReport(args: {
       ? messages.map((m) => `- ${m.task_id ? `[task #${m.task_id}] ` : ''}**${m.from_name} → ${m.to_name}**: ${m.body.replace(/\n/g, ' ')}`)
       : ['(nobody wrote to anybody)']),
     '',
+    ...(branchDiffs.length
+      ? [
+          '## Branches',
+          '',
+          ...branchDiffs.map((d) => `- **${d.member}** \`${d.branch}\`\n\n~~~\n${d.stat || '(no changes)'}\n~~~`),
+          '',
+          'Land them with `crew land`.',
+          '',
+        ]
+      : []),
     stat ? `## Repository\n\n~~~\n${stat}\n~~~\n` : '',
     'Turns and full replies live in the run folder: `crew log` prints them.',
     '',

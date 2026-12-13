@@ -14,6 +14,8 @@ export type MemberConfig = {
 
 export type Config = {
   members: MemberConfig[];
+  /** Give every member its own git worktree and branch (default off). */
+  worktrees?: boolean;
   limits?: {
     maxTurns?: number;
     timeoutSeconds?: number;
@@ -26,6 +28,7 @@ export type RunOptions = {
   config: Config;
   maxTurns?: number;
   timeoutSeconds?: number;
+  worktrees?: boolean;
 };
 
 export function loadConfig(repo: string): Config {
@@ -40,5 +43,5 @@ export function loadConfig(repo: string): Config {
   if (raw.leader) {
     warn('"leader" is ignored: every member is a peer now, delete the field');
   }
-  return { members: raw.members, limits: raw.limits };
+  return { members: raw.members, worktrees: raw.worktrees, limits: raw.limits };
 }

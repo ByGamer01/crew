@@ -27,7 +27,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 create table if not exists runs (
@@ -66,6 +66,14 @@ create table if not exists messages (
   read integer not null default 0,
   created_at text not null
 );
+create table if not exists worktrees (
+  run_id text not null,
+  member text not null,
+  path text not null,
+  branch text not null,
+  base text not null,
+  primary key (run_id, member)
+);
 create table if not exists turns (
   id integer primary key autoincrement,
   run_id text not null,
@@ -73,6 +81,7 @@ create table if not exists turns (
   n integer not null,
   exit_code integer,
   error text,
+  summary text,
   started_at text not null,
   ended_at text not null
 );
@@ -92,7 +101,7 @@ export class Store {
       .get();
     if (hasTasks) {
       const version = (this.db.prepare('pragma user_version').get() as { user_version?: number })?.user_version ?? 0;
-      if (version < SCHEMA_VERSION) {
+      if (version < 2) {
         this.db.close();
         throw new Error(
           `.crew/crew.db was written by crew 0.1 (leader and employees). Delete .crew/crew.db and run the team again.`,
@@ -243,10 +252,45 @@ export class Store {
       .all(runId, limit) as MessageRow[];
   }
 
-  recordTurn(runId: string, member: string, n: number, exitCode: number | null, error: string | null, startedAt: string) {
+  recordTurn(
+    runId: string,
+    member: string,
+    n: number,
+    exitCode: number | null,
+    error: string | null,
+    startedAt: string,
+    summary: string | null = null,
+  ) {
     this.db
-      .prepare('insert into turns(run_id, member, n, exit_code, error, started_at, ended_at) values (?, ?, ?, ?, ?, ?, ?)')
-      .run(runId, member, n, exitCode, error, startedAt, now());
+      .prepare('insert into turns(run_id, member, n, exit_code, error, summary, started_at, ended_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(runId, member, n, exitCode, error, summary, startedAt, now());
+  }
+
+  /** The last thing each member said it did, for the "what the others did" recap. */
+  lastSummaries(runId: string) {
+    const rows = this.db
+      .prepare(
+        "select member, summary from turns where run_id = ? and summary is not null and summary <> '' order by id desc",
+      )
+      .all(runId) as Array<{ member: string; summary: string }>;
+    const seen = new Map<string, string>();
+    for (const row of rows) if (!seen.has(row.member)) seen.set(row.member, row.summary);
+    return seen;
+  }
+
+  addWorktree(runId: string, w: { member: string; path: string; branch: string; base: string }) {
+    this.db
+      .prepare('insert or replace into worktrees(run_id, member, path, branch, base) values (?, ?, ?, ?, ?)')
+      .run(runId, w.member, w.path, w.branch, w.base);
+  }
+
+  listWorktrees(runId: string) {
+    return this.db.prepare('select member, path, branch, base from worktrees where run_id = ? order by rowid').all(runId) as Array<{
+      member: string;
+      path: string;
+      branch: string;
+      base: string;
+    }>;
   }
 
   turns(runId: string) {

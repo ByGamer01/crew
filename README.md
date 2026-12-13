@@ -84,6 +84,27 @@ crew status                      # board, members and mailbox
 5. **The end** is not a speech: the program writes `report.md` with the board, every message and the `git status`/`git diff --stat` of the working tree. Nothing is summarised by a model that could flatter itself.
 6. `crew log <run-id>` prints every prompt and every reply, and `crew status` shows the board and the mailbox at any time.
 
+### Worktrees
+
+By default every peer works in your checkout, so they see each other's files as they go. When the work is risky, give each one a copy:
+
+```json
+{ "worktrees": true }
+```
+
+or `crew up "..." --worktrees`. Each member gets `.crew/worktrees/<run>/<member>` and a branch `crew/<run>/<member>` cut from the current commit. At the end of the run the program commits whatever they left and the report lists every branch with its diff. Merge them with:
+
+```
+$ crew land            # one merge per branch, conflicts reported, tree left usable
+$ crew land --clean    # and remove the worktrees that landed
+```
+
+Landing is one branch at a time: if a conflict stops one, the others still go in and you can retry after fixing.
+
+### What everyone sees
+
+Before each turn a peer gets, besides the board and its inbox, one line per teammate saying what that teammate did on its last turn. That is the difference between a pile of parallel sessions and a crew: nobody needs to ask "what are you doing", it is already in the prompt.
+
 ### Asking you
 
 Peers can address the human with `msg human: <question>`. Those messages do not wake anybody; they surface as **Needs you** in the app and in `crew status`, and you answer with `crew say <member> "..."` or from the app. Your answer lands in that peer's mailbox and it reads it on its next turn, like any other message:
@@ -158,15 +179,14 @@ Members are just names: use the same provider twice with different roles if you 
 
 ## Limits of the current version
 
-- No worktrees: members share one working tree.
 - No MCP: the mailbox is a prompt protocol, so `msg` is read at the start of the next turn, never mid-turn.
 - Rounds are synchronous: a fast peer waits for the slow one before the next round.
+- With worktrees on, peers cannot see each other's edits while they work; the recap tells them what changed, not how it looks.
 - No token accounting per provider; only turns and failures are stored.
 - The board is flat: no epics, no dependencies between tasks.
 
 ## Roadmap
 
-- `--worktree`: one git worktree per member, merged by whoever closes the last task.
 - `crew watch`: a live terminal board.
 - Task dependencies (`task add after #2`).
 - Per-member budgets and a stop when a provider errors twice.
@@ -175,7 +195,7 @@ Members are just names: use the same provider twice with different roles if you 
 
 ## Credits
 
-The shape of the app owes three ideas to [Orca](https://github.com/stablyai/orca) (MIT): *needs you* attention for a peer that is blocked on a human, reviewing the working-tree diff inside the app, and worktrees per worker (still on the roadmap here). No code was copied.
+Four ideas come from [Orca](https://github.com/stablyai/orca) (MIT): *needs you* attention for a peer blocked on a human, reviewing the diff inside the app, worktrees per worker, and showing each agent what the others are doing. No code was copied.
 
 ## License
 

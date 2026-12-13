@@ -6,6 +6,15 @@ import type { MemberConfig, RunOptions } from './config.ts';
 import { peerPrompt, renderBoard, renderInbox } from './prompt.ts';
 import { invoke, type Call } from './invoke.ts';
 import { buildReport } from './report.ts';
+import {
+  commitWorktrees,
+  createWorktrees,
+  diffBranch,
+  ensureCrewIgnored,
+  headCommit,
+  isGitRepo,
+  type MemberWorktree,
+} from './worktrees.ts';
 import { dim, step, warn } from './ui.ts';
 
 export type RunResult = {
@@ -16,6 +25,7 @@ export type RunResult = {
   messages: ReturnType<Store['messages']>;
   failures: Array<{ member: string; error: string }>;
   rounds: number;
+  worktrees: MemberWorktree[];
 };
 
 function uniqueRunId() {
@@ -46,9 +56,29 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     step(m.name, dim(`${m.provider}${m.role ? ` · ${m.role}` : ''}`));
   }
 
+  const useWorktrees = options.worktrees ?? config.worktrees ?? false;
+  let worktrees: MemberWorktree[] = [];
+  if (useWorktrees) {
+    if (!isGitRepo(repo)) throw new Error('worktrees need a git repository with at least one commit');
+    ensureCrewIgnored(repo);
+    const base = headCommit(repo);
+    worktrees = createWorktrees(repo, runId, config.members.map((m) => m.name), base);
+    for (const worktree of worktrees) store.addWorktree(runId, worktree);
+    step('worktrees', dim(`${worktrees.length} branches from ${base.slice(0, 7)}`));
+  }
+  const cwdFor = (member: MemberConfig) => worktrees.find((w) => w.member === member.name)?.path ?? repo;
+  const treeFor = (member: MemberConfig) => worktrees.find((w) => w.member === member.name);
+
   const failures: Array<{ member: string; error: string }> = [];
   const muted = new Set<string>();
   let rounds = 0;
+
+  const recap = () => {
+    const last = store.lastSummaries(runId);
+    return config.members
+      .filter((m) => last.has(m.name))
+      .map((m) => ({ name: m.name, text: last.get(m.name) as string }));
+  };
 
   const saveTurn = (member: string, round: number, prompt: string, call: Call) => {
     writeFileSync(
@@ -76,9 +106,19 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   const takeTurn = async (member: MemberConfig, round: number, prompt: string) => {
     const startedAt = new Date().toISOString();
     step(member.name, dim(`round ${round}…`));
-    const call = await invoke({ repo, member, prompt, timeoutSeconds });
+    const call = await invoke({ repo: cwdFor(member), member, prompt, timeoutSeconds });
     saveTurn(member.name, round, prompt, call);
-    store.recordTurn(runId, member.name, round, call.exitCode, call.error, startedAt);
+    const said = parseDirectives(call.text);
+    const summary = [...said].reverse().find((d) => d.kind === 'done');
+    store.recordTurn(
+      runId,
+      member.name,
+      round,
+      call.exitCode,
+      call.error,
+      startedAt,
+      summary && summary.kind === 'done' ? summary.summary : null,
+    );
     store.bumpTurns(runId, member.name);
     if (call.error) {
       failures.push({ member: member.name, error: call.error });
@@ -139,6 +179,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         mine: '',
         round: 0,
         maxTurns,
+        others: recap(),
+        worktree: treeFor(member) ? { branch: treeFor(member)!.branch, path: treeFor(member)!.path } : undefined,
       });
       const call = await takeTurn(member, 0, prompt);
       apply(member, call.text);
@@ -179,6 +221,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           mine: mine.map((t) => `- #${t.id} ${t.title}`).join('\n'),
           round,
           maxTurns,
+          others: recap(),
+          worktree: treeFor(member) ? { branch: treeFor(member)!.branch, path: treeFor(member)!.path } : undefined,
         });
         const call = await takeTurn(member, round, prompt);
         store.markRead(unread.map((m) => m.id));
@@ -190,7 +234,22 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   const tasks = store.listTasks(runId);
   const messages = store.messages(runId);
   const questionsForHuman = store.questionsForHuman(runId);
-  const report = buildReport({ goal, tasks, messages, questions: questionsForHuman, members: config.members, rounds, repo });
+  if (worktrees.length) {
+    const committed = commitWorktrees(repo, worktrees, runId);
+    for (const c of committed) step(c.member, dim(c.committed ? 'changes committed on its branch' : 'no changes'));
+  }
+
+  const branchDiffs = worktrees.map((w) => diffBranch(repo, w.base, w.branch, w.member));
+  const report = buildReport({
+    goal,
+    tasks,
+    messages,
+    questions: questionsForHuman,
+    members: config.members,
+    rounds,
+    repo,
+    branchDiffs,
+  });
   const reportPath = join(dir, 'report.md');
   writeFileSync(reportPath, report);
   writeFileSync(
@@ -201,5 +260,5 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   store.finishRun(runId, failures.length === config.members.length ? 'failed' : 'done', report);
   store.close();
 
-  return { runId, dir, reportPath, tasks, messages, failures, rounds };
+  return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees };
 }

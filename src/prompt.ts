@@ -58,6 +58,9 @@ export function peerPrompt(args: {
   mine: string;
   round: number;
   maxTurns: number;
+  worktree?: { branch: string; path: string };
+  /** What each peer said it did on its last turn, so everyone sees the work. */
+  others?: Array<{ name: string; text: string }>;
 }) {
   const { config, goal, member, board, inbox, mine, round, maxTurns } = args;
   const kickoff = round === 0;
@@ -65,10 +68,21 @@ export function peerPrompt(args: {
     `You are ${member.name}, one of ${config.members.length} developers working in this repository as equals. There is no leader and nobody assigns you work: the team coordinates on a shared board and by messaging each other.${member.role ? ` Your speciality: ${member.role}.` : ''}`,
     `Goal the team shares: ${goal}`,
     `Team: ${renderTeam(config, member.name)}.`,
+    ...(args.worktree
+      ? [
+          `You are working in your own copy of the repository at ${args.worktree.path}, on branch ${args.worktree.branch}. Other peers have their own copies: your edits are not visible to them until the human lands the branches. Do not merge, rebase or push; just work and close tasks.`,
+        ]
+      : []),
     kickoff ? 'This is the first round: the board is still empty.' : `Round ${round} of at most ${maxTurns}.`,
     `Shared board:\n${board}`,
     `Your open tasks:\n${mine || '(nothing claimed by you — take something unclaimed or add what is missing)'}`,
     `Inbox (messages since your last turn):\n${inbox}`,
+    ...(args.others && args.others.length
+      ? [
+          'What the others did on their last turn (they work in the same repository):',
+          ...args.others.map((other) => `- ${other.name}: ${other.text}`),
+        ]
+      : []),
     [
       'What to do this round:',
       kickoff
