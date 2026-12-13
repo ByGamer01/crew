@@ -417,6 +417,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     // A check that keeps failing for reasons outside the task (a broken test
     // elsewhere, a typo in the command) must not reopen it forever.
     const MAX_REOPENS = 2;
+    let lastCheck: { command: string; passed: boolean; after: string } | null = null;
     const reopens = new Map<number, number>();
 
     const runCheck = async () => {
@@ -427,6 +428,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         const here = closed.filter((c) => cwdFor(c.by) === cwd);
         const ids = here.map((c) => `#${c.id}`).join(', ');
         const failed = await check(cwd);
+        lastCheck = { command, passed: !failed, after: ids };
         step('check', failed ? `\`${command}\` failed after ${ids}` : dim(`\`${command}\` passed after ${ids}`));
         for (const c of here) {
           const reopen = failed !== null && (reopens.get(c.id) ?? 0) < MAX_REOPENS;
@@ -533,6 +535,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       budgetUsd,
       flow,
       lead,
+      check: lastCheck,
     });
     const reportPath = join(dir, 'report.md');
     writeFileSync(reportPath, report);

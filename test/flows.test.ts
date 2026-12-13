@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,6 +104,8 @@ test("the project's check reopens a task it fails, and the closer fixes it", asy
   // The first close fails the check (output included) and reopens; the second passes quietly.
   assert.ok(checks.some((b) => b.includes('failed after #1') && b.includes('fixed is missing')));
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2']);
+  // The report says how the check ended, for whoever reads it in the morning.
+  assert.match(readFileSync(result.reportPath, 'utf8'), /Check `test -f fixed.*` passed after #\d/);
 });
 
 test('a check that never passes reopens a task twice, then leaves it to a human', async () => {
