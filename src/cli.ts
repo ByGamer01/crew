@@ -255,6 +255,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
             : '  all peers: nobody assigns work, they claim it from the board',
       ),
     );
+    if (config.check) line(dim(`  check: crew runs \`${config.check}\` after rounds that close tasks`));
     line(dim('\nThis runs real agents in this folder and spends real quota.'));
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await rl.question('Continue? [y/N] ');

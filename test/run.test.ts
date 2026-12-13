@@ -317,3 +317,48 @@ test('an empty reply is a failed call, so the member is tried again instead of m
   // Round 0, then both rounds: the unclaimed goal keeps it called, never muted.
   assert.equal(result.failures.length, 3);
 });
+
+test('a member asked while its own turn runs answers in a fresh conversation', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-busy-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const log = join(dir, 'calls.log');
+  // A Claude stand-in: ana asks bruno in round 1 while bruno's own round-1 call is still running.
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const prompt = args[args.indexOf('-p') + 1];
+const me = process.env.CREW_MEMBER;
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : '-';
+const say = (result, session) => console.log(JSON.stringify({ result, session_id: session, total_cost_usd: 0, usage: {} }));
+if (prompt.includes('is waiting for your answer')) {
+  fs.appendFileSync(${JSON.stringify(log)}, me + ' answer resume=' + resume + '\\n');
+  say('bruno says yes', 'answer-' + me);
+} else if (prompt.includes('first round')) {
+  say('\`\`\`crew\\ntask add: ' + me + ' work\\ndone: looked\\n\`\`\`', 'main-' + me);
+} else if (me === 'ana' && !prompt.includes('Answers to what you asked')) {
+  setTimeout(() => say('\`\`\`crew\\nask bruno: ready?\\ndone: asked\\n\`\`\`', 'main-ana'), 100);
+} else {
+  setTimeout(() => say('\`\`\`crew\\ndone: worked\\n\`\`\`', 'main-' + me), me === 'bruno' ? 1500 : 0);
+}
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'talk while working',
+      config: { members: [{ name: 'ana', provider: 'claude' }, { name: 'bruno', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+    });
+    assert.equal(readFileSync(log, 'utf8').trim(), 'bruno answer resume=-', 'the answer did not reuse the busy session');
+    const store = new Store(join(repo, '.crew', 'crew.db'));
+    const bruno = store.listMembers(result.runId).find((m) => m.name === 'bruno');
+    store.close();
+    assert.equal(bruno?.session, 'main-bruno', "bruno's own conversation was not replaced by the answer's");
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
