@@ -1,38 +1,53 @@
 //! The group chat: messages and turns merged into one thread, and @mentions.
 
+use crate::app::AppUi;
 use crate::state::{Member, RunDetail};
 #[cfg(test)]
 use crate::state::{Message, Turn};
 use crate::theme::*;
 use gpui::prelude::*;
-use gpui::{div, ease_in_out, px, Animation, AnimationExt};
+use gpui::{div, ease_in_out, px, Animation, AnimationExt, Context};
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// The group chat: your goal and messages on the right, and every peer on the
-/// left under its own name and icon: what it did each round and what it told a
-/// teammate (or you). One stream, in the order it happened.
-pub fn timeline(run: &RunDetail, members: &[Member]) -> gpui::AnyElement {
+/// left under its own name and icon. What the peers did and told each other
+/// folds into one "worked" row per stretch; what they ask you, and failures,
+/// stay in view. `open` holds the stretches you unfolded.
+pub fn timeline(run: &RunDetail, members: &[Member], open: &HashSet<String>, cx: &mut Context<AppUi>) -> gpui::AnyElement {
     let provider_of = |name: &str| members.iter().find(|m| m.name == name).map(|m| m.provider.clone()).unwrap_or_default();
+    let row = |entry: Entry| match entry {
+        Entry::You { body, to } => you_bubble(&body, to.as_deref()),
+        Entry::Said { from, to, task, body } => {
+            let tag = if to == "human" { "asks you".to_string() } else { format!("→ {to}") };
+            peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false)
+        }
+        Entry::Did { member, n, summary, error } => {
+            let (text, failed) = match (summary, error) {
+                (_, Some(e)) => (e, true),
+                (Some(s), None) => (s, false),
+                (None, None) => ("took a turn".to_string(), false),
+            };
+            // Round 0 is everyone reading the repo before the board exists.
+            let tag = if n == 0 { "first look".to_string() } else { format!("round {n}") };
+            peer_row(&member, &provider_of(&member), tag, None, &text, false, failed)
+        }
+    };
 
     let mut items: Vec<gpui::AnyElement> = vec![you_bubble(&run.goal, None)];
-    for entry in chat_entries(run) {
-        items.push(match entry {
-            Entry::You { body, to } => you_bubble(&body, to.as_deref()),
-            Entry::Said { from, to, task, body } => {
-                let tag = if to == "human" { "asks you".to_string() } else { format!("→ {to}") };
-                peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false)
+    for group in fold_work(chat_entries(run)) {
+        match group {
+            Group::Shown(entry) => items.push(row(entry)),
+            Group::Work { first, entries } => {
+                let key = format!("{}:{first}", run.id);
+                let unfolded = open.contains(&key);
+                items.push(work_toggle(&key, &entries, unfolded, cx));
+                if unfolded {
+                    let rows: Vec<_> = entries.into_iter().map(&row).collect();
+                    items.push(div().ml(px(8.)).pl_3().border_l_1().border_color(BORDER).children(rows).into_any_element());
+                }
             }
-            Entry::Did { member, n, summary, error } => {
-                let (text, failed) = match (summary, error) {
-                    (_, Some(e)) => (e, true),
-                    (Some(s), None) => (s, false),
-                    (None, None) => ("took a turn".to_string(), false),
-                };
-                // Round 0 is everyone reading the repo before the board exists.
-                let tag = if n == 0 { "first look".to_string() } else { format!("round {n}") };
-                peer_row(&member, &provider_of(&member), tag, None, &text, false, failed)
-            }
-        });
+        }
     }
 
     if run.status == "running" {
@@ -66,6 +81,71 @@ pub enum Entry {
     Said { from: String, to: String, task: Option<i64>, body: String },
     /// A peer's turn ended: what it reports having done, or why it failed.
     Did { member: String, n: i64, summary: Option<String>, error: Option<String> },
+}
+
+pub enum Group {
+    /// Stays in view: yours, a question for you, a failure.
+    Shown(Entry),
+    /// A stretch of peers working and talking among themselves; `first` is
+    /// the index of its first entry, which keys whether it is unfolded.
+    Work { first: usize, entries: Vec<Entry> },
+}
+
+fn is_work(entry: &Entry) -> bool {
+    match entry {
+        Entry::You { .. } => false,
+        Entry::Said { to, .. } => to != "human",
+        Entry::Did { error, .. } => error.is_none(),
+    }
+}
+
+/// Folds each run of consecutive work entries into one group.
+pub fn fold_work(entries: Vec<Entry>) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for (i, entry) in entries.into_iter().enumerate() {
+        if !is_work(&entry) {
+            groups.push(Group::Shown(entry));
+        } else if let Some(Group::Work { entries, .. }) = groups.last_mut() {
+            entries.push(entry);
+        } else {
+            groups.push(Group::Work { first: i, entries: vec![entry] });
+        }
+    }
+    groups
+}
+
+/// "claude, codex worked · 4 steps ›": click to unfold what they did.
+fn work_toggle(key: &str, entries: &[Entry], unfolded: bool, cx: &mut Context<AppUi>) -> gpui::AnyElement {
+    let mut names: Vec<&str> = Vec::new();
+    for e in entries {
+        let name = match e {
+            Entry::Said { from, .. } => from.as_str(),
+            Entry::Did { member, .. } => member.as_str(),
+            Entry::You { .. } => continue,
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let steps = if entries.len() == 1 { "1 step".to_string() } else { format!("{} steps", entries.len()) };
+    let key = key.to_string();
+    div()
+        .id(gpui::SharedString::from(format!("work-{key}")))
+        .flex()
+        .items_center()
+        .gap_2()
+        .py_2()
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(MUTED)
+        .hover(|el| el.text_color(TEXT))
+        .child(format!("{} worked · {steps}", names.join(", ")))
+        .child(icon(if unfolded { "chevron-down" } else { "chevron-right" }, 13., MUTED))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.toggle_work(&key);
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// Messages and turns merged by time. A message you sent to everyone is
@@ -240,5 +320,20 @@ mod tests {
         assert!(matches!(&e[0], Entry::You { to: None, .. }));
         assert!(matches!(&e[1], Entry::Did { member, .. } if member == "b"));
         assert!(matches!(&e[2], Entry::Said { from, .. } if from == "a"));
+    }
+
+    #[test]
+    fn peer_work_folds_but_questions_and_failures_stay() {
+        let did = |m: &str, error: Option<&str>| Entry::Did { member: m.into(), n: 1, summary: None, error: error.map(Into::into) };
+        let said = |to: &str| Entry::Said { from: "a".into(), to: to.into(), task: None, body: "x".into() };
+        let groups = fold_work(vec![did("a", None), said("b"), said("human"), did("b", None), did("b", Some("crashed"))]);
+        let shape: Vec<String> = groups
+            .iter()
+            .map(|g| match g {
+                Group::Work { first, entries } => format!("work@{first}x{}", entries.len()),
+                Group::Shown(_) => "shown".into(),
+            })
+            .collect();
+        assert_eq!(shape, ["work@0x2", "shown", "work@3x1", "shown"]);
     }
 }

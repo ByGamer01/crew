@@ -77,6 +77,7 @@ const ICONS: &[(&str, &str)] = &[
     ("arrow-up", include_str!("../icons/arrow-up.svg")),
     ("check", include_str!("../icons/check.svg")),
     ("chevron-down", include_str!("../icons/chevron-down.svg")),
+    ("chevron-right", include_str!("../icons/chevron-right.svg")),
     ("external-link", include_str!("../icons/external-link.svg")),
     ("folder", include_str!("../icons/folder.svg")),
     ("git-branch", include_str!("../icons/git-branch.svg")),
@@ -103,7 +104,6 @@ pub fn icon(name: &'static str, size: f32, color: gpui::Rgba) -> gpui::Svg {
     svg().path(format!("icons/{name}.svg")).size(px(size)).flex_shrink_0().text_color(color)
 }
 
-/// The agent CLI's mark and colour, so each AI is recognisable at a glance.
 /// The agent CLI's mark and colour. CLIs without a mark get their initial.
 pub fn provider_mark(provider: &str) -> (String, gpui::Rgba) {
     let known = match provider {

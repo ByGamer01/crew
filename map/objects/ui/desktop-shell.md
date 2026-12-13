@@ -24,26 +24,26 @@ One crate, one file per job:
 | `server.rs` | the `crew serve` child and the localhost HTTP client |
 | `state.rs` | `/api/state` and `/api/providers` parsed into plain structs |
 | `app.rs` | the view: sidebar, header, composer with the crew picker, side panel, settings |
-| `chat.rs` | the thread: messages and turns merged in order, `@mentions` |
+| `chat.rs` | the thread: messages and turns merged in order, peer work folded, `@mentions` |
 | `panel.rs` | the board and the diff |
 | `theme.rs` | palette, Lucide icons (`desktop/icons`, compiled in), avatars, caret |
 
-- The chat: messages and turns merged by time (`chat_entries`, `desktop/src/chat.rs:73`), each peer under its own name and provider icon, a message to everyone shown once (`timeline`, `desktop/src/chat.rs:14`).
-- The composer starts a run when the shown run is not working and talks to it while it is: plain text to everyone (`to: "all"`), `@name …` to one (`send`, `desktop/src/app.rs:137`; `split_mention`, `desktop/src/chat.rs:201`).
-- The crew picker sends `members` and `effort` with `POST /api/runs`: who joins, and how hard each one thinks (`crew_picker`, `desktop/src/app.rs:589`; `picked`, `desktop/src/app.rs:131`).
-- Providers (the gear) lists `/api/providers`, installed first, and drives `/api/login`, `/api/login/input` and `/api/logout`; a sign-in that needs a terminal opens one, the others show their output, open the link and take the code (`settings`, `desktop/src/app.rs:800`; `provider_row`, `desktop/src/app.rs:854`; `login_card`, `desktop/src/app.rs:1032`). *Add your own* posts a provider to `/api/providers` (`add_provider_form`, `desktop/src/app.rs:925`).
-- The crew picker also lists installed CLIs that have no seat yet; a click posts `/api/members` (`desktop/src/app.rs:713`).
-- macOS: the app is activated before the window exists; the window is created hidden, loses AppKit's open animation (which stalls half-way when the app opens in the background) and comes forward after its first frame, or after 300 ms (`show_without_animation`, `desktop/src/main.rs:136`).
+- The chat: messages and turns merged by time (`chat_entries`, `desktop/src/chat.rs:153`), each peer under its own name and provider icon, a message to everyone shown once (`timeline`, `desktop/src/chat.rs:17`). What the peers did and told each other folds into one "worked · N steps" row per stretch, unfolded on click; questions for you and failures stay in view (`fold_work`, `desktop/src/chat.rs:103`).
+- The composer starts a run when the shown run is not working and talks to it while it is: plain text to everyone (`to: "all"`), `@name …` to one (`send`, `desktop/src/app.rs:146`; `split_mention`, `desktop/src/chat.rs:281`).
+- The crew picker sends `members` and `effort` with `POST /api/runs`: who joins, and how hard each one thinks (`crew_picker`, `desktop/src/app.rs:598`; `picked`, `desktop/src/app.rs:140`).
+- Providers (the gear) lists `/api/providers`, installed first, and drives `/api/login`, `/api/login/input` and `/api/logout`; a sign-in that needs a terminal opens one, the others show their output, open the link and take the code (`settings`, `desktop/src/app.rs:809`; `provider_row`, `desktop/src/app.rs:863`; `login_card`, `desktop/src/app.rs:1041`). *Add your own* posts a provider to `/api/providers` (`add_provider_form`, `desktop/src/app.rs:934`).
+- The crew picker also lists installed CLIs that have no seat yet; a click posts `/api/members` (`desktop/src/app.rs:722`).
+- macOS: the window is created hidden, loses AppKit's open animation and comes forward after its first frame, or after 300 ms, asking for focus as it shows, so Stage Manager centres it instead of leaving it in its side strip (`show_without_animation`, `desktop/src/main.rs:133`).
 - Takes the repo from the first non-flag argv or `CREW_REPO`; with neither it prints usage and exits 2, so agents never run in `/` or `$HOME` (`desktop/src/main.rs:24`).
 - Spawns the CLI at `../src/cli.ts` relative to the crate (overridable with `CREW_CLI`) — `cli_path`, `desktop/src/server.rs:80`; the child command line is `serve --port 0` — `desktop/src/server.rs:100`.
 - Reads the child's stdout until the JSON line with the port arrives, then keeps draining the pipe in a thread so the server never blocks — `spawn_server`, `desktop/src/server.rs:85`.
 - Talks to the server with a hand-rolled localhost HTTP client (the server always sends `Content-Length`) — `http`, `desktop/src/server.rs:11`.
-- A poller fetches `/api/state` about once a second, or right after a POST, and holds the view weakly so closing the window ends it — `poll_loop`, `desktop/src/main.rs:157`.
+- A poller fetches `/api/state` about once a second, or right after a POST, and holds the view weakly so closing the window ends it — `poll_loop`, `desktop/src/main.rs:162`.
 - The server is its own process-group leader (`process_group(0)`, `desktop/src/server.rs:92`); dropping it signals the whole group, SIGTERM then SIGKILL, so the agents die with the window — `impl Drop for Server`, `desktop/src/server.rs:46`. The server also exits when its stdin pipe closes, which covers a killed window.
 - `--smoke`: spawn the server, check one `/api/state` round-trip, print `SMOKE_OK`/`SMOKE_FAIL`, exit without a window — `desktop/src/main.rs:22`.
 - Started via `crew ui <folder>` (or `crew desktop`), which looks for `desktop/target/release/crew-desktop`, then the debug build — `cmdDesktop`, `src/cli.ts:260`.
 
-Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:73`, `desktop/src/main.rs:136`
+Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:153`, `desktop/src/main.rs:133`
 
 ## Connected to
 

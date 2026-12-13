@@ -61,12 +61,20 @@ pub struct AppUi {
     code_focus: FocusHandle,
     /// Sidebar: every settled run instead of the eight most recent.
     settled_open: bool,
+    /// Folded "worked" rows in the chat that you unfolded, by run and position.
+    work_open: HashSet<String>,
     /// macOS can restore a stale frame; the first render forces ours once.
     sized: bool,
     pub dirty: Arc<AtomicBool>,
 }
 
 impl AppUi {
+    pub fn toggle_work(&mut self, key: &str) {
+        if !self.work_open.remove(key) {
+            self.work_open.insert(key.to_string());
+        }
+    }
+
     pub fn new(cx: &mut Context<Self>, server: Server) -> Self {
         Self {
             server,
@@ -93,6 +101,7 @@ impl AppUi {
             search_focus: cx.focus_handle(),
             code_focus: cx.focus_handle(),
             settled_open: false,
+            work_open: HashSet::new(),
             sized: false,
             dirty: Arc::new(AtomicBool::new(true)),
         }
@@ -1153,7 +1162,7 @@ impl Render for AppUi {
                         .overflow_y_scroll()
                         .flex()
                         .justify_center()
-                        .child(div().w_full().max_w(px(820.)).px_6().py_4().child(timeline(run, &self.state.members))),
+                        .child(div().w_full().max_w(px(820.)).px_6().py_4().child(timeline(run, &self.state.members, &self.work_open, cx))),
                 )
                 .child(div().flex().justify_center().child(div().w_full().max_w(px(820.)).px_6().pb_4().child(composer).child(context_row)))
                 .into_any_element(),

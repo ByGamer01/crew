@@ -15,6 +15,8 @@ const app = path.join(root, 'desktop/app/Crew.app');
 const macos = path.join(app, 'Contents/MacOS');
 await mkdir(macos, { recursive: true });
 await cp(binary, path.join(macos, 'crew-desktop'));
+await mkdir(path.join(app, 'Contents/Resources'), { recursive: true });
+await cp(path.join(root, 'assets/icon/AppIcon.icns'), path.join(app, 'Contents/Resources/AppIcon.icns'));
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const version = pkg.version;
 await writeFile(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
@@ -23,6 +25,7 @@ await writeFile(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" enco
 <dict>
   <key>CFBundleExecutable</key><string>crew-desktop</string>
   <key>CFBundleIdentifier</key><string>dev.crew.desktop</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleName</key><string>crew</string>
   <key>CFBundleDisplayName</key><string>crew</string>
   <key>CFBundlePackageType</key><string>APPL</string>
