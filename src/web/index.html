@@ -86,6 +86,40 @@
   .member .name { font-weight: 500; }
   .member .who { color: var(--muted); font: 11px var(--mono); }
   .member .turns { margin-left: auto; color: var(--muted); font: 11px var(--mono); }
+  .ais { padding: 0 8px 8px; }
+  .ai {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 8px; border-radius: 8px; font-size: 12.5px;
+  }
+  .ai:hover { background: var(--raised); }
+  .ai .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--border-2); }
+  .ai .dot.on { background: var(--ok); }
+  .ai .dot.off { background: var(--warning); }
+  .ai .who { color: var(--muted); font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ai .name { font-weight: 500; }
+  .ai .act { margin-left: auto; flex: none; }
+  .ai button {
+    background: none; border: 1px solid var(--border-2); color: var(--muted);
+    border-radius: 999px; padding: 2px 9px; font-size: 11px; cursor: pointer;
+  }
+  .ai button:hover { color: var(--text); border-color: #3a3a3a; }
+
+  /* Sign-in drawer: the CLI prints a URL and waits for the code. */
+  .signin { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 20; }
+  .signin-box {
+    width: min(680px, 92vw); background: var(--surface); border: 1px solid var(--border-2);
+    border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; max-height: 82vh;
+  }
+  .signin-box header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .signin-box header b { font-size: 13px; }
+  .signin-box header button { margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; }
+  .signin-box pre {
+    margin: 0; padding: 14px; overflow: auto; flex: 1; min-height: 120px;
+    font: 11.5px/1.5 var(--mono); color: var(--text); background: var(--canvas); white-space: pre-wrap; word-break: break-all;
+  }
+  .signin-box .row { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .signin-box .row input { flex: 1; }
+  .signin-box footer { padding: 8px 14px 12px; color: var(--muted); font: 11px var(--mono); }
   .side-foot {
     margin-top: auto; padding: 12px 16px; border-top: 1px solid var(--border);
     color: var(--muted); font: 11px var(--mono);
@@ -278,6 +312,8 @@
     <nav class="runs" id="runs"></nav>
     <div class="side-label"><span>Crew</span></div>
     <div class="crew-list" id="crew"></div>
+    <div class="side-label"><span>Your AIs</span><span id="n-ais"></span></div>
+    <div class="ais" id="ais"></div>
     <div class="side-foot" id="repo" title=""></div>
   </aside>
 
@@ -334,6 +370,15 @@
     </footer>
   </main>
 
+</div>
+
+<div class="signin hidden" id="signin">
+  <div class="signin-box">
+    <header><b id="signin-title">Sign in</b><button id="signin-close" title="close">×</button></header>
+    <pre id="signin-out"></pre>
+    <div class="row"><input id="signin-code" placeholder="paste the code from the browser and press Send" /><button id="signin-send">Send</button></div>
+    <footer id="signin-foot"></footer>
+  </div>
 </div>
 
 <script>
@@ -411,8 +456,98 @@ function card(task) {
   </div>`;
 }
 
+const AUTH_HINT = {
+  true: 'signed in',
+  false: 'not signed in',
+  null: 'cannot tell',
+};
+
+function aiRow(p) {
+  const dot = p.signedIn === true ? 'on' : p.installed ? 'off' : '';
+  const who = !p.installed
+    ? p.note || 'not installed'
+    : [p.account, p.plan, p.note].filter(Boolean).join(' · ') || AUTH_HINT[String(p.signedIn)];
+  const canSignIn = p.installed && p.id !== 'ollama';
+  const action = p.signedIn === true
+    ? `<button data-signout="${esc(p.id)}">Sign out</button>`
+    : canSignIn
+      ? `<button data-signin="${esc(p.id)}">Sign in</button>`
+      : '';
+  return `<div class="ai" title="${esc(p.id)}">
+    <span class="dot ${dot}"></span>
+    <span class="name">${esc(p.label || p.id)}</span>
+    <span class="who">${esc(who)}</span>
+    <span class="act">${action}</span>
+  </div>`;
+}
+
+function renderProviders(providers) {
+  const list = providers || [];
+  $('ais').innerHTML = list.length
+    ? list.map(aiRow).join('')
+    : '<div class="ai"><span class="who">no agent CLIs found</span></div>';
+  $('n-ais').textContent = `${list.filter((p) => p.signedIn === true).length}/${list.length}`;
+}
+
+/* ── Sign-in drawer ───────────────────────────────────────── */
+let loginPoll = null;
+
+function showSignIn(provider, output) {
+  $('signin').classList.remove('hidden');
+  $('signin-title').textContent = `Sign in · ${provider}`;
+  $('signin-out').textContent = output || 'starting…';
+  $('signin-out').scrollTop = $('signin-out').scrollHeight;
+}
+
+async function pollLogin(provider) {
+  const res = await fetch('/api/login?provider=' + encodeURIComponent(provider));
+  const login = await res.json();
+  $('signin-out').textContent = login.output || 'starting…';
+  if (login.status === 'running') {
+    $('signin-foot').textContent = 'waiting for the code… the browser tab that just opened has it.';
+    return;
+  }
+  clearInterval(loginPoll);
+  loginPoll = null;
+  $('signin-code').value = '';
+  if (login.status === 'done') {
+    $('signin-foot').textContent = 'done · the CLI keeps the session, crew only asked who it is';
+    await refreshProviders(true);
+    setTimeout(() => $('signin').classList.add('hidden'), 1200);
+  } else {
+    $('signin-foot').textContent = `sign-in ended with code ${login.code}. Try again, or run crew login ${provider} in a terminal.`;
+  }
+}
+
+async function refreshProviders(force = false) {
+  const res = await fetch('/api/providers' + (force ? '?refresh=1' : ''));
+  if (!res.ok) return;
+  const data = await res.json();
+  renderProviders(data.providers);
+}
+
+async function startSignIn(provider) {
+  showSignIn(provider, 'starting…');
+  $('signin-foot').textContent = '';
+  const res = await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && res.status !== 409) {
+    $('signin-out').textContent = body.error || 'could not start the sign-in';
+    $('signin-foot').textContent = `you can also run: crew login ${provider}`;
+    return;
+  }
+  showSignIn(provider, (body.login && body.login.output) || body.output || 'starting…');
+  if (loginPoll) clearInterval(loginPoll);
+  loginPoll = setInterval(() => pollLogin(provider), 1000);
+}
+
 function render(s) {
   $('repo').textContent = s.repo || '';
+  renderProviders(s.providers);
   $('repo').title = s.repo || '';
 
   /* Sidebar: crew members with their round counts. */
@@ -583,6 +718,47 @@ for (const [tab, pane] of TABS) {
     }
   });
 }
+
+/* Sign in / out of a provider. */
+document.addEventListener('click', async (event) => {
+  const signIn = event.target.closest('button[data-signin]');
+  if (signIn) { startSignIn(signIn.dataset.signin); return; }
+
+  const signOut = event.target.closest('button[data-signout]');
+  if (signOut) {
+    signOut.disabled = true;
+    const res = await fetch('/api/logout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: signOut.dataset.signout }),
+    });
+    signOut.disabled = false;
+    if (!res.ok) alert(((await res.json().catch(() => ({}))).error) || 'could not sign out');
+    await refreshProviders(true);
+    return;
+  }
+});
+
+$('signin-close').addEventListener('click', () => {
+  $('signin').classList.add('hidden');
+  if (loginPoll) { clearInterval(loginPoll); loginPoll = null; }
+});
+
+async function sendLoginCode() {
+  const text = $('signin-code').value.trim();
+  if (!text) return;
+  const provider = ($('signin-title').textContent || '').split('·').pop().trim();
+  $('signin-send').disabled = true;
+  await fetch('/api/login/input', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider, text }),
+  });
+  $('signin-send').disabled = false;
+  $('signin-code').value = '';
+}
+$('signin-send').addEventListener('click', sendLoginCode);
+$('signin-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendLoginCode(); });
 
 /* Expand a card's result on click; send answers to the crew. */
 document.addEventListener('click', async (event) => {

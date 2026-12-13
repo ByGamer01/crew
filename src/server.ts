@@ -2,10 +2,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { Store, type RunMode } from './db.ts';
 import { loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
+import { authStatuses, invalidateAuth, loginCommand, logoutCommand, signOut } from './auth.ts';
+import { which } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -71,7 +73,37 @@ function dbPath(repo: string) {
   return join(repo, '.crew', 'crew.db');
 }
 
-function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null) {
+/**
+ * One sign-in at a time per provider. The CLI prints a URL and waits for the
+ * code on stdin, which is exactly the shape an app can drive: keep the child
+ * alive, show its output, forward what the user pastes.
+ */
+type Login = {
+  provider: string;
+  output: string;
+  status: 'running' | 'done' | 'failed';
+  code: number | null;
+  child: ChildProcess;
+};
+
+const OPEN_LOGIN_OUTPUT = 8000;
+
+function loginState(login: Login | undefined) {
+  if (!login) return { provider: null, status: 'none', output: '', code: null };
+  return {
+    provider: login.provider,
+    status: login.status,
+    output: login.output.slice(-OPEN_LOGIN_OUTPUT),
+    code: login.code,
+  };
+}
+
+function statePayload(
+  repo: string,
+  wantedRun: string | null,
+  active: ActiveRun | null,
+  login: Login | undefined = undefined,
+) {
   const path = dbPath(repo);
   let config: Config | null = null;
   try {
@@ -81,7 +113,17 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
   }
 
   if (!existsSync(path)) {
-    return { repo, config, runs: [], run: null, report: '', active: null, hint: 'no runs yet' };
+    return {
+      repo,
+      config,
+      providers: authStatuses(),
+      login: loginState(login),
+      runs: [],
+      run: null,
+      report: '',
+      active: null,
+      hint: 'no runs yet',
+    };
   }
 
   const store = new Store(path);
@@ -90,12 +132,24 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
   const run = runId ? store.getRun(runId) : undefined;
   if (!run) {
     store.close();
-    return { repo, config, runs, run: null, report: '', active: null, hint: runs.length ? null : 'no runs yet' };
+    return {
+      repo,
+      config,
+      providers: authStatuses(),
+      login: loginState(login),
+      runs,
+      run: null,
+      report: '',
+      active: null,
+      hint: runs.length ? null : 'no runs yet',
+    };
   }
 
   const payload = {
     repo,
     config,
+    providers: authStatuses(),
+    login: loginState(login),
     runs,
     active: active ? { id: active.id, goal: active.goal, startedAt: active.startedAt, error: active.error } : null,
     run: {
@@ -131,6 +185,7 @@ export type UiHandle = {
 export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   const { repo } = options;
   let active: ActiveRun | null = null;
+  const logins = new Map<string, Login>();
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', `http://localhost:${options.port}`);
@@ -148,7 +203,10 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        json(res, 200, statePayload(repo, url.searchParams.get('run'), active));
+        // The newest sign-in belongs to the state, so a native window gets it
+        // from the same poll it already makes.
+        const latest = [...logins.values()].sort((a, b) => Number(a.status === 'running') - Number(b.status === 'running')).pop();
+        json(res, 200, statePayload(repo, url.searchParams.get('run'), active, latest));
         return;
       }
 
@@ -168,6 +226,88 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         }
         res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
         res.end(run.report ?? '');
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/providers') {
+        json(res, 200, { providers: authStatuses(url.searchParams.get('refresh') === '1') });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/login') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string };
+        const provider = (payload.provider ?? '').trim();
+        const command = loginCommand(provider);
+        if (!command) {
+          json(res, 400, { error: `"${provider}" has no sign-in crew can drive` });
+          return;
+        }
+        if (!which(command.cmd)) {
+          json(res, 400, { error: `${command.cmd} is not installed` });
+          return;
+        }
+        const running = logins.get(provider);
+        if (running && running.status === 'running') {
+          json(res, 409, { error: `already signing into ${provider}`, login: loginState(running) });
+          return;
+        }
+
+        const child = spawn(command.cmd, command.args, {
+          cwd: repo,
+          env: { ...process.env, NO_COLOR: '1' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        const login: Login = { provider, output: '', status: 'running', code: null, child };
+        logins.set(provider, login);
+        const collect = (chunk: Buffer) => {
+          login.output += chunk.toString();
+          if (login.output.length > 40_000) login.output = login.output.slice(-40_000);
+        };
+        child.stdout?.on('data', collect);
+        child.stderr?.on('data', collect);
+        child.on('close', (code) => {
+          login.status = code === 0 ? 'done' : 'failed';
+          login.code = code;
+          // A finished sign-in changes what the CLIs report, so drop the cache.
+          invalidateAuth();
+        });
+        child.on('error', (error) => {
+          login.status = 'failed';
+          login.output += `\n${error.message}`;
+        });
+        step('app', dim(`signing in ${provider}`));
+        json(res, 202, loginState(login));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/login') {
+        const provider = url.searchParams.get('provider') ?? '';
+        json(res, 200, loginState(logins.get(provider)));
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/login/input') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string; text?: string };
+        const login = logins.get(payload.provider ?? '');
+        if (!login || login.status !== 'running') {
+          json(res, 404, { error: 'no sign-in is waiting for input' });
+          return;
+        }
+        login.child.stdin?.write(`${(payload.text ?? '').trim()}\n`);
+        json(res, 202, { sent: true });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/logout') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string };
+        const provider = (payload.provider ?? '').trim();
+        const command = logoutCommand(provider);
+        if (!command || !which(command.cmd)) {
+          json(res, 400, { error: `crew cannot sign ${provider} out here` });
+          return;
+        }
+        spawnSync(command.cmd, command.args, { stdio: 'ignore' });
+        json(res, 200, { provider: signOut(provider) });
         return;
       }
 
