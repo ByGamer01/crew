@@ -1,0 +1,32 @@
+{
+  "name": "buzon",
+  "version": "0.1.0",
+  "description": "A team of local AI coding agents that work in parallel and talk to each other through a mailbox.",
+  "type": "module",
+  "bin": {
+    "buzon": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "doctor": "node src/cli.ts doctor"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "gemini",
+    "multi-agent",
+    "orchestration",
+    "cli"
+  ],
+  "license": "MIT",
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE",
+    "buzon.example.json"
+  ]
+}

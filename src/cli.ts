@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { Store } from './db.ts';
+import { describe, PROVIDERS, which } from './providers.ts';
+import { dryRunPrompts, loadConfig, runTeam, type Config } from './run.ts';
+import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
+
+const VERSION = '0.1.0';
+const F = '```';
+
+const HELP = `${bold('buzon')} ${VERSION} — a team of local coding agents that talk through a mailbox
+
+${bold('Usage')}
+  buzon init [--force]            write buzon.json from the agents installed here
+  buzon doctor                    show which agent CLIs are available
+  buzon up "<goal>" [options]     run the team on a goal
+  buzon status [run-id]           board, members and mail of a run
+  buzon report [run-id]           print the final report
+  buzon log <run-id> [member]     print the stored turns
+
+${bold('up options')}
+  --turns <n>       rounds before the leader closes (default 3, or limits.maxTurns)
+  --timeout <s>     seconds per agent call (default 900)
+  --dry-run         print the prompts and exit, calling nothing
+  --yes             skip the confirmation
+
+${bold('Examples')}
+  buzon init
+  buzon up "Add rate limiting to the API and a test for it"
+  buzon up "Fix the failing tests" --turns 2 --yes
+  buzon status
+
+The team works in the current directory. Everything is stored in .buzon/.
+`;
+
+function args(argv: string[]) {
+  const rest: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const [key, inline] = arg.slice(2).split('=');
+      if (inline !== undefined) flags[key] = inline;
+      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['turns', 'timeout'].includes(key)) flags[key] = argv[++i];
+      else flags[key] = true;
+    } else {
+      rest.push(arg);
+    }
+  }
+  return { rest, flags };
+}
+
+const repo = process.cwd();
+
+async function cmdInit(force: boolean) {
+  const path = join(repo, 'buzon.json');
+  if (existsSync(path) && !force) {
+    fail('buzon.json already exists (use --force to overwrite)');
+    process.exit(1);
+  }
+  const available = PROVIDERS.filter((p) => p.id !== 'custom' && which(p.bin)).map((p) => p.id);
+  if (!available.length) {
+    fail('no agent CLI found on PATH. Install one of: ' + PROVIDERS.map((p) => p.bin).filter(Boolean).join(', '));
+    process.exit(1);
+  }
+  const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
+  const config: Config = {
+    leader: members[0].name,
+    members,
+    limits: { maxTurns: 3, timeoutSeconds: 900 },
+  };
+  writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
+  ok(`buzon.json written with ${members.map((m) => m.name).join(', ')}`);
+  line(dim('Edit it to rename members, add roles or pin a model, then run `buzon up "<goal>"`.'));
+}
+
+function cmdDoctor() {
+  heading('Agents');
+  for (const provider of PROVIDERS) {
+    if (provider.id === 'custom') continue;
+    const info = describe(provider.id);
+    const mark = info.ok ? green('✓') : dim('·');
+    line(`  ${mark} ${info.id.padEnd(10)} ${dim(info.version ?? (info.ok ? 'installed' : 'not installed'))}`);
+  }
+  heading('Config');
+  const path = join(repo, 'buzon.json');
+  if (!existsSync(path)) {
+    warn('no buzon.json here; run `buzon init`');
+    return;
+  }
+  const config = loadConfig(repo);
+  line(`  leader: ${config.leader}`);
+  for (const member of config.members) {
+    const info = describe(member.provider);
+    const mark = info.ok ? green('✓') : cyan('?');
+    line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.role ? ` · ${member.role}` : ''}`);
+  }
+}
+
+async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
+  if (!goal) {
+    fail('a goal is required: buzon up "<goal>"');
+    process.exit(1);
+  }
+  const config = loadConfig(repo);
+  const dry = flags['dry-run'] === true;
+
+  if (dry) {
+    const prompts = dryRunPrompts({ repo, goal, config });
+    const out = [['leader plan prompt', prompts.plan], ['teammate prompt', prompts.teammate], ['leader final prompt', prompts.final]]
+      .map(([title, body]) => `# ${title}\n\n~~~text\n${body}\n~~~\n`)
+      .join('\n');
+    const dir = join(repo, '.buzon');
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, 'prompts.md');
+    writeFileSync(path, out);
+    ok(`prompts written to ${path}`);
+    line(dim('Nothing was called and no quota was used.'));
+    return;
+  }
+
+  const missing = config.members.filter((m) => m.provider !== 'custom' && !describe(m.provider).ok);
+  if (missing.length) {
+    fail(`these members cannot run here: ${missing.map((m) => `${m.name} (${m.provider})`).join(', ')}`);
+    process.exit(1);
+  }
+
+  if (flags.yes !== true) {
+    heading('Team');
+    line(`  goal: ${goal}`);
+    for (const m of config.members) line(`  ${m.name === config.leader ? '*' : ' '} ${m.name} — ${m.provider}${m.model ? ` (${m.model})` : ''}`);
+    line(dim('\nThis runs real agents in this folder and spends real quota.'));
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await rl.question('Continue? [y/N] ');
+    rl.close();
+    if (!/^y(es)?$/i.test(answer.trim())) {
+      warn('cancelled');
+      return;
+    }
+  }
+
+  const result = await runTeam({
+    repo,
+    goal,
+    config,
+    maxTurns: flags.turns ? Number(flags.turns) : undefined,
+    timeoutSeconds: flags.timeout ? Number(flags.timeout) : undefined,
+  });
+
+  heading('Run finished');
+  line(`  run:    ${result.runId}`);
+  line(`  report: ${result.reportPath}`);
+  const done = result.tasks.filter((t) => t.status === 'done').length;
+  line(`  tasks:  ${done}/${result.tasks.length} done`);
+  line(`  mail:   ${result.messages.length} messages`);
+  if (result.failures.length) {
+    warn(`${result.failures.length} failed call(s)`);
+    for (const f of result.failures) line(`  ${f.member}: ${f.error}`);
+  }
+}
+
+function openStore(): Store | null {
+  const path = join(repo, '.buzon', 'buzon.db');
+  if (!existsSync(path)) {
+    fail('no runs here yet; run `buzon up "<goal>"` first');
+    return null;
+  }
+  return new Store(path);
+}
+
+function resolveRun(store: Store, id?: string) {
+  const run = id ? store.getRun(id) : (store.latestRun() as ReturnType<Store['getRun']>);
+  if (!run) fail(`run ${id ?? '(latest)'} not found`);
+  return run;
+}
+
+function cmdStatus(id?: string) {
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = resolveRun(store, id);
+  if (!run) process.exit(1);
+
+  heading(`Run ${run.id}`);
+  line(`  ${run.goal}`);
+  line(`  status: ${run.status} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`);
+
+  heading('Members');
+  for (const member of store.listMembers(run.id)) {
+    const unread = store.unreadFor(run.id, member.name).length;
+    line(`  ${member.name.padEnd(10)} ${member.provider.padEnd(10)} turns: ${String(member.turns).padEnd(3)} unread: ${unread}`);
+  }
+
+  heading('Board');
+  const tasks = store.listTasks(run.id);
+  if (!tasks.length) line(dim('  (empty)'));
+  for (const task of tasks) {
+    const mark = task.status === 'done' ? green('✓') : dim('·');
+    line(`  ${mark} #${task.id} ${task.assignee}: ${task.title}${task.result ? dim(` — ${task.result}`) : ''}`);
+  }
+
+  heading('Mailbox');
+  const messages = store.messages(run.id);
+  if (!messages.length) line(dim('  (empty)'));
+  for (const message of messages.slice(-10)) {
+    line(`  ${cyan(message.from_name)} → ${message.to_name}: ${message.body.replace(/\n/g, ' ').slice(0, 160)}`);
+  }
+  store.close();
+}
+
+function cmdReport(id?: string) {
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = resolveRun(store, id);
+  if (!run) process.exit(1);
+  const path = join(repo, '.buzon', 'runs', run.id, 'report.md');
+  if (!existsSync(path)) {
+    fail(`no report for run ${run.id}`);
+    process.exit(1);
+  }
+  line(readFileSync(path, 'utf8'));
+  store.close();
+}
+
+function cmdLog(id: string, member?: string) {
+  if (!id) {
+    fail('usage: buzon log <run-id> [member]');
+    process.exit(1);
+  }
+  const dir = join(repo, '.buzon', 'runs', id, 'turns');
+  if (!existsSync(dir)) {
+    fail(`no turns for run ${id}`);
+    process.exit(1);
+  }
+  const files = readdirSync(dir).filter((f) => (member ? f.startsWith(`${member}-`) : true)).sort();
+  if (!files.length) {
+    fail('nothing stored for that filter');
+    process.exit(1);
+  }
+  for (const file of files) {
+    heading(`— ${file}`);
+    line(readFileSync(join(dir, file), 'utf8'));
+  }
+}
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  const { rest: positional, flags } = args(rest);
+
+  switch (command) {
+    case undefined:
+    case '-h':
+    case '--help':
+    case 'help':
+      line(HELP);
+      return;
+    case '--version':
+    case '-v':
+      line(VERSION);
+      return;
+    case 'init':
+      await cmdInit(flags.force === true);
+      return;
+    case 'doctor':
+      cmdDoctor();
+      return;
+    case 'up':
+    case 'run':
+      await cmdUp(positional.join(' '), flags);
+      return;
+    case 'status':
+      cmdStatus(positional[0]);
+      return;
+    case 'report':
+      cmdReport(positional[0]);
+      return;
+    case 'log':
+      cmdLog(positional[0], positional[1]);
+      return;
+    default:
+      fail(`unknown command "${command}"`);
+      line(HELP);
+      process.exit(1);
+  }
+}
+
+main().catch((error) => {
+  fail(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});

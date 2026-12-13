@@ -1,0 +1,28 @@
+{
+  "leader": "claude",
+  "members": [
+    {
+      "name": "claude",
+      "provider": "claude",
+      "role": "leader: plans, verifies and writes the final report",
+      "permission": "full"
+    },
+    {
+      "name": "agy",
+      "provider": "agy",
+      "model": "gemini-4-hydrogen-medium",
+      "role": "implementation",
+      "permission": "full"
+    },
+    {
+      "name": "local",
+      "provider": "ollama",
+      "model": "qwen3:4b",
+      "role": "tests and small refactors"
+    }
+  ],
+  "limits": {
+    "maxTurns": 3,
+    "timeoutSeconds": 900
+  }
+}
