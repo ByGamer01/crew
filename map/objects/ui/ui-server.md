@@ -8,7 +8,7 @@ entity: src/server.ts
 
 # UI server
 
-The local JSON API behind the native window: a `node:http` server over the target repo's `.crew/crew.db` and `crew.json`. No page, no browser: only the [desktop shell](desktop-shell.md) talks to it. Started by the internal `crew serve` (`src/cli.ts:521`); the tests drive it with `createUiServer` (`src/server.ts:179`).
+The local JSON API behind the native window: a `node:http` server over the target repo's `.crew/crew.db` and `crew.json`. No page, no browser: only the [desktop shell](desktop-shell.md) talks to it. Started by the internal `crew serve` (`src/cli.ts:516`); the tests drive it with `createUiServer` (`src/server.ts:157`).
 
 ## Why this shape
 
@@ -16,12 +16,12 @@ The server is the single reader of state and the only thing that spawns agents, 
 
 ## Shape
 
-- Routes: `GET /api/state` (repo, config, run list, the run's members, tasks, messages, turns with their summaries, spend, mode — `statePayload`, `src/server.ts:95`), `GET /api/report`, `GET /api/providers`, `POST /api/runs` (start a run; goal + config, optional `mode`), `POST /api/say` (a message from you; `to: "all"` reaches every member of the run — `src/server.ts:315`), `POST /api/mode`, and the sign-in routes `/api/login`, `/api/login/input`, `/api/logout`.
-- One active run at a time per server (`active: ActiveRun | null` — `src/server.ts:181`).
-- `startUi` listens on the given port (`0` = any free one) and prints one JSON line with the URL: the window's contract (`src/server.ts:428`).
-- Body limit 1 MB (`readBody`, `src/server.ts:25`); binds `127.0.0.1` only.
+- Routes: `GET /api/state` (repo, git branch, config, effort levels per provider, run list, the run's members, tasks, messages, turns with their summaries, spend, mode, the last run error and a sign-in in progress — `statePayload`, `src/server.ts:99`), `GET /api/providers` (every provider, installed first, with its sign-in status — `src/server.ts:178`), `POST /api/providers` and `/api/providers/remove` (the user's own providers — `src/server.ts:183`), `POST /api/members` (a seat for a provider in crew.json — `src/server.ts:203`), `POST /api/runs` (start a run: goal, optional `mode`, `members` to take part of crew.json and `effort` per member — `src/server.ts:369`), `POST /api/say` (a message from you; `to: "all"` reaches every member of the run — `src/server.ts:313`), `POST /api/mode`, `POST /api/install` (the registry's install line in a terminal window, or its download page — `src/server.ts:214`), and the sign-in routes `/api/login` (a terminal window for CLIs that need one — `src/server.ts:228`), `/api/login/input`, `/api/logout`.
+- One active run at a time per server (`active: ActiveRun | null` — `src/server.ts:159`).
+- `startUi` listens on the given port (`0` = any free one) and prints one JSON line with the URL: the window's contract (`src/server.ts:436`).
+- Body limit 1 MB (`readBody`, `src/server.ts:20`); binds `127.0.0.1` only.
 
-Citations: `src/server.ts:95`, `src/server.ts:315`, `src/server.ts:428`
+Citations: `src/server.ts:99`, `src/server.ts:313`, `src/server.ts:436`
 
 ## Connected to
 
@@ -32,7 +32,7 @@ Citations: `src/server.ts:95`, `src/server.ts:315`, `src/server.ts:428`
 
 ## If you change this
 
-- **Hits:** the desktop shell (it parses the JSON line and every payload field it renders — `parse_state` in `desktop/src/main.rs`), `test/server.test.ts`, `test/auth.test.ts`.
+- **Hits:** the desktop shell (it parses the JSON line and every payload field it renders — `parse_state` in `desktop/src/state.rs`), `test/server.test.ts`, `test/auth.test.ts`.
 - **Does not hit:** the round loop, the protocol, the db schema.
 
 ## Surfaces

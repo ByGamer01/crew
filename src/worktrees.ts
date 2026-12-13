@@ -97,16 +97,11 @@ export function commitWorktrees(repo: string, list: MemberWorktree[], runId: str
   return out;
 }
 
-export type BranchDiff = { member: string; branch: string; stat: string; patch: string; changes: number };
+export type BranchDiff = { member: string; branch: string; stat: string };
 
-export function diffBranch(repo: string, base: string, branch: string, member: string, limit = 120_000): BranchDiff {
-  if (!branchExists(repo, branch)) {
-    return { member, branch, stat: '', patch: '', changes: 0 };
-  }
-  const stat = git(repo, ['diff', '--stat', `${base}..${branch}`]);
-  const patch = git(repo, ['diff', `${base}..${branch}`]);
-  const changes = Number(git(repo, ['rev-list', '--count', `${base}..${branch}`]) || 0);
-  return { member, branch, stat, patch: patch.slice(0, limit), changes };
+export function diffBranch(repo: string, base: string, branch: string, member: string): BranchDiff {
+  const stat = branchExists(repo, branch) ? git(repo, ['diff', '--stat', `${base}..${branch}`]) : '';
+  return { member, branch, stat };
 }
 
 export type LandResult = { member: string; branch: string; ok: boolean; error?: string };

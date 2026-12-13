@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { doneSummary, parseDirectives, stripProtocol } from '../src/protocol.ts';
+import { parseDirectives } from '../src/protocol.ts';
 
 const F = '```';
 
@@ -40,14 +40,4 @@ test('does not treat a claim with extra words as a claim', () => {
 test('ignores empty messages and survives a reply with no protocol', () => {
   assert.deepEqual(parseDirectives('I just talked, no block here.'), []);
   assert.deepEqual(parseDirectives(`${F}crew\nmsg ana:\n${F}`), []);
-});
-
-test('strips the protocol block from the prose', () => {
-  const output = `All good.\n\n${F}crew\ndone: ok\n${F}`;
-  assert.equal(stripProtocol(output), 'All good.');
-});
-
-test('doneSummary reads the last done line', () => {
-  assert.equal(doneSummary(`${F}crew\ndone: first\n${F}\nmore prose`), 'first');
-  assert.equal(doneSummary('nothing'), undefined);
 });

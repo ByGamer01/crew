@@ -129,3 +129,10 @@ test('a database from before the mode column is migrated, not thrown away', () =
   assert.equal(after.getRun('r1')?.mode, 'work', 'the new column lands with its default');
   after.close();
 });
+
+test('a message limit keeps the newest, in order', () => {
+  const s = store();
+  for (let i = 1; i <= 5; i++) s.send('r1', 'ana', 'bruno', `m${i}`, null);
+  assert.deepEqual(s.messages('r1', 2).map((m) => m.body), ['m4', 'm5']);
+  s.close();
+});

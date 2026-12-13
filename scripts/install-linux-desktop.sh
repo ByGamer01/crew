@@ -38,7 +38,7 @@ cat > "$apps_dir/crew.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=crew
-Comment=A team of local coding agents on one board
+Comment=A team of local coding agents in one group chat
 Exec=$bin_dir/crew-desktop %f
 Icon=crew
 Terminal=false

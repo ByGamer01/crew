@@ -2,7 +2,7 @@
 name = "crew-desktop"
 version = "0.8.0"
 edition = "2021"
-description = "Native GPUI desktop window for crew: spawns the crew ui server and renders the board natively. No webview."
+description = "Native GPUI window for crew: runs `crew serve` and draws the group chat."
 license = "MIT"
 
 [[bin]]
@@ -21,7 +21,6 @@ libc = "0.2"
 # Already in gpui's tree: used to switch off the window's open animation,
 # which AppKit leaves frozen half-way when the app opens in the background.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSView", "NSWindow"] }
 raw-window-handle = "0.6"
 

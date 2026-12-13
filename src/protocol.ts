@@ -117,14 +117,3 @@ function parseBlock(body: string): Directive[] {
     }
   });
 }
-
-/** The reply with the protocol blocks removed, for transcripts and reports. */
-export function stripProtocol(output: string): string {
-  return output.replace(FENCE, '').replace(/\n{3,}/g, '\n\n').trim();
-}
-
-/** First `done:` summary in a reply, if the agent closed its turn. */
-export function doneSummary(output: string): string | undefined {
-  const done = parseDirectives(output).filter((d) => d.kind === 'done').pop();
-  return done && done.kind === 'done' ? done.summary : undefined;
-}

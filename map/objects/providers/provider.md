@@ -2,7 +2,7 @@
 type: object
 cluster: providers
 universe: live
-status: verified (2026-12-13, commit 1b61128)
+status: verified (2026-12-13)
 entity: src/providers.ts
 ---
 
@@ -12,26 +12,29 @@ How crew runs one member: a registry entry that knows the binary and how to turn
 
 ## Why this shape
 
-Each agent CLI has its own print-mode and permission flags, so the mapping is data, kept in one list, last entry the escape hatch: `custom` runs any shell line with `{prompt}` substituted, which is also how tests exercise the whole loop without a real agent (`test/run.test.ts:12`).
+Each agent CLI has its own print-mode, permission, model and effort flags, so the mapping is data in one list: one entry per CLI, with its label, install hint, login and logout commands. `custom` runs any shell line with `{prompt}` substituted, which is also how tests exercise the whole loop without a real agent (`test/run.test.ts:10`). Agents crew does not ship are the user's own providers, kept in `~/.crew/providers.json` so they work in every repository.
 
 ## Shape
 
-- `PROVIDERS`: `claude` (`-p`, `--permission-mode acceptEdits` | `--dangerously-skip-permissions`), `agy` (`--print`, `--mode`), `codex` (experimental), `ollama` (prompt on stdin, model default `qwen3:4b`), `custom` (`command`, shell) — `src/providers.ts:30`.
-- `permission`: `edits` (default) writes files but runs no commands; `full` may also run them — decided per member in `crew.json`, consumed at `src/invoke.ts:26`.
-- `which` walks `PATH` (`src/providers.ts:105`); `describe` powers `crew doctor` (`src/providers.ts:138`).
-- The process is spawned in the member's repo cwd with `CREW_MEMBER`/`CREW_PROVIDER` in its env — `src/invoke.ts:33`.
+- `PROVIDERS` (`src/providers.ts:70`): `claude`, `agy`, `codex`, `ollama`, then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:153`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
+- An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:52`).
+- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:409`).
+- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:512`), `allProviders` = built-ins then the user's (`src/providers.ts:548`), `saveUserProvider` validates the id and the run line (`src/providers.ts:553`).
+- Sign-in status is each CLI's own status command, one probe per id (`PROBES`, `src/auth.ts:72`); a CLI with no documented probe shows as installed, status unknown. Sign-ins that ask with menus or hidden input open a terminal window (`openInTerminal`, `src/auth.ts:133`).
+- `permission`: `edits` (default) writes files but runs no commands; `full` may also run them. CLIs that document no edits-only switch say so in a `shortcut:` comment.
+- `which` walks `PATH` (`src/providers.ts:457`); `installed` powers `crew doctor` (`src/providers.ts:491`).
 
-Citations: `src/providers.ts:21`, `src/providers.ts:30`, `src/providers.ts:101`
+Citations: `src/providers.ts:70`, `src/providers.ts:548`, `src/auth.ts:72`
 
 ## Connected to
 
 - **owned-by:** a [member](../board/member.md) config names one by `id`.
-- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:69`).
-- **looks-like-but-is-not:** the Electron "desktop" is not a provider — it is a window over the UI server.
+- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:86`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:90`).
+- **looks-like-but-is-not:** OpenRouter is not a CLI: its entry is Claude Code with a different endpoint.
 
 ## If you change this
 
-- **Hits:** `crew doctor` and `crew init` (they walk the registry), `src/invoke.ts`, README's provider table, the install story.
+- **Hits:** `crew doctor`, `crew init` and `crew login` (they walk the registry), the window's Providers page and crew picker, `src/invoke.ts`, README's provider table.
 - **Does not hit:** the db schema, the protocol grammar, the round loop's stopping rules.
 
 ## Surfaces
@@ -44,4 +47,4 @@ Citations: `src/providers.ts:21`, `src/providers.ts:30`, `src/providers.ts:101`
 
 ## See
 
-- Source: `src/providers.ts`, `src/invoke.ts`
+- Source: `src/providers.ts`, `src/auth.ts`, `src/invoke.ts`

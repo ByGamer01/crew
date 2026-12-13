@@ -1,7 +1,6 @@
 // `crew mcp`: the team as Model Context Protocol tools over stdin/stdout.
 //
-// One file and the standard library only, the same shape Strata gives its own
-// MCP server (terminal/tools/strata_mcp.py): the assistant you already use can
+// One file, standard library only: the assistant you already use can
 // ask the crew what it is doing, read the board and the mailbox, and leave a
 // message for a peer, without crew learning a new protocol internally.
 //
@@ -87,7 +86,7 @@ const TOOLS = [
   },
   {
     name: 'crew_report',
-    description: 'The final report of a run, as the crew wrote it when the board emptied.',
+    description: 'The final report of a run, written by crew when the run ended.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -110,10 +109,8 @@ function openStore(repo: string): Store | string {
 
 type Run = NonNullable<ReturnType<Store['getRun']>>;
 
-/** Always a full row: `latestRun` is narrow and the tools read the report too. */
 function pickRun(store: Store, id: unknown): Run | string {
-  const latest = store.latestRun();
-  const wanted = typeof id === 'string' && id ? store.getRun(id) : latest ? store.getRun(latest.id) : undefined;
+  const wanted = typeof id === 'string' && id ? store.getRun(id) : store.latestRun();
   if (!wanted) return typeof id === 'string' && id ? `run ${id} not found` : 'no run yet';
   return wanted;
 }
