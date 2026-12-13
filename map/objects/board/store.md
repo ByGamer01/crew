@@ -12,16 +12,16 @@ The single reader/writer of `.crew/crew.db`: a class over `node:sqlite`'s `Datab
 
 ## Why this shape
 
-One SQLite file in the target repo is the board, the mailbox and the run log at once, so every consumer (run loop, CLI status/report, web UI) sees the same state without a server. The version check at open refuses only the crew 0.1 database; columns added since then are added in place, with defaults, so a repo keeps its history — `src/db.ts:56`.
+One SQLite file in the target repo is the board, the mailbox and the run log at once, so every consumer (run loop, CLI status/report, the window) sees the same state without a server. The version check at open refuses only the crew 0.1 database; columns added since then are added in place, with defaults, so a repo keeps its history — `src/db.ts:56`.
 
 ## Shape
 
 - Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead` — `src/db.ts:67`; `Flow` at `src/db.ts:27`), `members` (with the CLI `session` each one resumes and the run's `effort`), `tasks` (with the `author` who wrote it and `given` when it was handed over — `src/db.ts:29`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
-- `SCHEMA_VERSION = 7`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:49`, `src/db.ts:56`.
-- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:322`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:209`, `src/db.ts:213`.
-- Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:95`.
+- `SCHEMA_VERSION = 7`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:53`, `src/db.ts:56`.
+- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:315`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:209`, `src/db.ts:213`.
+- Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:169`.
 
-Citations: `src/db.ts:49`, `src/db.ts:67`, `src/db.ts:258`
+Citations: `src/db.ts:53`, `src/db.ts:67`, `src/db.ts:266`
 
 ## Connected to
 
