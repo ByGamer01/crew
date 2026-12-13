@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
-import { describeUsage, installed, PROVIDERS, which } from './providers.ts';
-import { authStatus, authStatuses, loginCommand, logoutCommand, signOut, type ProviderAuth } from './auth.ts';
+import { allProviders, describeUsage, getProvider, installed, which } from './providers.ts';
+import { authStatus, authStatuses, signOut, type ProviderAuth } from './auth.ts';
 import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
@@ -89,9 +89,9 @@ async function cmdInit(force: boolean) {
     fail('crew.json already exists (use --force to overwrite)');
     process.exit(1);
   }
-  const available = PROVIDERS.filter((p) => p.id !== 'custom' && which(p.bin)).map((p) => p.id);
+  const available = allProviders().filter((p) => p.id !== 'custom' && which(p.bin)).map((p) => p.id);
   if (!available.length) {
-    fail('no agent CLI found on PATH. Install one of: ' + PROVIDERS.map((p) => p.bin).filter(Boolean).join(', '));
+    fail('no agent CLI found on PATH. Install one of: ' + allProviders().map((p) => p.bin).filter(Boolean).join(', '));
     process.exit(1);
   }
   const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
@@ -116,11 +116,10 @@ function authLabel(auth: ProviderAuth) {
 
 function cmdDoctor() {
   heading('Agents');
-  for (const provider of PROVIDERS) {
-    if (provider.id === 'custom') continue;
-    const auth = authStatus(provider.id);
+  for (const auth of authStatuses(true)) {
     const mark = auth.installed ? green('✓') : dim('·');
-    line(`  ${mark} ${auth.id.padEnd(10)} ${dim(auth.version ?? (auth.installed ? 'installed' : ''))} ${dim(`· ${authLabel(auth)}`)}`);
+    const detail = auth.installed ? authLabel(auth) : `not installed${auth.install ? ` · ${auth.install}` : ''}`;
+    line(`  ${mark} ${auth.id.padEnd(10)} ${dim(auth.version ?? '')} ${dim(`· ${detail}`)}`);
   }
   heading('Config');
   const path = join(repo, 'crew.json');
@@ -142,9 +141,9 @@ function cmdDoctor() {
 }
 
 function cmdLogin(provider?: string) {
-  const known = PROVIDERS.filter((p) => p.id !== 'custom').map((p) => p.id);
+  const known = allProviders().filter((p) => p.id !== 'custom').map((p) => p.id);
   if (!provider) {
-    heading('Your AIs');
+    heading('Providers');
     for (const auth of authStatuses()) {
       const mark = auth.signedIn === true ? green('✓') : auth.installed ? cyan('·') : dim('·');
       line(`  ${mark} ${auth.id.padEnd(10)} ${authLabel(auth)}`);
@@ -156,8 +155,8 @@ function cmdLogin(provider?: string) {
     fail(`unknown provider "${provider}": pick one of ${known.join(', ')}`);
     process.exit(1);
   }
-  const command = loginCommand(provider);
-  if (!command || !which(command.cmd)) {
+  const command = getProvider(provider)?.login;
+  if (!command || !which(getProvider(provider)!.bin)) {
     fail(`${provider} has no sign-in crew can drive here`);
     line(dim('Install the CLI first, then run `crew doctor`.'));
     process.exit(1);
@@ -165,7 +164,7 @@ function cmdLogin(provider?: string) {
   heading(`Signing in ${provider}`);
   line(dim('The browser opens and the CLI asks for the code. Nothing leaves this machine.'));
   // stdio inherited: the sign-in prompt belongs to the user's terminal.
-  spawnSync(command.cmd, command.args, { stdio: 'inherit' });
+  spawnSync(command.cmd, command.args, { stdio: 'inherit', shell: command.shell ?? false });
   const auth = authStatus(provider);
   if (auth.signedIn === true) ok(`signed in ${auth.account ?? ''} ${auth.plan ? `(${auth.plan})` : ''}`.trim());
   else warn(`still not signed in${auth.note ? `: ${auth.note}` : ''}`);
@@ -176,8 +175,8 @@ function cmdLogout(provider?: string) {
     fail('usage: crew logout <provider>');
     process.exit(1);
   }
-  const command = logoutCommand(provider);
-  if (!command || !which(command.cmd)) {
+  const known = getProvider(provider);
+  if (!known?.logout || !which(known.bin)) {
     fail(`crew cannot sign ${provider} out here`);
     process.exit(1);
   }

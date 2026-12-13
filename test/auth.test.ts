@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authStatus, authStatuses, invalidateAuth, loginCommand } from '../src/auth.ts';
+import { authStatus, authStatuses, invalidateAuth } from '../src/auth.ts';
+import { getProvider } from '../src/providers.ts';
 import { createUiServer } from '../src/server.ts';
 
 /** Fake CLIs, so the status and the sign-in flow are tested without real accounts. */
@@ -97,8 +98,8 @@ test('ollama has no account to sign into, and custom is left alone', () => {
     assert.equal(auth?.signedIn, null);
     assert.match(auth?.note ?? '', /local models/);
     assert.equal(authStatus('custom').signedIn, null);
-    assert.equal(loginCommand('ollama'), null);
-    assert.equal(loginCommand('custom'), null);
+    assert.equal(getProvider('ollama')?.login, undefined);
+    assert.equal(getProvider('custom')?.login, undefined);
   } finally {
     fake.restore();
   }

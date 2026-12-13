@@ -4,7 +4,7 @@
 
 ![A run: three agents split the work, message each other, and one asks you a question](docs/chat.png)
 
-crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, Ollama) in one chat on one repository. You write the goal. They read the code, write the work on a shared board, claim what they can do, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`.
+crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, OpenCode, Hermes, OpenClaw, Copilot, Qwen, Kimi, Ollama and more) in one chat on one repository. You write the goal. They read the code, write the work on a shared board, claim what they can do, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`.
 
 crew never calls a model API. It runs the CLIs on your machine, signed in as you, so it spends **your** subscriptions, not tokens bought through a reseller.
 
@@ -33,11 +33,11 @@ A real dev team works the fourth way. Nobody hands out tickets. Everyone looks a
 A native desktop window (Rust and [GPUI](https://github.com/zed-industries/zed), no webview), laid out like [T3 Code](https://github.com/pingdotgg/t3code):
 
 - **The chat.** Your goal on the right. Every AI on the left under its own name and icon: what it did each round, what it tells a teammate (`claude → codex #2`) and, highlighted, what it asks you.
-- **The crew button.** Under the box, where T3 Code picks a model. Tick which AIs join the run (all by default) and set each one's effort. **Plan** starts the run as a debate instead of straight into work.
+- **The crew button.** Under the box, where T3 Code picks a model. Tick which AIs join the run (all by default) and set each one's effort. Any other CLI you have installed is one click away under *Add to the crew*. **Plan** starts the run as a debate instead of straight into work.
 - **While they work**, the box talks to them. Plain text goes to everyone, `@gemini ...` to one of them.
 - **The side panel.** The board (unclaimed, in progress, done) and the working-tree diff.
 - **Under the box:** the folder, the git branch, and what the crew may do (*Edits only* or *Full access*).
-- **Settings** (the gear) lists each AI CLI: installed or not, signed in as whom, on which plan. **Sign in** runs the CLI's own login (`claude auth login`, `agy login`, `codex login`). The window shows its output, opens the link in your browser and has a box for the code it waits for.
+- **Providers** (the gear) lists every agent CLI crew knows: installed or not (and how to install it), signed in as whom, on which plan. **Sign in** runs the CLI's own login. For Claude Code and Antigravity the window shows its output, opens the link in your browser and has a box for the code; CLIs whose login is a menu or a hidden key prompt get a terminal window. **Add your own** turns any CLI that takes a prompt into a provider.
 
 ![The crew at work: a task done, one in progress, one free to claim](docs/working.png)
 
@@ -108,7 +108,7 @@ tasks:  2/2 closed · 2 round(s)
 spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
 ```
 
-`crew up --dry-run` writes the exact prompts to `.crew/prompts.md` and calls nothing. `crew login` and `crew logout <cli>` do from the terminal what Settings does in the window.
+`crew up --dry-run` writes the exact prompts to `.crew/prompts.md` and calls nothing. `crew login` and `crew logout <cli>` do from the terminal what Providers does in the window.
 
 ## How it works
 
@@ -161,11 +161,37 @@ Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an ag
 
 | Provider | CLI | Notes |
 |---|---|---|
-| `claude` | `claude` | effort `low` … `max` |
-| `agy` | `agy` | Antigravity (Gemini); `model` takes the ids from `agy models`; effort `none` … `max` |
-| `codex` | `codex` | Experimental: flags not checked against every Codex version |
-| `ollama` | `ollama` | Local model, no account |
+| `claude` | Claude Code | effort `low` … `max`; sessions resume |
+| `agy` | Antigravity | Gemini; `model` from `agy models`; effort `none` … `max`; sessions resume |
+| `codex` | Codex CLI | |
+| `openrouter` | Claude Code via OpenRouter | reads `OPENROUTER_API_KEY` from your environment, as [OpenRouter documents](https://openrouter.ai/docs/guides/guides/claude-code-integration) |
+| `opencode` | OpenCode | `model` as `provider/model`, so `openrouter/...` works too |
+| `hermes` | Hermes Agent | Nous Research |
+| `openclaw` | OpenClaw | effort `off` … `high` |
+| `gemini` | Gemini CLI | enterprise accounts; everyone else moved to Antigravity |
+| `qwen` | Qwen Code | sessions resume |
+| `kimi` | Kimi Code | |
+| `copilot` | GitHub Copilot CLI | effort `low` … `max` |
+| `grok` | Grok Build | what Cursor's CLI became |
+| `crush` | Crush | effort `low` … `high` |
+| `goose` | Goose | |
+| `amp` | Amp | approvals follow Amp's own `dangerouslyAllowAll` setting |
+| `droid` | Factory Droid | effort `off` … `high`; sessions resume |
+| `ollama` | Ollama | local model, no account |
 | `custom` | any | `"command": "my-agent --prompt {prompt}"` |
+
+The flags for OpenCode and everything below it come from each CLI's documentation and have not yet run in a real crew. Treat them as a first version, and open an issue when one breaks.
+
+**Your own providers** live in `~/.crew/providers.json` (or *Add your own* in the window) and work in every repository:
+
+```json
+{ "providers": [
+  { "id": "mine", "label": "My agent", "run": "my-agent --print {prompt}",
+    "login": "my-agent login", "status": "my-agent whoami" }
+] }
+```
+
+`{prompt}` becomes the prompt (without it, the prompt goes on stdin). `status` exits 0 when signed in and prints the account on its first line.
 
 - **`permission`**: `edits` (the default) reads and writes files. `full` may also run commands, so it can run the tests itself.
 - **`env`**: extra environment for one member. Point a CLI at a model on your own machine with `"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"` (for example [Strata](https://github.com/Niko1221/Strata) or llama.cpp's server) and that seat costs nothing.

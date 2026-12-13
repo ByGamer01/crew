@@ -1,15 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 
 export type Invocation = {
   cmd: string;
   args: string[];
   stdin?: string;
   shell?: boolean;
+  /** Environment the provider itself needs, under the member's own `env`. */
+  env?: Record<string, string>;
 };
 
 export type Permission = 'edits' | 'full';
+
+/** A command crew runs for a provider: argv, or one shell line when `shell` is set. */
+export type Command = { cmd: string; args: string[]; shell?: boolean };
 
 export type BuildContext = {
   model?: string;
@@ -39,7 +45,17 @@ export type ParsedOutput = {
 
 export type Provider = {
   id: string;
+  label: string;
   bin: string;
+  /** How to install the CLI, shown when it is missing. */
+  install?: string;
+  /** Signs the CLI in; crew never sees the credential. */
+  login?: Command;
+  /** The sign-in is an interactive prompt (a menu, a key): it needs a real terminal window. */
+  loginInTerminal?: boolean;
+  logout?: Command;
+  /** Added by the user in ~/.crew/providers.json, not built in. */
+  user?: boolean;
   /**
    * The CLI can pick a conversation back up by id. For those we hand the
    * protocol rules once and let the session carry them, which is most of the
@@ -54,7 +70,11 @@ export type Provider = {
 export const PROVIDERS: Provider[] = [
   {
     id: 'claude',
+    label: 'Claude Code',
     bin: 'claude',
+    install: 'npm i -g @anthropic-ai/claude-code',
+    login: { cmd: 'claude', args: ['auth', 'login'] },
+    logout: { cmd: 'claude', args: ['auth', 'logout'] },
     resumable: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     // edits: the agent writes files without a prompt but cannot run commands,
@@ -77,7 +97,11 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'agy',
+    label: 'Antigravity',
     bin: 'agy',
+    // --no-browser prints the URL and reads the code from stdin.
+    login: { cmd: 'agy', args: ['login', '--no-browser'] },
+    logout: { cmd: 'agy', args: ['logout'] },
     resumable: true,
     efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
     build: (prompt, { model, permission, session, effort }) => ({
@@ -96,7 +120,11 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'codex',
+    label: 'Codex CLI',
     bin: 'codex',
+    install: 'npm i -g @openai/codex',
+    login: { cmd: 'codex', args: ['login'] },
+    logout: { cmd: 'codex', args: ['logout'] },
     build: (prompt, { model, permission }) => ({
       cmd: 'codex',
       args: [
@@ -110,7 +138,9 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'ollama',
+    label: 'Ollama',
     bin: 'ollama',
+    install: 'https://ollama.com/download',
     build: (prompt, { model }) => ({
       cmd: 'ollama',
       args: ['run', model ?? 'qwen3:4b'],
@@ -118,7 +148,207 @@ export const PROVIDERS: Provider[] = [
     }),
   },
   {
+    // Not a CLI: Claude Code pointed at OpenRouter, as OpenRouter documents it.
+    // The key stays in the user's environment; crew never stores it.
+    id: 'openrouter',
+    label: 'OpenRouter',
+    bin: 'claude',
+    install: 'needs Claude Code and OPENROUTER_API_KEY in your environment',
+    resumable: true,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    build: (prompt, ctx) => ({
+      ...PROVIDERS[0].build(prompt, ctx),
+      env: {
+        ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+        ANTHROPIC_AUTH_TOKEN: process.env.OPENROUTER_API_KEY ?? '',
+        ANTHROPIC_API_KEY: '',
+      },
+    }),
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    bin: 'opencode',
+    install: 'curl -fsSL https://opencode.ai/v2/install | bash',
+    login: { cmd: 'opencode', args: ['auth', 'login'] },
+    loginInTerminal: true,
+    // shortcut: --auto approves edits and commands alike; no edits-only switch is documented.
+    build: (prompt, { model, permission }) => ({
+      cmd: 'opencode',
+      args: ['run', prompt, ...(permission === 'full' ? ['--auto'] : []), ...(model ? ['--model', model] : [])],
+    }),
+  },
+  {
+    id: 'hermes',
+    label: 'Hermes Agent',
+    bin: 'hermes',
+    install: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash',
+    login: { cmd: 'hermes', args: ['auth'] },
+    loginInTerminal: true,
+    // -z prints only the final reply.
+    build: (prompt, { model, permission }) => ({
+      cmd: 'hermes',
+      args: ['-z', prompt, ...(permission === 'full' ? ['--yolo'] : []), ...(model ? ['-m', model] : [])],
+    }),
+  },
+  {
+    id: 'openclaw',
+    label: 'OpenClaw',
+    bin: 'openclaw',
+    install: 'npm install -g openclaw@latest',
+    login: { cmd: 'openclaw', args: ['onboard'] },
+    loginInTerminal: true,
+    efforts: ['off', 'minimal', 'low', 'medium', 'high'],
+    build: (prompt, { model, effort }) => ({
+      cmd: 'openclaw',
+      args: ['agent', '--message', prompt, '--json', ...(model ? ['--model', model] : []), ...(effort ? ['--thinking', effort] : [])],
+    }),
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini CLI',
+    bin: 'gemini',
+    install: 'npm install -g @google/gemini-cli',
+    // Sign-in is a menu inside the CLI ("Sign in with Google").
+    login: { cmd: 'gemini', args: [] },
+    loginInTerminal: true,
+    build: (prompt, { model, permission }) => ({
+      cmd: 'gemini',
+      args: ['-p', prompt, '--approval-mode', permission === 'full' ? 'yolo' : 'auto_edit', ...(model ? ['-m', model] : []), '-o', 'json'],
+    }),
+  },
+  {
+    id: 'qwen',
+    label: 'Qwen Code',
+    bin: 'qwen',
+    install: 'npm install -g @qwen-code/qwen-code@latest',
+    // Sign-in is /auth inside the CLI.
+    login: { cmd: 'qwen', args: [] },
+    loginInTerminal: true,
+    resumable: true,
+    build: (prompt, { model, permission, session }) => ({
+      cmd: 'qwen',
+      args: [
+        ...(session ? ['--resume', session] : []),
+        '-p',
+        prompt,
+        '--approval-mode',
+        permission === 'full' ? 'yolo' : 'auto-edit',
+        ...(model ? ['-m', model] : []),
+        '-o',
+        'json',
+      ],
+    }),
+  },
+  {
+    id: 'kimi',
+    label: 'Kimi Code',
+    bin: 'kimi',
+    install: 'npm install -g @moonshot-ai/kimi-code',
+    login: { cmd: 'kimi', args: ['login'] },
+    loginInTerminal: true,
+    // -p already approves edits and commands.
+    build: (prompt, { model }) => ({ cmd: 'kimi', args: ['-p', prompt, ...(model ? ['-m', model] : [])] }),
+  },
+  {
+    id: 'copilot',
+    label: 'GitHub Copilot CLI',
+    bin: 'copilot',
+    install: 'npm install -g @github/copilot',
+    login: { cmd: 'copilot', args: ['login'] },
+    loginInTerminal: true,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    build: (prompt, { model, permission, effort }) => ({
+      cmd: 'copilot',
+      args: [
+        '-p',
+        prompt,
+        '-s',
+        '--no-ask-user',
+        ...(permission === 'full' ? ['--allow-all'] : ['--allow-all-paths']),
+        ...(model ? [`--model=${model}`] : []),
+        ...(effort ? [`--effort=${effort}`] : []),
+      ],
+    }),
+  },
+  {
+    id: 'grok',
+    label: 'Grok Build (Cursor)',
+    bin: 'grok',
+    install: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash',
+    login: { cmd: 'grok', args: ['login'] },
+    loginInTerminal: true,
+    // shortcut: --always-approve covers commands too; no edits-only switch is documented.
+    build: (prompt, { model }) => ({ cmd: 'grok', args: ['-p', prompt, '--always-approve', ...(model ? ['-m', model] : [])] }),
+  },
+  {
+    id: 'crush',
+    label: 'Crush',
+    bin: 'crush',
+    install: 'npm install -g @charmland/crush',
+    login: { cmd: 'crush', args: ['login'] },
+    loginInTerminal: true,
+    efforts: ['low', 'medium', 'high'],
+    // -y still blocks dangerous commands; -yy allows everything.
+    build: (prompt, { model, permission, effort }) => ({
+      cmd: 'crush',
+      args: ['run', prompt, permission === 'full' ? '-yy' : '-y', ...(model ? ['-m', model] : []), ...(effort ? ['--reasoning-effort', effort] : [])],
+    }),
+  },
+  {
+    id: 'goose',
+    label: 'Goose',
+    bin: 'goose',
+    install: 'brew install block-goose-cli',
+    login: { cmd: 'goose', args: ['configure'] },
+    loginInTerminal: true,
+    // shortcut: GOOSE_MODE=auto approves edits and commands alike.
+    build: (prompt, { model }) => ({
+      cmd: 'goose',
+      args: ['run', '-q', '-t', prompt, ...(model ? ['--model', model] : [])],
+      env: { GOOSE_MODE: 'auto' },
+    }),
+  },
+  {
+    id: 'amp',
+    label: 'Amp',
+    bin: 'amp',
+    install: 'curl -fsSL https://ampcode.com/install.sh | bash',
+    login: { cmd: 'amp', args: ['login'] },
+    loginInTerminal: true,
+    logout: { cmd: 'amp', args: ['logout'] },
+    // shortcut: approvals follow the amp.dangerouslyAllowAll setting; crew passes no flag.
+    build: (prompt) => ({ cmd: 'amp', args: ['-x', prompt] }),
+  },
+  {
+    id: 'droid',
+    label: 'Factory Droid',
+    bin: 'droid',
+    install: 'curl -fsSL https://app.factory.ai/cli | sh',
+    // Sign-in is /login inside the CLI.
+    login: { cmd: 'droid', args: [] },
+    loginInTerminal: true,
+    resumable: true,
+    efforts: ['off', 'low', 'medium', 'high'],
+    // --auto low edits files; high also runs any command.
+    build: (prompt, { model, permission, session, effort }) => ({
+      cmd: 'droid',
+      args: [
+        'exec',
+        prompt,
+        '--auto',
+        permission === 'full' ? 'high' : 'low',
+        ...(session ? ['-s', session] : []),
+        ...(model ? ['-m', model] : []),
+        ...(effort ? ['-r', effort] : []),
+        '-o',
+        'json',
+      ],
+    }),
+  },
+  {
     id: 'custom',
+    label: 'Custom command',
     bin: '',
     // Escape hatch: `command` is a shell line where {prompt} is replaced by the
     // agent prompt. Keep it last so the built-ins stay the easy path.
@@ -131,7 +361,7 @@ export const PROVIDERS: Provider[] = [
 ];
 
 export function getProvider(id: string): Provider | undefined {
-  return PROVIDERS.find((p) => p.id === id);
+  return allProviders().find((p) => p.id === id);
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -178,17 +408,40 @@ function usageFrom(raw: unknown, costUsd: number | null = null): Usage | null {
  */
 export function parseOutput(providerId: string, stdout: string): ParsedOutput {
   const plain: ParsedOutput = { text: stdout, session: null, usage: null };
+  if (providerId === 'qwen') return qwenOutput(stdout) ?? plain;
   const json = lastJsonObject(stdout);
   if (!json) return plain;
   const cost = isNumber(json.total_cost_usd) ? json.total_cost_usd : null;
 
-  if (providerId === 'claude' && typeof json.result === 'string') {
+  if ((providerId === 'claude' || providerId === 'openrouter') && typeof json.result === 'string') {
     return { text: json.result, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost) };
   }
   if (providerId === 'agy' && typeof json.response === 'string') {
     return { text: json.response, session: nonEmpty(json.conversation_id), usage: usageFrom(json.usage, cost) };
   }
+  if (providerId === 'gemini' && typeof json.response === 'string') {
+    return { text: json.response, session: null, usage: null };
+  }
+  if (providerId === 'droid' && typeof json.result === 'string') {
+    return { text: json.result, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost) };
+  }
+  if (providerId === 'openclaw' && Array.isArray(json.payloads)) {
+    const text = (json.payloads as { text?: unknown }[]).map((p) => (typeof p.text === 'string' ? p.text : '')).join('\n');
+    return { text, session: null, usage: null };
+  }
   return plain;
+}
+
+/** Qwen prints a JSON array of records; the last `result` record holds the reply and session. */
+function qwenOutput(stdout: string): ParsedOutput | null {
+  try {
+    const records = JSON.parse(stdout.trim()) as Record<string, unknown>[];
+    const result = Array.isArray(records) ? [...records].reverse().find((r) => r?.type === 'result') : undefined;
+    if (!result || typeof result.result !== 'string') return null;
+    return { text: result.result, session: nonEmpty(result.session_id), usage: usageFrom(result.usage) };
+  } catch {
+    return null;
+  }
 }
 
 /** `$0.72 · 83.0k in (83.0k cached) / 43 out` — the same shape in CLI and report. */
@@ -242,4 +495,80 @@ export function installed(id: string): boolean {
 
 function quote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** What the user writes in ~/.crew/providers.json for an agent crew does not ship. */
+export type UserProviderSpec = {
+  id: string;
+  label?: string;
+  /** Shell line; {prompt} becomes the prompt, or the prompt goes on stdin when absent. */
+  run: string;
+  login?: string;
+  logout?: string;
+  /** Shell line that exits 0 when signed in; its first output line is the account. */
+  status?: string;
+};
+
+export function userProvidersPath() {
+  return join(process.env.CREW_HOME ?? join(homedir(), '.crew'), 'providers.json');
+}
+
+export function userProviderSpecs(): UserProviderSpec[] {
+  const path = userProvidersPath();
+  if (!existsSync(path)) return [];
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as { providers?: unknown };
+    return Array.isArray(raw.providers) ? (raw.providers as UserProviderSpec[]).filter((p) => p && typeof p.run === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+const shellLine = (line: string | undefined): Command | undefined => (line?.trim() ? { cmd: line.trim(), args: [], shell: true } : undefined);
+
+function fromSpec(spec: UserProviderSpec): Provider {
+  return {
+    id: spec.id,
+    label: spec.label?.trim() || spec.id,
+    // The first word of the run line is the binary, so "installed" means something.
+    bin: spec.run.trim().split(/\s+/)[0] ?? '',
+    user: true,
+    login: shellLine(spec.login),
+    // A user's sign-in may ask anything; a terminal window can answer it.
+    loginInTerminal: true,
+    logout: shellLine(spec.logout),
+    build: (prompt) =>
+      spec.run.includes('{prompt}')
+        ? { cmd: spec.run.replace(/\{prompt\}/g, quote(prompt)), args: [], shell: true }
+        : { cmd: spec.run, args: [], shell: true, stdin: prompt },
+  };
+}
+
+/** Built-in providers first, then the user's own. */
+export function allProviders(): Provider[] {
+  return [...PROVIDERS, ...userProviderSpecs().map(fromSpec)];
+}
+
+/** Adds or replaces one of the user's providers. Throws on a bad spec. */
+export function saveUserProvider(spec: UserProviderSpec) {
+  const id = spec.id?.trim().toLowerCase();
+  if (!/^[a-z0-9_-]+$/.test(id ?? '')) throw new Error('the id may only use a-z 0-9 _ -');
+  if (PROVIDERS.some((p) => p.id === id)) throw new Error(`"${id}" is a built-in provider`);
+  if (!spec.run?.trim()) throw new Error('the run command is required');
+  const clean: UserProviderSpec = { id, run: spec.run.trim() };
+  for (const key of ['label', 'login', 'logout', 'status'] as const) {
+    const value = spec[key]?.trim();
+    if (value) clean[key] = value;
+  }
+  writeUserProviders([...userProviderSpecs().filter((p) => p.id !== id), clean]);
+}
+
+export function removeUserProvider(id: string) {
+  writeUserProviders(userProviderSpecs().filter((p) => p.id !== id));
+}
+
+function writeUserProviders(providers: UserProviderSpec[]) {
+  const path = userProvidersPath();
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ providers }, null, 2) + '\n');
 }

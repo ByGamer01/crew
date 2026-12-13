@@ -106,6 +106,14 @@ pub struct Provider {
     pub id: String,
     pub label: String,
     pub installed: bool,
+    /// How to install it, when it is missing.
+    pub install: Option<String>,
+    pub can_sign_in: bool,
+    pub can_sign_out: bool,
+    /// Its sign-in opens a terminal window instead of running inside the app.
+    pub terminal: bool,
+    /// The user's own, from ~/.crew/providers.json.
+    pub user: bool,
     /// None when the CLI cannot tell.
     pub signed_in: Option<bool>,
     pub account: Option<String>,
@@ -229,6 +237,11 @@ pub fn parse_providers(v: &Value) -> Vec<Provider> {
             id: text(p, "id"),
             label: text(p, "label"),
             installed: field(p, "installed").as_bool().unwrap_or(false),
+            install: opt_text(p, "install"),
+            can_sign_in: field(p, "login").as_bool().unwrap_or(false),
+            can_sign_out: field(p, "logout").as_bool().unwrap_or(false),
+            terminal: field(p, "terminal").as_bool().unwrap_or(false),
+            user: field(p, "user").as_bool().unwrap_or(false),
             signed_in: field(p, "signedIn").as_bool(),
             account: opt_text(p, "account"),
             plan: opt_text(p, "plan"),

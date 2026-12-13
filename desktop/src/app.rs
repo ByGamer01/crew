@@ -49,6 +49,12 @@ pub struct AppUi {
     effort: HashMap<String, String>,
     /// The sign-in code being typed in settings.
     code: String,
+    /// The add-your-own form: name, run, sign in, status.
+    form: [String; 4],
+    form_focus: [FocusHandle; 4],
+    form_error: Option<String>,
+    /// A line for settings, such as where to finish a sign-in.
+    notice: Option<String>,
     search: String,
     pub composer_focus: FocusHandle,
     search_focus: FocusHandle,
@@ -78,6 +84,10 @@ impl AppUi {
             benched: HashSet::new(),
             effort: HashMap::new(),
             code: String::new(),
+            form: Default::default(),
+            form_focus: std::array::from_fn(|_| cx.focus_handle()),
+            form_error: None,
+            notice: None,
             search: String::new(),
             composer_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
@@ -552,6 +562,9 @@ impl AppUi {
             .id("crew-button")
             .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
                 ui.picker_open = !ui.picker_open;
+                if ui.picker_open {
+                    ui.refresh_providers(cx);
+                }
                 cx.notify();
             }))
             .flex()
@@ -639,6 +652,35 @@ impl AppUi {
                 .into_any_element()
         });
 
+        // Installed CLIs that are not in the crew yet: one click gives them a seat in crew.json.
+        let seated: HashSet<&str> = self.state.members.iter().map(|m| m.provider.as_str()).collect();
+        let addable: Vec<gpui::AnyElement> = self
+            .providers
+            .iter()
+            .filter(|p| live.is_none() && p.installed && p.signed_in != Some(false) && !seated.contains(p.id.as_str()))
+            .map(|p| {
+                let id = p.id.clone();
+                div()
+                    .id(SharedString::from(format!("add-{}", p.id)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.post("/api/members", json!({ "provider": id }), None, cx);
+                    }))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1p5()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|el| el.bg(SELECTED))
+                    .child(div().size(px(16.)).flex().items_center().justify_center().text_color(MUTED).child("+"))
+                    .child(avatar(&p.id, &p.id, 20.))
+                    .child(div().text_size(px(13.)).text_color(TEXT).child(p.label.clone()))
+                    .into_any_element()
+            })
+            .collect();
+        let has_addable = !addable.is_empty();
+
         deferred(
             div()
                 .id("crew-picker")
@@ -665,7 +707,32 @@ impl AppUi {
                         .text_color(MUTED)
                         .child(if live.is_some() { "Talk to one of them" } else { "Who works on this" }),
                 )
-                .children(rows),
+                .children(rows)
+                .when(has_addable, |el| {
+                    el.child(div().mx_2().my_1().h(px(1.)).bg(BORDER))
+                        .child(div().px_2().pt_1().pb_1().text_size(px(11.5)).text_color(MUTED).child("Add to the crew"))
+                        .children(addable)
+                })
+                .when(live.is_none(), |el| {
+                    el.child(div().mx_2().my_1().h(px(1.)).bg(BORDER)).child(
+                        div()
+                            .id("more-providers")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                ui.picker_open = false;
+                                ui.open_settings(cx);
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .hover(|el| el.bg(SELECTED))
+                            .child(icon("settings", 14., MUTED))
+                            .child(div().text_size(px(12.5)).text_color(MUTED).child("Providers and sign-in…")),
+                    )
+                }),
         )
         .with_priority(1)
         .into_any_element()
@@ -731,66 +798,9 @@ impl AppUi {
     // ── settings ───────────────────────────────────────────────────────────
 
     fn settings(&self, cx: &mut Context<Self>, window: &Window) -> gpui::AnyElement {
-        let login = self.state.login.clone();
-        let rows = self.providers.iter().map(|p| {
-            let (status, color) = match (p.installed, p.signed_in) {
-                (false, _) => ("not installed".to_string(), MUTED),
-                (true, Some(true)) => {
-                    let who = [p.account.clone(), p.plan.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                    (if who.is_empty() { "signed in".into() } else { format!("signed in · {who}") }, GOOD)
-                }
-                (true, Some(false)) => ("not signed in".to_string(), WARNING),
-                (true, None) => (p.note.clone().unwrap_or_else(|| "cannot tell".into()), MUTED),
-            };
-            let id = p.id.clone();
-            let action = match (p.installed, p.signed_in, p.id.as_str()) {
-                (true, Some(true), "claude" | "agy") => Some(("Sign out", "/api/logout")),
-                (true, Some(false) | None, "claude" | "agy" | "codex") => Some(("Sign in", "/api/login")),
-                _ => None,
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py_3()
-                .child(avatar(&p.id, &p.id, 28.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_size(px(13.5)).text_color(TEXT).child(p.label.clone()))
-                        .child(div().truncate().text_size(px(12.)).text_color(color).child(status)),
-                )
-                .when_some(action, |el, (label, path)| {
-                    el.child(
-                        div()
-                            .id(SharedString::from(format!("auth-{}", p.id)))
-                            .on_click(cx.listener(move |ui, _: &ClickEvent, window, cx| {
-                                ui.post(path, json!({ "provider": id }), None, cx);
-                                if path == "/api/login" {
-                                    ui.code.clear();
-                                    window.focus(&ui.code_focus, cx);
-                                } else {
-                                    ui.refresh_providers(cx);
-                                }
-                            }))
-                            .px_3()
-                            .py_1()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(BORDER2)
-                            .cursor_pointer()
-                            .text_size(px(12.5))
-                            .text_color(TEXT)
-                            .hover(|el| el.bg(SELECTED))
-                            .child(label),
-                    )
-                })
-                .into_any_element()
-        });
+        let login = self.state.login.clone().filter(|l| l.status != "none");
+        let rows: Vec<_> = self.providers.iter().map(|p| self.provider_row(p, cx)).collect();
+        let login = login.map(|login| self.login_card(&login, cx, window));
 
         div()
             .id("settings")
@@ -802,19 +812,26 @@ impl AppUi {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(640.))
+                    .max_w(px(680.))
                     .px_6()
                     .py_8()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(div().text_size(px(20.)).text_color(TEXT).child("Your AIs"))
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .text_color(MUTED)
-                            .child("crew never holds a credential: each CLI keeps its own session, and signing in runs its own login."),
+                            .flex()
+                            .items_center()
+                            .child(div().flex_1().text_size(px(20.)).text_color(TEXT).child("Providers"))
+                            .child(button("refresh", "Refresh").on_click(cx.listener(|ui, _: &ClickEvent, _, cx| ui.refresh_providers(cx)))),
                     )
+                    .child(div().text_size(px(13.)).text_color(MUTED).child(
+                        "Every agent CLI crew can put in your crew. Each one keeps its own sign-in: crew runs its login and never sees the credential.",
+                    ))
+                    .when_some(self.notice.clone(), |el, notice| {
+                        el.child(div().px_4().py_3().rounded_xl().bg(SURFACE).border_1().border_color(BORDER2).text_size(px(13.)).text_color(TEXT).child(notice))
+                    })
+                    .children(login)
                     .child(
                         div()
                             .mt_2()
@@ -829,9 +846,186 @@ impl AppUi {
                             })
                             .children(rows),
                     )
-                    .when_some(login, |el, login| el.child(self.login_card(&login, cx, window))),
+                    .child(self.add_provider_form(cx, window)),
             )
             .into_any_element()
+    }
+
+    fn provider_row(&self, p: &Provider, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (status, color) = match (p.installed, p.signed_in) {
+            (false, _) => (p.install.clone().map_or("not installed".to_string(), |how| format!("not installed · {how}")), MUTED),
+            (true, Some(true)) => {
+                let who = [p.account.clone(), p.plan.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                (if who.is_empty() { "signed in".into() } else { format!("signed in · {who}") }, GOOD)
+            }
+            (true, Some(false)) => ("not signed in".to_string(), WARNING),
+            (true, None) => (p.note.clone().unwrap_or_else(|| "installed".into()), MUTED),
+        };
+        let action = match (p.installed, p.signed_in) {
+            (true, Some(true)) if p.can_sign_out => Some(("Sign out", "/api/logout")),
+            (true, Some(true)) => None,
+            (true, _) if p.can_sign_in => Some(("Sign in", "/api/login")),
+            _ => None,
+        };
+        let id = p.id.clone();
+        let label = p.label.clone();
+        let terminal = p.terminal;
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(BORDER)
+            .child(avatar(&p.id, &p.id, 28.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .child(div().text_size(px(13.5)).text_color(TEXT).child(p.label.clone()))
+                            .when(p.user, |el| el.child(div().text_size(px(11.)).text_color(MUTED).child("yours"))),
+                    )
+                    .child(div().truncate().text_size(px(12.)).text_color(color).child(status)),
+            )
+            .when_some(action, |el, (text, path)| {
+                let id = id.clone();
+                el.child(button(SharedString::from(format!("auth-{}", p.id)), text).on_click(cx.listener(move |ui, _: &ClickEvent, window, cx| {
+                    ui.post(path, json!({ "provider": id }), None, cx);
+                    ui.notice = None;
+                    if path == "/api/login" && terminal {
+                        ui.notice = Some(format!("Finish signing in to {label} in the terminal window that opened, then press Refresh."));
+                    } else if path == "/api/login" {
+                        ui.code.clear();
+                        window.focus(&ui.code_focus, cx);
+                    } else {
+                        ui.refresh_providers(cx);
+                    }
+                    cx.notify();
+                })))
+            })
+            .when(p.user, |el| {
+                let id = p.id.clone();
+                el.child(button(SharedString::from(format!("remove-{}", p.id)), "Remove").on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                    ui.post("/api/providers/remove", json!({ "id": id }), None, cx);
+                    ui.refresh_providers(cx);
+                })))
+            })
+            .into_any_element()
+    }
+
+    /// Any CLI that takes a prompt can join: a name, how to run it, and optionally how it signs in.
+    fn add_provider_form(&self, cx: &mut Context<Self>, window: &Window) -> gpui::AnyElement {
+        const FIELDS: [(&str, &str); 4] = [
+            ("Name", "My agent"),
+            ("Run", "my-agent --print {prompt}    ({prompt} is the prompt; without it, the prompt goes on stdin)"),
+            ("Sign in", "my-agent login    (optional, opens in a terminal)"),
+            ("Status", "my-agent whoami    (optional: exits 0 when signed in, prints the account)"),
+        ];
+        let fields = FIELDS.iter().enumerate().map(|(i, (label, hint))| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().w(px(64.)).flex_shrink_0().text_size(px(12.5)).text_color(MUTED).child(*label))
+                .child(self.text_field(i, hint, cx, window))
+        });
+        div()
+            .mt_4()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(SURFACE)
+            .border_1()
+            .border_color(BORDER)
+            .rounded_xl()
+            .child(div().text_size(px(13.5)).text_color(TEXT).child("Add your own"))
+            .children(fields)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .pt_1()
+                    .child(div().flex_1().text_size(px(12.)).text_color(ERROR).children(self.form_error.clone()))
+                    .child(button("save-provider", "Add provider").on_click(cx.listener(|ui, _: &ClickEvent, _, cx| ui.save_provider(cx)))),
+            )
+            .into_any_element()
+    }
+
+    fn text_field(&self, i: usize, hint: &str, cx: &mut Context<Self>, window: &Window) -> gpui::AnyElement {
+        let focus = self.form_focus[i].clone();
+        let focused = focus.is_focused(window);
+        let value = self.form[i].clone();
+        div()
+            .id(("field", i))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .px_3()
+            .py_1p5()
+            .rounded_lg()
+            .border_1()
+            .border_color(if focused { BORDER2 } else { BORDER })
+            .bg(CANVAS)
+            .cursor_text()
+            .track_focus(&focus)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus, cx)))
+            .on_key_down(cx.listener(move |ui, ev: &KeyDownEvent, _, cx| {
+                if Self::edit(&mut ui.form[i], ev, cx) {
+                    ui.save_provider(cx);
+                }
+            }))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .font_family("monospace")
+                    .text_color(if value.is_empty() { rgba(0xffffff, 0.3) } else { TEXT })
+                    .child(if value.is_empty() { hint.to_string() } else { value }),
+            )
+            .child(caret(focused, ("caret-field", i)))
+            .into_any_element()
+    }
+
+    fn save_provider(&mut self, cx: &mut Context<Self>) {
+        let [name, run, login, status] = self.form.clone().map(|f| f.trim().to_string());
+        let id: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
+        let id = id.trim_matches('-').to_string();
+        if id.is_empty() || run.is_empty() {
+            self.form_error = Some("A name and a run command are needed.".into());
+            cx.notify();
+            return;
+        }
+        let body = json!({ "id": id, "label": name, "run": run, "login": login, "status": status }).to_string();
+        let port = self.server.port;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let saved = cx.background_spawn(async move { http(port, "POST", "/api/providers", Some(&body)) }).await;
+            let _ = this.update(cx, |ui, cx| {
+                match saved.as_deref().map(|b| serde_json::from_str::<Value>(b)) {
+                    Ok(Ok(v)) => {
+                        ui.providers = parse_providers(&v);
+                        ui.form = Default::default();
+                        ui.form_error = None;
+                    }
+                    Ok(Err(e)) => ui.form_error = Some(e.to_string()),
+                    // The server answers {"error": "..."} on a bad spec.
+                    Err(e) => ui.form_error = Some(e.split_once('{').and_then(|(_, rest)| serde_json::from_str::<Value>(&format!("{{{rest}")).ok())
+                        .and_then(|v| v["error"].as_str().map(str::to_string)).unwrap_or_else(|| e.clone())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A sign-in in progress: the CLI's output, its link, and a box for the code it waits for.
@@ -934,7 +1128,6 @@ impl Render for AppUi {
         // AppKit may restore an old frame and hand us a sliver of a window.
         if !self.sized {
             self.sized = true;
-            window.activate_window();
             if window.viewport_size().width < px(900.) || window.viewport_size().height < px(600.) {
                 window.resize(size(px(1280.), px(832.)));
             }
@@ -1044,6 +1237,22 @@ fn toggle(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) ->
         .when(on, |el| el.bg(SELECTED))
         .hover(|el| el.text_color(TEXT))
         .child(label.into())
+}
+
+fn button(id: impl Into<ElementId>, label: &'static str) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px_3()
+        .py_1()
+        .rounded_lg()
+        .border_1()
+        .border_color(BORDER2)
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(TEXT)
+        .hover(|el| el.bg(SELECTED))
+        .child(label)
 }
 
 fn checkbox(on: bool) -> gpui::Div {

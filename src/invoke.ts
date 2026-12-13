@@ -49,6 +49,7 @@ export function invoke(args: {
         ...process.env,
         CREW_MEMBER: args.member.name,
         CREW_PROVIDER: args.member.provider,
+        ...(inv.env ?? {}),
         // A member may point its CLI at a local model; the member wins.
         ...(args.member.env ?? {}),
       },

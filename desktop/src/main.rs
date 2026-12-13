@@ -71,6 +71,8 @@ fn main() {
     let title: SharedString = format!("crew — {}", repo_name).into();
 
     gpui_platform::application().with_assets(theme::Icons).run(move |cx: &mut App| {
+        // Active before the window exists, so AppKit never animates it in from the background.
+        cx.activate(true);
         // Bounds::centered asks the display, which can report nothing before
         // the app is active; centre the 1280x832 ourselves.
         let wanted = size(px(1280.), px(832.));
@@ -108,7 +110,7 @@ fn main() {
             },
             move |window, cx| {
                 #[cfg(target_os = "macos")]
-                show_without_animation(window);
+                show_without_animation(window, cx);
                 let view = cx.new(move |cx| {
                     let ui = AppUi::new(cx, server);
                     let dirty = ui.dirty.clone();
@@ -122,15 +124,16 @@ fn main() {
         .detach();
         // Closing the window quits, which drops AppUi and with it the server.
         cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);
-        cx.activate(true);
     });
 }
 
-/// AppKit zooms a new window in from a thumbnail, and when the app opens in
-/// the background that animation can stall half-way, leaving a skewed sliver
-/// on screen. The window is created hidden, loses the animation, then shows.
+/// AppKit zooms a new window in from a thumbnail. Shown before it has drawn,
+/// or while the app is in the background, that animation can stall half-way
+/// and leave a skewed sliver on screen. So the app is activated before the
+/// window exists, and the window is created hidden, loses the animation and
+/// comes forward after its first frame, or after 300 ms if no frame comes.
 #[cfg(target_os = "macos")]
-fn show_without_animation(window: &Window) {
+fn show_without_animation(window: &mut Window, cx: &mut App) {
     use objc2_app_kit::{NSView, NSWindowAnimationBehavior};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
@@ -139,8 +142,14 @@ fn show_without_animation(window: &Window) {
     let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
     if let Some(ns_window) = view.window() {
         ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
-        ns_window.makeKeyAndOrderFront(None);
     }
+    window.on_next_frame(|window, _| window.activate_window());
+    window
+        .spawn(cx, async |cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let _ = cx.update(|window, _| window.activate_window());
+        })
+        .detach();
 }
 
 /// Fetches /api/state off the UI thread once a second, or right after a POST.

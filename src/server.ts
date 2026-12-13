@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { Store, type RunMode } from './db.ts';
-import { loadConfig, type Config } from './config.ts';
+import { addMember, loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
-import { authStatuses, invalidateAuth, loginCommand, logoutCommand, signOut } from './auth.ts';
-import { PROVIDERS, which } from './providers.ts';
+import { authStatuses, invalidateAuth, openInTerminal, signOut } from './auth.ts';
+import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
 export type UiOptions = {
@@ -70,8 +70,6 @@ function branch(repo: string) {
   }
 }
 
-/** The effort levels each provider's CLI accepts, for the window's crew picker. */
-const EFFORTS = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.efforts ?? []]));
 
 function dbPath(repo: string) {
   return join(repo, '.crew', 'crew.db');
@@ -109,7 +107,8 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
     repo,
     branch: branch(repo),
     config,
-    efforts: EFFORTS,
+    // The effort levels each provider's CLI accepts, for the window's crew picker.
+    efforts: Object.fromEntries(allProviders().map((p) => [p.id, p.efforts ?? []])),
     login: loginState(login),
     active,
     runs: [] as unknown[],
@@ -181,16 +180,53 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/providers') {
+        try {
+          saveUserProvider(JSON.parse((await readBody(req)) || '{}') as UserProviderSpec);
+        } catch (error) {
+          json(res, 400, { error: error instanceof Error ? error.message : 'bad provider' });
+          return;
+        }
+        invalidateAuth();
+        json(res, 200, { providers: authStatuses(true) });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/providers/remove') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { id?: string };
+        removeUserProvider(payload.id ?? '');
+        invalidateAuth();
+        json(res, 200, { providers: authStatuses(true) });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/members') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string };
+        if (!getProvider(payload.provider ?? '') || payload.provider === 'custom') {
+          json(res, 400, { error: `unknown provider "${payload.provider}"` });
+          return;
+        }
+        json(res, 200, { name: addMember(repo, payload.provider!) });
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/login') {
         const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string };
         const provider = (payload.provider ?? '').trim();
-        const command = loginCommand(provider);
-        if (!command) {
+        const known = getProvider(provider);
+        const command = known?.login;
+        if (!known || !command) {
           json(res, 400, { error: `"${provider}" has no sign-in crew can drive` });
           return;
         }
-        if (!which(command.cmd)) {
-          json(res, 400, { error: `${command.cmd} is not installed` });
+        if (!which(known.bin)) {
+          json(res, 400, { error: `${known.bin} is not installed` });
+          return;
+        }
+        // A sign-in that asks with menus or hidden input gets a real terminal window.
+        if (known.loginInTerminal) {
+          openInTerminal(command, repo);
+          json(res, 202, { provider, status: 'terminal', output: '', code: null });
           return;
         }
         const running = logins.get(provider);
@@ -201,6 +237,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
 
         const child = spawn(command.cmd, command.args, {
           cwd: repo,
+          shell: command.shell ?? false,
           env: { ...process.env, NO_COLOR: '1' },
           stdio: ['pipe', 'pipe', 'pipe'],
         });
@@ -249,8 +286,8 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
       if (req.method === 'POST' && url.pathname === '/api/logout') {
         const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string };
         const provider = (payload.provider ?? '').trim();
-        const command = logoutCommand(provider);
-        if (!command || !which(command.cmd)) {
+        const known = getProvider(provider);
+        if (!known?.logout || !which(known.bin)) {
           json(res, 400, { error: `crew cannot sign ${provider} out here` });
           return;
         }

@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { version, which } from './providers.ts';
+import { spawn, spawnSync } from 'node:child_process';
+import { allProviders, getProvider, userProviderSpecs, version, which, type Command } from './providers.ts';
 
 /**
  * Whether the CLIs crew drives are signed in, and how to sign them in.
@@ -21,14 +21,21 @@ export type ProviderAuth = {
   account: string | null;
   plan: string | null;
   note: string | null;
+  /** How to install the CLI when it is missing. */
+  install: string | null;
+  /** crew can run its sign-in / sign-out. */
+  login: boolean;
+  logout: boolean;
+  /** Its sign-in opens in a terminal window. */
+  terminal: boolean;
+  /** One of the user's own providers. */
+  user: boolean;
 };
-
-export type Command = { cmd: string; args: string[] };
 
 const TIMEOUT = 8000;
 
-function run(cmd: string, args: string[]): { out: string; code: number } {
-  const result = spawnSync(cmd, args, { encoding: 'utf8', timeout: TIMEOUT, stdio: ['ignore', 'pipe', 'pipe'] });
+function run(cmd: string, args: string[], shell = false): { out: string; code: number } {
+  const result = spawnSync(cmd, args, { encoding: 'utf8', timeout: TIMEOUT, shell, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
   return { out, code: result.status ?? 1 };
 }
@@ -48,93 +55,94 @@ function jsonIn(text: string): Record<string, unknown> | null {
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
+/** What a probe learns from a CLI that is installed. */
+type Probe = Pick<ProviderAuth, 'signedIn' | 'account' | 'plan' | 'note'>;
+
+const unknown = (out: string): Probe => ({ signedIn: null, account: null, plan: null, note: out.slice(0, 160) || 'no status from the CLI' });
+
+/** Exit 0 means signed in; `pattern` pulls the account out of the output. */
+function exitProbe(bin: string, args: string[], pattern: RegExp): Probe {
+  const { out, code } = run(bin, args);
+  const account = text(out.match(pattern)?.[1]);
+  if (code === 0) return { signedIn: true, account, plan: null, note: null };
+  return account ? { signedIn: false, account: null, plan: null, note: null } : unknown(out);
+}
+
+/** Each CLI's own status command. A CLI missing here is reported as installed, status unknown. */
+const PROBES: Record<string, (bin: string) => Probe> = {
+  claude: (bin) => {
+    const { out } = run(bin, ['auth', 'status']);
+    const json = jsonIn(out);
+    if (!json) return unknown(out);
+    const expires = text(json.loginExpiresAt);
+    return {
+      signedIn: json.loggedIn === true,
+      account: text(json.email),
+      plan: text(json.subscriptionType) ?? text(json.planTier),
+      note: expires ? `expires ${expires.slice(0, 10)}` : null,
+    };
+  },
+  agy: (bin) => exitProbe(bin, ['login', '--status'], /Signed in as\s+(.+?)\s*(?:\(|$)/i),
+  // `codex login status` wording is not stable; the account is only taken from "Logged in as/with".
+  codex: (bin) => exitProbe(bin, ['login', 'status'], /logged in (?:as|with)\s+(.+?)(?:\s|$)/i),
+  ollama: () => ({ signedIn: null, account: null, plan: null, note: 'local models, no account' }),
+  // The key lives in the user's environment; crew only checks it is there.
+  openrouter: () =>
+    process.env.OPENROUTER_API_KEY
+      ? { signedIn: true, account: null, plan: null, note: 'key from OPENROUTER_API_KEY' }
+      : { signedIn: false, account: null, plan: null, note: 'set OPENROUTER_API_KEY in your environment' },
+  // --check exits 0 when a model is usable.
+  openclaw: (bin) => ({ signedIn: run(bin, ['models', 'status', '--check']).code === 0, account: null, plan: null, note: null }),
+  amp: (bin) => exitProbe(bin, ['account', 'list'], /([^\s@]+@[^\s]+)/),
+};
+
 export function authStatus(id: string): ProviderAuth {
+  const provider = getProvider(id);
   const base: ProviderAuth = {
     id,
-    label: id,
+    label: provider?.label ?? id,
     installed: false,
     version: null,
     signedIn: null,
     account: null,
     plan: null,
     note: null,
+    install: provider?.install ?? null,
+    login: Boolean(provider?.login),
+    logout: Boolean(provider?.logout),
+    terminal: Boolean(provider?.loginInTerminal),
+    user: Boolean(provider?.user),
   };
+  if (!provider) return { ...base, note: 'unknown provider' };
+  if (id === 'custom') return { ...base, installed: true, note: 'your own command, crew cannot check it' };
+  const bin = which(provider.bin);
+  if (!bin) return { ...base, note: 'not installed' };
+  const installed = { ...base, installed: true, version: provider.user ? null : version(bin) };
 
-  if (id === 'claude') {
-    const bin = which('claude');
-    if (!bin) return { ...base, label: 'Claude Code', note: 'not installed' };
-    const { out } = run(bin, ['auth', 'status']);
-    const json = jsonIn(out);
-    const signedIn = json ? json.loggedIn === true : null;
-    const expires = text(json?.loginExpiresAt);
-    return {
-      ...base,
-      label: 'Claude Code',
-      installed: true,
-      version: version(bin),
-      signedIn,
-      account: text(json?.email),
-      plan: text(json?.subscriptionType) ?? text(json?.planTier),
-      note: signedIn === null ? out.slice(0, 160) || 'no status from the CLI' : expires ? `expires ${expires.slice(0, 10)}` : null,
-    };
+  if (provider.user) {
+    const status = userProviderSpecs().find((p) => p.id === id)?.status;
+    if (!status) return { ...installed, note: 'no status command' };
+    const { out, code } = run(status, [], true);
+    return { ...installed, signedIn: code === 0, account: code === 0 ? text(out.split('\n')[0]) : null };
   }
-
-  if (id === 'agy') {
-    const bin = which('agy');
-    if (!bin) return { ...base, label: 'Antigravity', note: 'not installed' };
-    const { out, code } = run(bin, ['login', '--status']);
-    const account = text(out.match(/Signed in as\s+(.+?)\s*(?:\(|$)/i)?.[1]);
-    return {
-      ...base,
-      label: 'Antigravity',
-      installed: true,
-      version: version(bin),
-      signedIn: code === 0 ? true : account ? false : null,
-      account: code === 0 ? account : null,
-      note: code === 0 ? null : account ? null : out.slice(0, 160) || 'no status from the CLI',
-    };
-  }
-
-  if (id === 'codex') {
-    const bin = which('codex');
-    if (!bin) return { ...base, label: 'Codex CLI', note: 'not installed' };
-    // `codex login status` is the documented probe; its wording is not stable,
-    // so the account is only reported when it matches the "Logged in as" form.
-    const { out, code } = run(bin, ['login', 'status']);
-    const account = text(out.match(/logged in (?:as|with)\s+(.+?)(?:\s|$)/i)?.[1]);
-    return {
-      ...base,
-      label: 'Codex CLI',
-      installed: true,
-      version: version(bin),
-      signedIn: code === 0 ? true : account ? false : null,
-      account: code === 0 ? account : null,
-      note: code === 0 ? null : out.slice(0, 160) || 'no status from the CLI',
-    };
-  }
-
-  if (id === 'ollama') {
-    const bin = which('ollama');
-    if (!bin) return { ...base, label: 'Ollama', note: 'not installed' };
-    return { ...base, label: 'Ollama', installed: true, version: version(bin), note: 'local models, no account' };
-  }
-
-  return { ...base, note: 'your own command, crew cannot check it' };
+  const probe = PROBES[id];
+  return probe ? { ...installed, ...probe(bin) } : installed;
 }
 
-/** The command that signs a provider in. null when it has no sign-in. */
-export function loginCommand(id: string): Command | null {
-  if (id === 'claude') return { cmd: 'claude', args: ['auth', 'login'] };
-  // --no-browser prints the URL and reads the code from stdin.
-  if (id === 'agy') return { cmd: 'agy', args: ['login', '--no-browser'] };
-  if (id === 'codex') return { cmd: 'codex', args: ['login'] };
-  return null;
-}
-
-export function logoutCommand(id: string): Command | null {
-  if (id === 'claude') return { cmd: 'claude', args: ['auth', 'logout'] };
-  if (id === 'agy') return { cmd: 'agy', args: ['logout'] };
-  return null;
+/** Runs a sign-in in its own terminal window, for CLIs that ask with menus or hidden input. */
+export function openInTerminal(command: Command, cwd: string) {
+  const line = [command.cmd, ...command.args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`)].join(' ');
+  const script = `cd '${cwd.replace(/'/g, `'\\''`)}' && ${line}`;
+  const detached = { detached: true, stdio: 'ignore' as const };
+  if (process.platform === 'darwin') {
+    const quoted = script.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    spawn('osascript', ['-e', `tell application "Terminal" to do script "${quoted}"`, '-e', 'tell application "Terminal" to activate'], detached).unref();
+  } else if (process.platform === 'win32') {
+    spawn('cmd', ['/c', 'start', '', 'cmd', '/k', line], { ...detached, cwd }).unref();
+  } else {
+    // shortcut: x-terminal-emulator is Debian's alternative; other distros need it set.
+    spawn('x-terminal-emulator', ['-e', 'sh', '-c', `${script}; printf 'Press Enter to close'; read _`], detached).unref();
+  }
 }
 
 /** Every probe is a process, so the answers are cached for a minute. */
@@ -145,17 +153,20 @@ export function invalidateAuth() {
   cache = null;
 }
 
-/** Every provider crew knows about, with its own answer about being signed in. */
+/** Every provider crew knows about, installed ones first, with its own answer about being signed in. */
 export function authStatuses(force = false): ProviderAuth[] {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.list;
-  const list = ['claude', 'agy', 'codex', 'ollama'].map(authStatus);
+  const list = allProviders()
+    .filter((p) => p.id !== 'custom')
+    .map((p) => authStatus(p.id))
+    .sort((a, b) => Number(b.installed) - Number(a.installed));
   cache = { at: Date.now(), list };
   return list;
 }
 
 export function signOut(id: string): ProviderAuth {
-  const command = logoutCommand(id);
-  if (command) run(command.cmd, command.args);
+  const command = getProvider(id)?.logout;
+  if (command) run(command.cmd, command.args, command.shell);
   invalidateAuth();
   return authStatus(id);
 }

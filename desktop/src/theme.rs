@@ -104,19 +104,27 @@ pub fn icon(name: &'static str, size: f32, color: gpui::Rgba) -> gpui::Svg {
 }
 
 /// The agent CLI's mark and colour, so each AI is recognisable at a glance.
-pub fn provider_mark(provider: &str) -> (&'static str, gpui::Rgba) {
-    match provider {
-        "claude" => ("✳", hex_rgb(0xd97757)),
-        "agy" | "gemini" => ("▲", hex_rgb(0x4f8ff7)),
-        "codex" => ("◎", hex_rgb(0xe5e5e5)),
-        "ollama" => ("◉", hex_rgb(0xb4b4b4)),
-        _ => ("●", hex_rgb(0x8b8b8b)),
+/// The agent CLI's mark and colour. CLIs without a mark get their initial.
+pub fn provider_mark(provider: &str) -> (String, gpui::Rgba) {
+    let known = match provider {
+        "claude" => Some(("✳", 0xd97757)),
+        "agy" | "gemini" => Some(("▲", 0x4f8ff7)),
+        "codex" => Some(("◎", 0xe5e5e5)),
+        "ollama" => Some(("◉", 0xb4b4b4)),
+        _ => None,
+    };
+    match known {
+        Some((mark, color)) => (mark.to_string(), hex_rgb(color)),
+        None => (provider.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), member_color(provider)),
     }
 }
 
 pub fn avatar(name: &str, provider: &str, size: f32) -> gpui::AnyElement {
-    let (mark, color) = provider_mark(provider);
-    let color = if provider.is_empty() || provider == "custom" { member_color(name) } else { color };
+    let (mark, color) = if provider.is_empty() || provider == "custom" {
+        (name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), member_color(name))
+    } else {
+        provider_mark(provider)
+    };
     div()
         .size(px(size))
         .flex_shrink_0()

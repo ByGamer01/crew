@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunMode } from './db.ts';
 import { warn } from './ui.ts';
@@ -84,4 +84,17 @@ export function loadConfig(repo: string): Config {
     member.env = cleanEnv(member.env, member.name);
   }
   return { members: raw.members, worktrees: raw.worktrees, limits: raw.limits };
+}
+
+/** Adds a seat for `provider` to crew.json (creating it), named after the provider. Returns the name. */
+export function addMember(repo: string, provider: string): string {
+  const path = join(repo, 'crew.json');
+  const raw = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>) : {};
+  const members = Array.isArray(raw.members) ? (raw.members as MemberConfig[]) : [];
+  const base = provider.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  let name = RESERVED.includes(base) ? `${base}-1` : base;
+  for (let n = 2; members.some((m) => m.name === name); n++) name = `${base}-${n}`;
+  members.push({ name, provider });
+  writeFileSync(path, JSON.stringify({ ...raw, members }, null, 2) + '\n');
+  return name;
 }
