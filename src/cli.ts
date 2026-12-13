@@ -330,6 +330,11 @@ function summarize(result: Awaited<ReturnType<typeof runTeam>>) {
     const usage = { input: result.spend.input, output: result.spend.output, cacheRead: result.spend.cacheRead, cacheWrite: result.spend.cacheWrite, costUsd: result.spend.costUsd };
     line(`  spend:  ${describeUsage(usage)} over ${result.spend.calls} call(s)`);
   }
+  if (result.check) {
+    const text = `check:  \`${result.check.command}\` ${result.check.passed ? 'passed' : 'failed'} after ${result.check.after}`;
+    if (result.check.passed) line(`  ${text}`);
+    else warn(text);
+  }
   if (result.budgetHit) warn('the run stopped on the budget, not because the board was empty');
   if (result.failures.length) {
     warn(`${result.failures.length} failed call(s)`);

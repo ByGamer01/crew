@@ -33,6 +33,8 @@ export type RunResult = {
   spend: UsageTotals;
   /** True when the run stopped because it hit `limits.maxUsd` / `--budget`. */
   budgetHit: boolean;
+  /** How the project's check ended the last time crew ran it; null when it never ran. */
+  check: { command: string; passed: boolean; after: string } | null;
 };
 
 function uniqueRunId() {
@@ -548,7 +550,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     store.finishRun(runId, everyoneFailed ? 'failed' : 'done', report);
     store.close();
 
-    return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees, spend, budgetHit };  } catch (error) {
+    return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees, spend, budgetHit, check: lastCheck };  } catch (error) {
     // A run that dies half-way must not stay "running" for `crew say` and the window.
     store.finishRun(runId, 'failed');
     store.close();
