@@ -234,6 +234,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       );
     };
 
+    // A member answering a question while its own turn runs gets a fresh
+    // conversation: two calls on one CLI session at once would clobber it.
+    const busy = new Set<string>();
     const takeTurn = async (
       member: MemberConfig,
       round: number,
@@ -245,15 +248,17 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     ) => {
       const startedAt = new Date().toISOString();
       step(member.name, dim(`round ${round}…`));
+      const own = !busy.has(member.name);
+      if (own) busy.add(member.name);
       const call = await invoke({
         repo: cwdFor(member),
         member,
         prompt,
         timeoutSeconds,
-        session: sessions.get(member.name) ?? null,
-      });
+        session: own ? (sessions.get(member.name) ?? null) : null,
+      }).finally(() => own && busy.delete(member.name));
       rememberRecap(member.name, others);
-      if (call.session) {
+      if (call.session && own) {
         sessions.set(member.name, call.session);
         store.saveSession(runId, member.name, call.session);
       }
