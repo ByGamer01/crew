@@ -12,7 +12,8 @@
   "scripts": {
     "test": "node --test test/*.test.ts",
     "doctor": "node src/cli.ts doctor",
-    "desktop": "electron desktop/main.cjs"
+    "desktop": "cargo build --release --manifest-path desktop/Cargo.toml && node src/cli.ts desktop .",
+    "desktop:smoke": "cargo build --manifest-path desktop/Cargo.toml && desktop/target/debug/crew-desktop --smoke ."
   },
   "keywords": [
     "ai-agents",
@@ -26,13 +27,14 @@
   "license": "MIT",
   "files": [
     "src",
+    "desktop/src",
+    "desktop/Cargo.toml",
+    "desktop/rust-toolchain.toml",
     "README.md",
     "LICENSE",
     "crew.example.json"
   ],
-  "devDependencies": {
-    "electron": "^45.7.0"
-  },
+  "devDependencies": {},
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ByGamer01/crew.git"

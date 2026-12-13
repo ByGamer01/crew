@@ -17,8 +17,8 @@ A catalog, not a waterfall: each row names the cards whose **If you change this*
 | a provider's flags or a new provider | [provider](../objects/providers/provider.md), [crew-json](../objects/config/crew-json.md) | registry + `which`/`describe` + init/doctor + README provider table |
 | `crew.json` fields or limits | [crew-json](../objects/config/crew-json.md), [doctor-and-init](../processes/doctor-and-init.md) | loader, init (writer), example file and UI config display |
 | the HTTP API or the page | [ui-server](../objects/ui/ui-server.md), [desktop-shell](../objects/ui/desktop-shell.md) | page expectations, the `--json` line contract, `test/server.test.ts` |
-| the desktop shell | [desktop-shell](../objects/ui/desktop-shell.md) | spawns `src/cli.ts` by path; `--json` contract is shared with the server |
-| a CLI command (add/rename/flags) | [run](../objects/runs/run.md), [ui-server](../objects/ui/ui-server.md) | HELP text, README, `desktop/main.cjs`'s hardcoded `src/cli.ts ui` path, npm scripts |
+| the desktop shell | [desktop-shell](../objects/ui/desktop-shell.md) | compiles the `src/cli.ts` path into the Rust binary (`cli_path`); `--json` contract is shared with the server |
+| a CLI command (add/rename/flags) | [run](../objects/runs/run.md), [ui-server](../objects/ui/ui-server.md) | HELP text, README, `desktop/src/main.rs`'s compile-time `src/cli.ts` path, npm scripts |
 
 ## What points INTO this tree from outside
 
@@ -26,7 +26,7 @@ Nothing inside the repo names these consumers; they break silently:
 
 - `package.json` `bin` (`crew` on PATH via `npm link`) and the `doctor`/`desktop` scripts — `package.json:7`.
 - `.github/workflows/test.yml` — CI runs `npm test` on Node 24 and 26.
-- `desktop/main.cjs` resolves `../src/cli.ts` relative to itself (`desktop/main.cjs:10`): moving `src/cli.ts` breaks the desktop app.
+- `desktop/src/main.rs` embeds `../src/cli.ts` at compile time (`cli_path`, `desktop/src/main.rs:333`): moving `src/cli.ts` requires rebuilding the desktop shell (and breaks it until then).
 - Every **target repo** holds `crew.json` + `.crew/` (db, runs, turns): a schema or protocol change travels there, and old `.crew/crew.db` files from 0.1 are refused by design (see [store](../objects/board/store.md)).
 
 ## Check

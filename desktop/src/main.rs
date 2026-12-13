@@ -1,0 +1,1783 @@
+// Native desktop window for `crew ui`: spawns the Node server as a child
+// process (same `--json` contract the Electron shell used) and renders the
+// board, mailbox, report, changes and composer natively with GPUI.
+// No webview, no HTML, no browser engine: one process, one GPU-drawn window.
+
+use gpui::prelude::*;
+use gpui::{
+    rgb, Animation, AnimationExt, App, AppContext, AsyncApp, Bounds, ClickEvent, Context, Entity,
+    FocusHandle, KeyDownEvent, Render, SharedString, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, ease_in_out, px, size,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+// ── palette (borrowed from T3 Code's dark theme) ───────────────────────────
+const fn hex_rgb(hex: u32) -> gpui::Rgba {
+    let bytes = hex.to_be_bytes();
+    gpui::Rgba {
+        r: bytes[1] as f32 / 255.0,
+        g: bytes[2] as f32 / 255.0,
+        b: bytes[3] as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+const CANVAS: gpui::Rgba = hex_rgb(0x0a0a0a);
+const SURFACE: gpui::Rgba = hex_rgb(0x111111);
+const RAISED: gpui::Rgba = hex_rgb(0x141414);
+const INPUT: gpui::Rgba = hex_rgb(0x1e1e1e);
+const BORDER: gpui::Rgba = hex_rgb(0x191919);
+const BORDER2: gpui::Rgba = hex_rgb(0x2d2d2d);
+const TEXT: gpui::Rgba = hex_rgb(0xf5f5f5);
+const MUTED: gpui::Rgba = hex_rgb(0x818181);
+const ACCENT: gpui::Rgba = hex_rgb(0x346bf1);
+const ACCENT_SOFT: gpui::Rgba = hex_rgb(0x51a2ff);
+const ERROR: gpui::Rgba = hex_rgb(0xfb414a);
+const WARNING: gpui::Rgba = hex_rgb(0xfe9a00);
+const GOOD: gpui::Rgba = hex_rgb(0x3ecf8e);
+const AMBER_BG: gpui::Rgba = hex_rgb(0x17120a);
+const FOCUS: gpui::Rgba = hex_rgb(0x3a5578);
+const WHITE: gpui::Rgba = hex_rgb(0xffffff);
+const CLEAR: gpui::Rgba = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+
+fn member_color(name: &str) -> gpui::Rgba {
+    let mut h: u32 = 0;
+    for c in name.chars() {
+        h = h.wrapping_mul(31).wrapping_add(c as u32);
+    }
+    let sector = (h % 360) as f32 / 60.0;
+    let f = sector - sector.floor();
+    let q = 1.0 - f;
+    let (r, g, b) = match sector as u32 {
+        0 => (1.0, f, 0.0),
+        1 => (q, 1.0, 0.0),
+        2 => (0.0, 1.0, f),
+        3 => (0.0, q, 1.0),
+        4 => (f, 0.0, 1.0),
+        _ => (1.0, 0.0, q),
+    };
+    rgb(
+        (((r * 160.0 + 40.0) as u32) << 16)
+            | (((g * 130.0 + 55.0) as u32) << 8)
+            | (b * 130.0 + 55.0) as u32,
+    )
+}
+
+// ── state model (mirrors /api/state) ───────────────────────────────────────
+
+#[derive(Clone, Default)]
+struct MemberCfg {
+    name: String,
+    provider: String,
+}
+
+#[derive(Clone, Default)]
+struct RunBrief {
+    id: String,
+    status: String,
+}
+
+#[derive(Clone, Default)]
+struct Task {
+    id: i64,
+    title: String,
+    result: Option<String>,
+    assignee: Option<String>,
+    status: String,
+}
+
+#[derive(Clone, Default)]
+struct Message {
+    from: String,
+    to: String,
+    task_id: Option<i64>,
+    body: String,
+    time: String,
+}
+
+#[derive(Clone, Default)]
+struct Question {
+    id: i64,
+    from: String,
+    task_id: Option<i64>,
+    body: String,
+}
+
+#[derive(Clone, Default)]
+struct Turn {
+    n: i64,
+}
+
+/// What the run cost so far; `cost_usd` is null when no call was priced.
+#[derive(Clone, Default)]
+struct Spend {
+    calls: i64,
+    cost_usd: Option<f64>,
+}
+
+/// A peer's private branch for the run (the `worktrees` table).
+#[derive(Clone, Default)]
+struct Worktree {
+    member: String,
+    branch: String,
+}
+
+#[derive(Clone, Default)]
+struct Diff {
+    stat: String,
+    untracked: String,
+    patch: String,
+    truncated: bool,
+}
+
+#[derive(Clone, Default)]
+struct RunDetail {
+    id: String,
+    goal: String,
+    status: String,
+    ended_at: String,
+    members: Vec<(String, i64)>,
+    tasks: Vec<Task>,
+    messages: Vec<Message>,
+    turns: Vec<Turn>,
+    questions: Vec<Question>,
+    spend: Spend,
+    worktrees: Vec<Worktree>,
+}
+
+#[derive(Clone, Default)]
+struct State {
+    repo: String,
+    hint: Option<String>,
+    members_cfg: Vec<MemberCfg>,
+    runs: Vec<RunBrief>,
+    active: bool,
+    run: Option<RunDetail>,
+    report: String,
+    diff: Option<Diff>,
+    offline: bool,
+}
+
+fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    v.get(k).unwrap_or(&NULL)
+}
+fn text(v: &Value, k: &str) -> String {
+    field(v, k).as_str().unwrap_or("").to_string()
+}
+fn opt_text(v: &Value, k: &str) -> Option<String> {
+    match field(v, k) {
+        Value::Null => None,
+        other => other.as_str().map(|s| s.to_string()),
+    }
+}
+fn integer(v: &Value, k: &str) -> i64 {
+    field(v, k).as_i64().unwrap_or(0)
+}
+fn array<'a>(v: &'a Value, k: &str) -> Vec<&'a Value> {
+    field(v, k)
+        .as_array()
+        .map(|a| a.iter().collect())
+        .unwrap_or_default()
+}
+
+fn parse_state(v: &Value) -> State {
+    let mut st = State {
+        repo: text(v, "repo"),
+        hint: opt_text(v, "hint"),
+        offline: false,
+        ..State::default()
+    };
+    st.members_cfg = array(field(v, "config"), "members")
+        .iter()
+        .map(|m| MemberCfg {
+            name: text(m, "name"),
+            provider: text(m, "provider"),
+        })
+        .collect();
+    st.runs = array(v, "runs")
+        .iter()
+        .map(|r| RunBrief {
+            id: text(r, "id"),
+            status: text(r, "status"),
+        })
+        .collect();
+    st.active = matches!(field(v, "active"), Value::Object(_));
+    if let Some(run) = field(v, "run").as_object() {
+        let run = Value::Object(run.clone());
+        let mut rd = RunDetail {
+            id: text(&run, "id"),
+            goal: text(&run, "goal"),
+            status: text(&run, "status"),
+            ended_at: text(&run, "ended_at"),
+            ..RunDetail::default()
+        };
+        rd.members = array(&run, "members")
+            .iter()
+            .map(|m| (text(m, "name"), integer(m, "turns")))
+            .collect();
+        rd.tasks = array(&run, "tasks")
+            .iter()
+            .map(|t| Task {
+                id: integer(t, "id"),
+                title: text(t, "title"),
+                result: opt_text(t, "result"),
+                assignee: opt_text(t, "assignee"),
+                status: text(t, "status"),
+            })
+            .collect();
+        rd.messages = array(&run, "messages")
+            .iter()
+            .map(|m| Message {
+                from: text(m, "from_name"),
+                to: text(m, "to_name"),
+                task_id: field(m, "task_id").as_i64(),
+                body: text(m, "body"),
+                time: text(m, "created_at").get(11..16).unwrap_or("").to_string(),
+            })
+            .collect();
+        rd.turns = array(&run, "turns")
+            .iter()
+            .map(|t| Turn {
+                n: integer(t, "n"),
+            })
+            .collect();
+        rd.spend = Spend {
+            calls: integer(field(&run, "spend"), "calls"),
+            cost_usd: field(field(&run, "spend"), "costUsd").as_f64(),
+        };
+        rd.worktrees = array(&run, "worktrees")
+            .iter()
+            .map(|w| Worktree {
+                member: text(w, "member"),
+                branch: text(w, "branch"),
+            })
+            .collect();
+        rd.questions = array(&run, "questions")
+            .iter()
+            .map(|q| Question {
+                id: integer(q, "id"),
+                from: text(q, "from_name"),
+                task_id: field(q, "task_id").as_i64(),
+                body: text(q, "body"),
+            })
+            .collect();
+        st.run = Some(rd);
+    }
+    st.report = text(v, "report");
+    if field(v, "diff").is_object() {
+        let d = field(v, "diff");
+        st.diff = Some(Diff {
+            stat: text(d, "stat"),
+            untracked: text(d, "untracked"),
+            patch: text(d, "patch"),
+            truncated: field(d, "truncated").as_bool().unwrap_or(false),
+        });
+    }
+    st
+}
+
+// ── tiny localhost HTTP client (no dependencies) ──────────────────────────
+
+/// Decode a chunked transfer-coding body (what Node's http server sends).
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
+        let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..line_end]).trim(), 16)
+            .unwrap_or(0);
+        if size == 0 {
+            break;
+        }
+        let start = line_end + 2;
+        let end = (start + size).min(rest.len());
+        out.extend_from_slice(&rest[start..end]);
+        rest = &rest[end..];
+        if rest.len() >= 2 && &rest[..2] == b"\r\n" {
+            rest = &rest[2..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(6)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(6)));
+    let request = match body {
+        Some(b) => format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+            b.len()
+        ),
+        None => format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"),
+    };
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let raw = &buf[..];
+    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err("bad response".into());
+    };
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let rest = &raw[split + 4..];
+    if !(head.starts_with("HTTP/1.1 2") || head.starts_with("HTTP/1.0 2")) {
+        let status = head.lines().next().unwrap_or("");
+        return Err(format!("{status} {}", String::from_utf8_lossy(rest)));
+    }
+    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        Ok(String::from_utf8_lossy(&dechunk(rest)).into_owned())
+    } else {
+        Ok(String::from_utf8_lossy(rest).into_owned())
+    }
+}
+
+// ── spawning the crew ui server ────────────────────────────────────────────
+
+struct Server {
+    child: Child,
+    port: u16,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // The server was spawned as its own process-group leader, so
+        // signalling the group takes down the whole tree with the window:
+        // the node server, the agent CLIs it is running mid-round (claude,
+        // agy, codex…) and anything they spawned. Graceful SIGTERM first,
+        // then force it if the tree is still alive after two seconds.
+        #[cfg(unix)]
+        {
+            let pgid = self.child.id() as i32;
+            unsafe {
+                libc::kill(-pgid, libc::SIGTERM);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = self.child.kill();
+
+        for _ in 0..20 {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                _ => thread::sleep(Duration::from_millis(100)),
+            }
+        }
+
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn cli_path() -> &'static str {
+    // desktop/../src/cli.ts, resolved at compile time from the manifest dir.
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../src/cli.ts")
+}
+
+fn spawn_server(repo: &str) -> Result<Server, String> {
+    // New process group: killing the group on window close also kills the
+    // agent CLIs the server spawns mid-run instead of orphaning them.
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new("node");
+        command.process_group(0);
+        command
+    };
+    #[cfg(not(unix))]
+    let mut command = Command::new("node");
+
+    let mut child = command
+        .arg(cli_path())
+        .args(["ui", "--no-open", "--port", "0", "--json"])
+        .current_dir(repo)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|e| format!("could not run `node` (is it installed?): {e}"))?;
+
+    // The server prints one JSON line with the URL, then keeps talking to
+    // stdout (round logs). Read the line we need, then keep draining so the
+    // pipe never fills and blocks the server.
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "no stdout".to_string())?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if let Some(p) = v.get("port").and_then(|p| p.as_u64()) {
+                    let _ = tx.send(p as u16);
+                }
+            }
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut port: Option<u16> = None;
+    while Instant::now() < deadline {
+        if let Ok(p) = rx.try_recv() {
+            port = Some(p);
+            break;
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            return Err("crew ui exited before printing its URL".into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let Some(port) = port else {
+        return Err("crew ui did not report a port in 20s".into());
+    };
+    Ok(Server { child, port })
+}
+
+// ── the app ────────────────────────────────────────────────────────────────
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Tab {
+    Mail,
+    Report,
+    Changes,
+}
+
+const ROUNDS: [u64; 3] = [2, 4, 6];
+
+struct AppUi {
+    /// Owned for its Drop: closing the window kills the whole server tree.
+    #[allow(dead_code)]
+    server: Server,
+    port: u16,
+    state: State,
+    selected: Option<String>,
+    tab: Tab,
+    goal: String,
+    turns: usize,
+    replies: HashMap<i64, String>,
+    reply_focus: HashMap<i64, FocusHandle>,
+    composer_focus: FocusHandle,
+    dirty: Arc<AtomicBool>,
+}
+
+impl AppUi {
+    fn new(cx: &mut Context<Self>, server: Server) -> Self {
+        let port = server.port;
+        Self {
+            server,
+            port,
+            state: State {
+                offline: true,
+                ..State::default()
+            },
+            selected: None,
+            tab: Tab::Mail,
+            goal: String::new(),
+            turns: 1,
+            replies: HashMap::new(),
+            reply_focus: HashMap::new(),
+            composer_focus: cx.focus_handle(),
+            dirty: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// POST a run start; the poller refreshes the board right after.
+    fn post_start(&mut self, cx: &mut Context<Self>) {
+        let goal = self.goal.trim().to_string();
+        if goal.is_empty() || self.state.active {
+            return;
+        }
+        self.goal.clear();
+        self.state.active = true; // optimistic: the button flips immediately
+        let body = json!({ "goal": goal, "maxTurns": ROUNDS[self.turns] }).to_string();
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", "/api/runs", Some(&body)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// POST an answer to a member's question.
+    fn post_answer(&mut self, to: String, qid: i64, cx: &mut Context<Self>) {
+        let Some(draft) = self.replies.get(&qid) else {
+            return;
+        };
+        let body_text = draft.trim().to_string();
+        if body_text.is_empty() {
+            return;
+        }
+        self.replies.remove(&qid);
+        let payload = json!({ "to": to, "body": body_text }).to_string();
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", "/api/say", Some(&payload)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn handle_typing(&mut self, ev: &KeyDownEvent, field: Option<i64>, cx: &mut Context<Self>) {
+        let ks = ev.keystroke.clone();
+        if ks.key == "enter" {
+            match field {
+                Some(qid) => {
+                    let to = self
+                        .state
+                        .run
+                        .as_ref()
+                        .and_then(|r| r.questions.iter().find(|q| q.id == qid))
+                        .map(|q| q.from.clone());
+                    if let Some(to) = to {
+                        self.post_answer(to, qid, cx);
+                    }
+                }
+                None => self.post_start(cx),
+            }
+            return;
+        }
+        if ks.modifiers.control || ks.modifiers.platform {
+            // paste
+            if ks.key == "v" {
+                if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    match field {
+                        Some(qid) => self.replies.entry(qid).or_default().push_str(&pasted),
+                        None => self.goal.push_str(&pasted),
+                    }
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if ks.modifiers.alt {
+            return;
+        }
+        if ks.key == "backspace" {
+            match field {
+                Some(qid) => {
+                    self.replies.entry(qid).or_default().pop();
+                }
+                None => {
+                    self.goal.pop();
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let ch = ks
+            .key_char
+            .clone()
+            .or_else(|| {
+                ks.key
+                    .chars()
+                    .next()
+                    .filter(|_| ks.key.chars().count() == 1)
+                    .map(|c| c.to_string())
+            });
+        if let Some(ch) = ch {
+            match field {
+                Some(qid) => self.replies.entry(qid).or_default().push_str(&ch),
+                None => self.goal.push_str(&ch),
+            }
+            cx.notify();
+        }
+    }
+
+    // ── render pieces ──────────────────────────────────────────────────────
+
+    fn top_bar(&self) -> impl IntoElement {
+        let st = &self.state;
+        let (label, color) = if st.offline {
+            ("offline".to_string(), ERROR)
+        } else if st.active {
+            ("running".to_string(), WARNING)
+        } else {
+            match st.run.as_ref().map(|r| r.status.clone()) {
+                Some(s) => (s.clone(), if s == "done" { GOOD } else { MUTED }),
+                None => ("idle".to_string(), MUTED),
+            }
+        };
+        let round = st
+            .run
+            .as_ref()
+            .map(|r| r.turns.iter().map(|t| t.n).max().unwrap_or(0))
+            .unwrap_or(0);
+        let goal = st
+            .run
+            .as_ref()
+            .map(|r| r.goal.clone())
+            .or_else(|| st.hint.clone())
+            .unwrap_or_else(|| "no run selected".into());
+        // Money: priced runs show $, unpriced ones just the call count.
+        let money = st.run.as_ref().map(|r| match (r.spend.calls, r.spend.cost_usd) {
+            (0, _) => None,
+            (_, Some(cost)) => Some(format!("${:.2}", cost)),
+            (calls, None) => Some(format!("{} call(s)", calls)),
+        }).flatten();
+        div()
+            .id("top")
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .bg(SURFACE)
+            .border_b_1()
+            .border_color(BORDER)
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(14.))
+                    .text_color(if st.run.is_some() { TEXT } else { MUTED })
+                    .child(goal),
+            )
+            .child(
+                div()
+                    .id("status")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(BORDER2)
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .child(div().size_2().rounded_full().bg(color))
+                    .child(label)
+                    .when_some(money, |el, money| {
+                        el.child(
+                            div()
+                                .text_color(TEXT)
+                                .child(format!("· {money}")),
+                        )
+                    })
+                    .when_some(
+                        (round > 0).then_some(()),
+                        |el, _| el.child(format!("· round {round}")),
+                    )
+                    .when_some(
+                        (!st.active)
+                            .then_some(run_ended_time(st.run.as_ref()))
+                            .flatten(),
+                        |el, ended| el.child(format!("· {ended}")),
+                    ),
+            )
+    }
+
+    fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let st = &self.state;
+        let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
+
+        let mut runs_list: Vec<gpui::AnyElement> = vec![div()
+            .text_size(px(10.))
+            .text_color(MUTED)
+            .font_family("monospace")
+            .child("RUNS")
+            .into_any_element()];
+        if st.runs.is_empty() {
+            runs_list.push(
+                div()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("no runs yet")
+                    .into_any_element(),
+            );
+        }
+        for run in &st.runs {
+            let id = run.id.clone();
+            let on = Some(&run.id) == current.as_ref();
+            let is_active = st.active && Some(&run.id) == st.run.as_ref().map(|r| &r.id);
+            let dot = if is_active {
+                WARNING
+            } else if run.status == "done" {
+                GOOD
+            } else {
+                MUTED
+            };
+            runs_list.push(
+                div()
+                    .id(SharedString::from(format!("run-{}", run.id)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.selected = Some(id.clone());
+                        ui.dirty.store(true, Ordering::Relaxed);
+                        cx.notify();
+                    }))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(if on { RAISED } else { CLEAR })
+                    .hover(|el| el.bg(RAISED))
+                    .child(div().size_2().rounded_full().bg(dot))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.5))
+                            .font_family("monospace")
+                            .text_color(if on { TEXT } else { MUTED })
+                            .child(short_run_id(&run.id)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(MUTED)
+                            .child(run.status.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        let mut crew_list: Vec<gpui::AnyElement> = vec![div()
+            .text_size(px(10.))
+            .text_color(MUTED)
+            .font_family("monospace")
+            .mt_3()
+            .child("CREW")
+            .into_any_element()];
+        let turns: HashMap<&str, i64> = st
+            .run
+            .as_ref()
+            .map(|r| r.members.iter().map(|(n, t)| (n.as_str(), *t)).collect())
+            .unwrap_or_default();
+        for m in &st.members_cfg {
+            let color = member_color(&m.name);
+            crew_list.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size_5()
+                            .rounded_sm()
+                            .bg(color)
+                            .text_size(px(9.))
+                            .text_color(WHITE)
+                            .child(m.name.chars().take(2).collect::<String>()),
+                    )
+                    .child(div().text_size(px(12.5)).child(m.name.clone()))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(MUTED)
+                            .child(m.provider.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_right()
+                            .text_size(px(10.5))
+                            .text_color(MUTED)
+                            .child(match turns.get(m.name.as_str()) {
+                                Some(t) => format!("{} turns", t),
+                                None => String::new(),
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if st.members_cfg.is_empty() {
+            crew_list.push(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(MUTED)
+                    .child("no members — run crew init")
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id("sidebar")
+            .flex()
+            .flex_col()
+            .w(px(216.))
+            .py_2()
+            .px_3()
+            .bg(SURFACE)
+            .border_r_1()
+            .border_color(BORDER)
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .mb_2()
+                    .child(
+                        // "crew" as one word: the blue w sits flush against "cre"
+                        div()
+                            .font_family("monospace")
+                            .text_size(px(16.))
+                            .child("cre"),
+                    )
+                    .child(
+                        div()
+                            .font_family("monospace")
+                            .text_size(px(16.))
+                            .text_color(ACCENT)
+                            .child("w"),
+                    )
+                    .child(
+                        div()
+                            .ml_2()
+                            .text_size(px(11.))
+                            .text_color(MUTED)
+                            .child("no captain"),
+                    ),
+            )
+            .children(runs_list)
+            .children(crew_list)
+            .child(
+                // flexible spacer, then the repo path pinned to the bottom
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .when_some(
+                        (!st.repo.is_empty()).then_some(()),
+                        |el, _| el.child(
+                            div()
+                                .mt_auto()
+                                .text_size(px(10.))
+                                .font_family("monospace")
+                                .text_color(MUTED)
+                                .child(st.repo.clone()),
+                        ),
+                    ),
+            )
+    }
+
+    fn board(&self) -> impl IntoElement {
+        let Some(run) = &self.state.run else {
+            return div()
+                .id("board")
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(MUTED)
+                .child(
+                    self.state
+                        .hint
+                        .clone()
+                        .unwrap_or_else(|| "no run selected".into()),
+                );
+        };
+        let open: Vec<&Task> = run
+            .tasks
+            .iter()
+            .filter(|t| t.status != "done" && t.assignee.is_none())
+            .collect();
+        let working: Vec<&Task> = run
+            .tasks
+            .iter()
+            .filter(|t| t.status != "done" && t.assignee.is_some())
+            .collect();
+        let done: Vec<&Task> = run.tasks.iter().filter(|t| t.status == "done").collect();
+
+        let columns: [(&str, Vec<&Task>); 3] = [
+            ("UNCLAIMED", open),
+            ("IN PROGRESS", working),
+            ("DONE", done),
+        ];
+        let mut cols: Vec<gpui::AnyElement> = Vec::new();
+        for (i, (title, tasks)) in columns.iter().enumerate() {
+            let mut cards: Vec<gpui::AnyElement> = Vec::new();
+            if tasks.is_empty() {
+                cards.push(
+                    div()
+                        .py_2()
+                        .text_size(px(12.))
+                        .text_color(MUTED)
+                        .border_1()
+                        .border_dashed()
+                        .border_color(BORDER2)
+                        .rounded_md()
+                        .text_center()
+                        .child(empty_line(title))
+                        .into_any_element(),
+                );
+            }
+            for task in tasks {
+                let claimed = task.assignee.is_some() && task.status != "done";
+                let card = div()
+                    .id(SharedString::from(format!("task-{}", task.id)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .mb_2()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(if claimed {
+                        member_color(task.assignee.as_deref().unwrap_or(""))
+                    } else {
+                        BORDER
+                    })
+                    .rounded_md()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_family("monospace")
+                                    .text_color(ACCENT_SOFT)
+                                    .child(format!("#{}", task.id)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_right()
+                                    .text_size(px(10.5))
+                                    .font_family("monospace")
+                                    .text_color(MUTED)
+                                    .child(task.assignee.clone().unwrap_or_else(|| "nobody".into())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(TEXT)
+                            .child(task.title.clone()),
+                    )
+                    .when_some(task.result.clone(), |el, result| {
+                        el.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(MUTED)
+                                .child(result),
+                        )
+                    });
+                let card = if task.status == "done" {
+                    card.opacity(0.65)
+                } else {
+                    card
+                };
+                cards.push(card.into_any_element());
+            }
+            cols.push(
+                div()
+                    .id(SharedString::from(format!("col-{}", i)))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(170.))
+                    .p_3()
+                    .pt_2()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .mb_2()
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(MUTED)
+                                    .font_family("monospace")
+                                    .child(*title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(TEXT)
+                                    .child(tasks.len().to_string()),
+                            ),
+                    )
+                    .children(cards)
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id("board")
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h_0()
+            .bg(CANVAS)
+            .children(cols)
+    }
+
+    fn right_panel(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
+        let st = self.state.clone();
+        let run = st.run.clone().unwrap_or_default();
+
+        let mut children: Vec<gpui::AnyElement> = Vec::new();
+
+        // "Needs you" — questions from the crew.
+        for q in &run.questions {
+            let qid = q.id;
+            let from = q.from.clone();
+            let focus = self
+                .reply_focus
+                .entry(q.id)
+                .or_insert_with(|| cx.focus_handle())
+                .clone();
+            let reply_focused = focus.is_focused(window);
+            let draft = self.replies.entry(q.id).or_default().clone();
+            let empty = draft.trim().is_empty();
+            children.push(
+                div()
+                    .id(SharedString::from(format!("need-{}", q.id)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .mb_2()
+                    .bg(AMBER_BG)
+                    .rounded_md()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_family("monospace")
+                            .text_color(WARNING)
+                            .child("NEEDS YOU"),
+                    )
+                    .child(
+                        div().text_size(px(12.5)).child(format!(
+                            "{}{}: {}",
+                            q.from,
+                            q.task_id.map(|t| format!(" on #{t}")).unwrap_or_default(),
+                            q.body
+                        )),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("reply-{}", q.id)))
+                            .flex()
+                            .items_center()
+                            .track_focus(&focus)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
+                                    window.focus(&focus, cx);
+                                }),
+                            )
+                            .on_key_down(cx.listener(move |ui, ev: &KeyDownEvent, _, cx| {
+                                ui.handle_typing(ev, Some(qid), cx);
+                            }))
+                            .flex_1()
+                            .px_2()
+                            .py_1()
+                            .bg(INPUT)
+                            .border_1()
+                            .border_color(if reply_focused { FOCUS } else { BORDER2 })
+                            .rounded_md()
+                            .cursor(gpui::CursorStyle::IBeam)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(if draft.is_empty() && !reply_focused {
+                                                MUTED
+                                            } else {
+                                                TEXT
+                                            })
+                                            .child(if draft.is_empty() && !reply_focused {
+                                                format!("answer {}…", from)
+                                            } else {
+                                                draft
+                                            }),
+                                    )
+                                    .child(caret(reply_focused, q.id as u64)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("send-{}", q.id)))
+                            .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                                ui.post_answer(from.clone(), qid, cx);
+                            }))
+                            .px_3()
+                            .py_1()
+                            .self_start()
+                            .text_size(px(12.))
+                            .bg(if empty { RAISED } else { ACCENT })
+                            .text_color(WHITE)
+                            .rounded_md()
+                            .when(empty, |el| el.text_color(MUTED))
+                            .child("Send"),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        // Tabs.
+        let tabs = [
+            (Tab::Mail, format!("Mailbox ({})", run.messages.len())),
+            (Tab::Report, "Report".to_string()),
+            (Tab::Changes, "Changes".to_string()),
+        ];
+        let tab_row = div()
+            .id("tabs")
+            .flex()
+            .gap_1()
+            .mb_2()
+            .children(tabs.iter().map(|(tab, label)| {
+                let this_tab = *tab;
+                let label = label.clone();
+                let on = self.tab == this_tab;
+                div()
+                    .id(SharedString::from(format!("tab-{:?}", this_tab)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.tab = this_tab;
+                        cx.notify();
+                    }))
+                    .px_3()
+                    .py_1()
+                    .text_size(px(12.))
+                    .font_family("monospace")
+                    .text_color(if on { TEXT } else { MUTED })
+                    .when(on, |el| el.bg(RAISED).rounded_md())
+                    .child(label)
+                    .into_any_element()
+            }));
+
+        let content = match self.tab {
+            Tab::Mail => self.mailbox(&run).into_any_element(),
+            Tab::Report => markdown(&st.report).into_any_element(),
+            Tab::Changes => changes(&st),
+        };
+
+        div()
+            .id("right")
+            .flex()
+            .flex_col()
+            .w(px(400.))
+            .min_w(px(300.))
+            .p_3()
+            .pt_2()
+            .bg(CANVAS)
+            .border_l_1()
+            .border_color(BORDER)
+            .children(children)
+            .child(tab_row)
+            .child(
+                div()
+                    .id("pane")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
+    }
+
+    fn mailbox(&self, run: &RunDetail) -> impl IntoElement {
+        if run.messages.is_empty() {
+            return div()
+                .py_2()
+                .text_size(px(12.))
+                .text_color(MUTED)
+                .child("the mailbox is empty");
+        }
+        let mut items: Vec<gpui::AnyElement> = Vec::new();
+        for m in run.messages.iter().rev() {
+            let color = member_color(&m.from);
+            items.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .mb_2()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(BORDER)
+                    .rounded_md()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().size_2().rounded_sm().bg(color))
+                            .child(div().text_size(px(11.5)).text_color(color).child(m.from.clone()))
+                            .child(div().text_size(px(11.5)).text_color(MUTED).child("→"))
+                            .child(div().text_size(px(11.5)).child(m.to.clone()))
+                            .when_some(m.task_id, |el, id| {
+                                el.child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_family("monospace")
+                                        .text_color(ACCENT_SOFT)
+                                        .child(format!("#{id}")),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_right()
+                                    .text_size(px(10.))
+                                    .font_family("monospace")
+                                    .text_color(MUTED)
+                                    .child(m.time.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .child(m.body.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        div().flex().flex_col().children(items)
+    }
+
+    fn composer(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
+        let st = &self.state;
+        let busy = st.active;
+        let no_members = st.members_cfg.is_empty();
+        let goal = self.goal.clone();
+        let focus = self.composer_focus.clone();
+        let turns = self.turns;
+        let focused = self.composer_focus.is_focused(window);
+
+        let placeholder = if no_members {
+            "add members to crew.json first (crew init)".to_string()
+        } else {
+            "What should the crew do?".to_string()
+        };
+        // Placeholder hides while typing, like a real input.
+        let (shown, shown_color) = if goal.is_empty() && !focused {
+            (placeholder, MUTED)
+        } else {
+            (goal, TEXT)
+        };
+
+        let input = div()
+            .id("composer-input")
+            .flex_1()
+            .flex()
+            .items_center()
+            .track_focus(&focus)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&focus, cx);
+                }),
+            )
+            .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
+                ui.handle_typing(ev, None, cx);
+            }))
+            .px_3()
+            .py_2()
+            .bg(INPUT)
+            .border_1()
+            .border_color(if focused { FOCUS } else { BORDER2 })
+            .rounded_md()
+            .cursor(gpui::CursorStyle::IBeam)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(shown_color)
+                            .child(shown),
+                    )
+                    .child(caret(focused, "caret-composer")),
+            );
+
+        let rounds_label = format!("{} rounds", ROUNDS[turns]);
+        let start_label: SharedString = if busy { "Running…".into() } else { "Start run".into() };
+
+        div()
+            .id("composer")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .bg(SURFACE)
+            .border_t_1()
+            .border_color(BORDER)
+            .child(input)
+            .child(
+                div()
+                    .id("rounds")
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.turns = (ui.turns + 1) % ROUNDS.len();
+                        cx.notify();
+                    }))
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .font_family("monospace")
+                    .text_color(MUTED)
+                    .border_1()
+                    .border_color(BORDER2)
+                    .rounded_md()
+                    .hover(|el| el.bg(RAISED))
+                    .child(rounds_label),
+            )
+            .child(
+                div()
+                    .id("start")
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.post_start(cx);
+                    }))
+                    .px_4()
+                    .py_2()
+                    .text_size(px(13.))
+                    .bg(if busy { MUTED } else { ACCENT })
+                    .text_color(WHITE)
+                    .rounded_md()
+                    .when(busy, |el| el.opacity(0.5))
+                    .child(start_label),
+            )
+    }
+}
+
+impl Render for AppUi {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = self.sidebar(cx);
+        let right = self.right_panel(cx, window);
+        let composer = self.composer(cx, window);
+        div()
+            .id("root")
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(CANVAS)
+            .text_color(TEXT)
+            .child(self.top_bar())
+            .child(
+                div()
+                    .id("main")
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(sidebar)
+                    .child(self.board())
+                    .child(right),
+            )
+            .child(composer)
+    }
+}
+
+impl Drop for AppUi {
+    fn drop(&mut self) {
+        // The window is gone; dropping the Server field kills the whole
+        // process group (see Server::drop).
+    }
+}
+
+// ── small render helpers ───────────────────────────────────────────────────
+
+fn short_run_id(id: &str) -> String {
+    // "2026-12-13_05-02-11" → "12-13 05-02"
+    id.replace('_', " ").chars().skip(5).collect()
+}
+
+/// HH:MM of the run's end, for the status chip.
+fn run_ended_time(run: Option<&RunDetail>) -> Option<String> {
+    let ended = run?.ended_at.as_str();
+    let time = ended.get(11..16)?;
+    (!time.is_empty()).then(|| time.to_string())
+}
+
+/// The blinking caret for the hand-rolled text fields. GPUI ships no input
+/// widget, so the caret is a thin quad that toggles opacity every cycle.
+/// It only shows while the field is focused, like a native caret.
+fn caret(focused: bool, id: impl Into<gpui::ElementId>) -> gpui::AnyElement {
+    if !focused {
+        return div().into_any_element();
+    }
+    div()
+        .w(px(1.5))
+        .h(px(15.))
+        .bg(TEXT)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1100))
+                .repeat()
+                .with_easing(ease_in_out),
+            |el, progress| el.opacity(if progress < 0.5 { 1.0 } else { 0.0 }),
+        )
+        .into_any_element()
+}
+
+fn empty_line(title: &str) -> &'static str {
+    match title {
+        "UNCLAIMED" => "nothing unclaimed",
+        "IN PROGRESS" => "nobody working",
+        _ => "nothing closed yet",
+    }
+}
+
+/// Minimal markdown for the report: #/## headings, - lists, ``` fences.
+fn markdown(src: &str) -> impl IntoElement {
+    if src.is_empty() {
+        return div()
+            .py_2()
+            .text_size(px(12.))
+            .text_color(MUTED)
+            .child("no report yet");
+    }
+    let mut blocks: Vec<gpui::AnyElement> = Vec::new();
+    let mut in_code = false;
+    let mut code = String::new();
+    for line in src.lines() {
+        if line.starts_with("```") {
+            if in_code {
+                blocks.push(
+                    div()
+                        .p_2()
+                        .mb_2()
+                        .bg(CANVAS)
+                        .border_1()
+                        .border_color(BORDER)
+                        .rounded_md()
+                        .text_size(px(11.5))
+                        .font_family("monospace")
+                        .child(code.clone())
+                        .into_any_element(),
+                );
+            }
+            in_code = !in_code;
+            code.clear();
+            continue;
+        }
+        if in_code {
+            code.push_str(line);
+            code.push('\n');
+            continue;
+        }
+        let t = line.trim();
+        if t.starts_with("## ") {
+            blocks.push(
+                div()
+                    .mt_3()
+                    .mb_1()
+                    .text_size(px(10.5))
+                    .font_family("monospace")
+                    .text_color(MUTED)
+                    .child(t[3..].to_uppercase())
+                    .into_any_element(),
+            );
+        } else if t.starts_with("# ") {
+            blocks.push(
+                div()
+                    .mb_2()
+                    .text_size(px(15.))
+                    .child(t[2..].to_string())
+                    .into_any_element(),
+            );
+        } else if t.starts_with("- ") {
+            blocks.push(
+                div()
+                    .flex()
+                    .gap_1()
+                    .text_size(px(12.5))
+                    .child(div().text_color(ACCENT_SOFT).child("·"))
+                    .child(div().child(t[2..].to_string()))
+                    .into_any_element(),
+            );
+        } else if t.is_empty() {
+            // paragraph break
+        } else {
+            blocks.push(
+                div()
+                    .text_size(px(12.5))
+                    .child(t.to_string())
+                    .into_any_element(),
+            );
+        }
+    }
+    div().flex().flex_col().children(blocks)
+}
+
+/// The working-tree diff, colored per line, with the peers' branches above it.
+fn changes(st: &State) -> gpui::AnyElement {
+    let mut content: Vec<gpui::AnyElement> = Vec::new();
+
+    // The run's branches, when peers work in their own worktrees.
+    let trees = st.run.as_ref().map(|r| r.worktrees.clone()).unwrap_or_default();
+    if !trees.is_empty() {
+        let list = trees
+            .iter()
+            .map(|w| format!("{} → {}", w.member, w.branch))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        content.push(
+            div()
+                .mb_2()
+                .text_size(px(11.))
+                .text_color(MUTED)
+                .child(format!(
+                    "each peer works on its own branch: {list} — crew land merges them"
+                ))
+                .into_any_element(),
+        );
+    }
+
+    let Some(d) = &st.diff else {
+        if trees.is_empty() {
+            content.push(
+                div()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("not a git repository")
+                    .into_any_element(),
+            );
+        }
+        return div().flex().flex_col().children(content).into_any_element();
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if !d.stat.is_empty() {
+        parts.push(d.stat.clone());
+    }
+    if !d.untracked.is_empty() {
+        parts.push(format!("untracked:\n{}", d.untracked));
+    }
+    if !d.patch.is_empty() {
+        parts.push(d.patch.clone());
+    }
+    let body = parts.join("\n\n");
+    if body.is_empty() {
+        if trees.is_empty() {
+            content.push(
+                div()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("nothing changed in the working tree")
+                    .into_any_element(),
+            );
+        }
+        return div().flex().flex_col().children(content).into_any_element();
+    }
+    for line in body.lines() {
+        let color = if line.starts_with('+') {
+            GOOD
+        } else if line.starts_with('-') {
+            ERROR
+        } else if line.starts_with('@') {
+            ACCENT_SOFT
+        } else if line.starts_with("untracked:") || line.contains('|') {
+            MUTED
+        } else {
+            rgb(0xb9b9b9)
+        };
+        content.push(
+            div()
+                .text_size(px(11.))
+                .font_family("monospace")
+                .text_color(color)
+                .child(line.to_string())
+                .into_any_element(),
+        );
+    }
+    if d.truncated {
+        content.push(
+            div()
+                .mt_2()
+                .text_size(px(11.))
+                .text_color(MUTED)
+                .child("diff truncated")
+                .into_any_element(),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .id("diff")
+        .overflow_x_scroll()
+        .children(content)
+        .into_any_element()
+}
+
+// ── poller: fetch /api/state once a second off the UI thread ───────────────
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+// ── entry ──────────────────────────────────────────────────────────────────
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let smoke = args.iter().any(|a| a == "--smoke");
+    let repo_arg = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .cloned()
+        .unwrap_or_else(|| ".".into());
+    let repo = std::fs::canonicalize(&repo_arg)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or(repo_arg);
+
+    let server = match spawn_server(&repo) {
+        Ok(s) => s,
+        Err(msg) => {
+            if smoke {
+                println!("SMOKE_FAIL {}", msg);
+            } else {
+                eprintln!("crew desktop: {}", msg);
+            }
+            std::process::exit(1);
+        }
+    };
+
+    // Smoke mode: verify the server answers, then exit without a window.
+    // Used by checks that must not open anything on the user's desktop.
+    if smoke {
+        match http(server.port, "GET", "/api/state", None) {
+            Ok(body) if serde_json::from_str::<Value>(&body).is_ok() => {
+                println!("SMOKE_OK port {}", server.port);
+                drop(server); // Drop kills the child.
+                std::process::exit(0);
+            }
+            Ok(_) => {
+                println!("SMOKE_FAIL bad state payload");
+                std::process::exit(1);
+            }
+            Err(e) => {
+                println!("SMOKE_FAIL {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let repo_name = std::path::Path::new(&repo)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let title: SharedString = format!("crew — {}", repo_name).into();
+
+    gpui_platform::application().run(move |cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let port = server.port;
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(title.clone()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            move |_, cx| {
+                cx.new(move |cx| {
+                    let ui = AppUi::new(cx, server);
+                    let entity = cx.entity();
+                    let dirty = ui.dirty.clone();
+                    start_poller_via_context(cx, entity, port, dirty);
+                    ui
+                })
+            },
+        )
+        .detach();
+        cx.activate(true);
+    });
+}
+
+/// Bridge so the poller is spawned on the entity's own context (main thread).
+fn start_poller_via_context(
+    cx: &mut Context<AppUi>,
+    entity: Entity<AppUi>,
+    port: u16,
+    dirty: Arc<AtomicBool>,
+) {
+    cx.spawn(async move |this: gpui::WeakEntity<AppUi>, cx: &mut AsyncApp| {
+        let _ = this;
+        poll_loop(entity, port, dirty, cx).await;
+    })
+    .detach();
+}
+
+async fn poll_loop(
+    entity: Entity<AppUi>,
+    port: u16,
+    dirty: Arc<AtomicBool>,
+    cx: &mut AsyncApp,
+) {
+    loop {
+        let selected = entity.update(cx, |ui, _| ui.selected.clone());
+        let path = match &selected {
+            Some(id) => format!("/api/state?run={}", url_encode(id)),
+            None => "/api/state".to_string(),
+        };
+        let fetched = cx
+            .background_spawn(async move { http(port, "GET", &path, None) })
+            .await;
+        let st = match fetched {
+            Ok(body) => serde_json::from_str::<Value>(&body)
+                .map(|v| parse_state(&v))
+                .unwrap_or(State {
+                    offline: true,
+                    ..State::default()
+                }),
+            Err(_) => State {
+                offline: true,
+                ..State::default()
+            },
+        };
+        entity.update(cx, |ui, cx| {
+            ui.state = st;
+            cx.notify();
+        });
+
+        // Refresh sooner when a POST just landed, otherwise once a second.
+        for _ in 0..20 {
+            if dirty.swap(false, Ordering::Relaxed) {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        }
+    }
+}
