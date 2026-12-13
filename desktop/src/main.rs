@@ -791,9 +791,9 @@ impl AppUi {
                 div()
                     .flex()
                     .items_baseline()
-                    .gap_2()
                     .mb_2()
                     .child(
+                        // "crew" as one word: the blue w sits flush against "cre"
                         div()
                             .font_family("monospace")
                             .text_size(px(16.))
@@ -806,7 +806,13 @@ impl AppUi {
                             .text_color(ACCENT)
                             .child("w"),
                     )
-                    .child(div().text_size(px(11.)).text_color(MUTED).child("no captain")),
+                    .child(
+                        div()
+                            .ml_2()
+                            .text_size(px(11.))
+                            .text_color(MUTED)
+                            .child("no captain"),
+                    ),
             )
             .children(runs_list)
             .children(crew_list)
