@@ -15,17 +15,17 @@ Input is a reply's directives; movement is one `apply` pass per turn applying ea
 
 ## Why this shape
 
-Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:188`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:197`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
+Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:291`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:300`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
 
 ## Steps
 
-1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:93`.
-2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:99`.
-3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:106`.
-4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:110`.
-5. `done` directive: parsed, no-op — `src/run.ts:120`.
+1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:304`.
+2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:310`.
+3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:321`.
+4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:325`.
+5. `done` directive: parsed, no-op — `src/run.ts:318`.
 
-Citations: `src/run.ts:90`, `src/db.ts:183`, `src/db.ts:194`
+Citations: `src/run.ts:300`, `src/db.ts:286`, `src/db.ts:297`
 
 ## If you change this
 

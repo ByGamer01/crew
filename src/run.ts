@@ -1,4 +1,6 @@
+import { exec } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { Store, type RunMode, type UsageTotals } from './db.ts';
 import { parseDirectives } from './protocol.ts';
@@ -291,6 +293,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       return call;
     };
 
+    /** Tasks closed since the check last ran. */
+    const closedNow: Array<{ id: number; by: MemberConfig; author: string | null }> = [];
+
     /** Applies a reply's directives and returns the questions it asks teammates. */
     const apply = (member: MemberConfig, text: string) => {
       const directives = parseDirectives(text);
@@ -320,6 +325,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             if (!store.getTask(runId, d.id)) step(member.name, dim(`#${d.id} does not exist`));
             else if (store.completeTask(runId, d.id, d.result, member.name)) {
               step(member.name, dim(`closed #${d.id}`));
+              closedNow.push({ id: d.id, by: member, author: store.getTask(runId, d.id)?.author ?? null });
               // Whoever wrote the task hears how it ended, so a lead can review it.
               const author = store.getTask(runId, d.id)?.author;
               if (author && author !== member.name && config.members.some((m) => m.name === author)) {
@@ -386,6 +392,35 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       if (!call.error) apply(asker, call.text);
     };
 
+    /**
+     * The agents may not be allowed to run commands, so crew runs the project's
+     * own check for them after a round that closed tasks. A failure reopens those
+     * tasks for whoever closed them, with the output; the author hears either way.
+     */
+    const runCheck = async () => {
+      const command = config.check;
+      if (!command || !closedNow.length) return;
+      const closed = closedNow.splice(0);
+      for (const cwd of new Set(closed.map((c) => cwdFor(c.by)))) {
+        const here = closed.filter((c) => cwdFor(c.by) === cwd);
+        const ids = here.map((c) => `#${c.id}`).join(', ');
+        const failed = await promisify(exec)(command, { cwd, timeout: timeoutSeconds * 1000, maxBuffer: 16 * 1024 * 1024 }).then(
+          () => null,
+          (e: { stdout?: string; stderr?: string; message: string }) =>
+            `${e.stdout ?? ''}${e.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n') || e.message,
+        );
+        step('check', failed ? `\`${command}\` failed after ${ids}; reopened` : dim(`\`${command}\` passed after ${ids}`));
+        for (const c of here) {
+          if (failed) store.reopenTask(runId, c.id, c.by.name);
+          const note = failed
+            ? `\`${command}\` failed after #${c.id} was closed, so it is open again for ${c.by.name}:\n${failed}`
+            : `\`${command}\` passed after #${c.id} was closed.`;
+          const to = new Set([...(failed ? [c.by.name] : []), ...(c.author && c.author !== c.by.name ? [c.author] : [])]);
+          for (const name of to) if (config.members.some((m) => m.name === name)) store.send(runId, 'check', name, note, c.id);
+        }
+      }
+    };
+
     const turn = async (member: MemberConfig, round: number, stage?: number) => {
       // The budget can run out between two members of the same round.
       if (overBudget() || wouldOverspend(member)) return;
@@ -420,6 +455,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         store.addTask(runId, goal, flow === 'lead' ? (lead as string) : null);
       }
     }
+    await runCheck();
 
     for (let round = next; round < next + maxTurns; round++) {
       if (overBudget()) break;
@@ -445,6 +481,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       if (!active.length) break;
       rounds = round - offset;
       await parallel(active, round);
+      await runCheck();
     }
 
     const tasks = store.listTasks(runId);

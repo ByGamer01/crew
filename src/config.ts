@@ -31,6 +31,8 @@ export type Config = {
   lead?: string;
   /** Give every member its own git worktree and branch (default off). */
   worktrees?: boolean;
+  /** A shell command crew runs after a round in which tasks were closed (e.g. "npm test"); a failure reopens them. */
+  check?: string;
   limits?: {
     maxTurns?: number;
     timeoutSeconds?: number;
@@ -111,7 +113,7 @@ export function loadConfig(repo: string): Config {
     seen.add(member.name);
     member.env = cleanEnv(member.env, member.name);
   }
-  const config: Config = { members: raw.members, worktrees: raw.worktrees, limits: raw.limits, flow: raw.flow, lead: raw.lead };
+  const config: Config = { members: raw.members, worktrees: raw.worktrees, check: raw.check, limits: raw.limits, flow: raw.flow, lead: raw.lead };
   resolveFlow(config);
   return config;
 }

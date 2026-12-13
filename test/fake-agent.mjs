@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 // A stand-in for an agent CLI in the flow tests: it reads its prompt and
 // answers with the protocol block a sensible member would write.
 const prompt = process.argv[2] ?? '';
@@ -33,6 +34,8 @@ if (prompt.includes('the lead of a crew')) {
 } else if (prompt.includes('works after you')) {
   lines.push('msg cara: the guard is written');
 }
+// The project's check failed after it closed a task: now it really fixes it.
+if (prompt.includes('failed after #')) writeFileSync('fixed', '');
 for (const id of mine) lines.push(`task done ${id}: ${me} did it`);
 if (prompt.includes('you: ')) lines.push(`msg human: ${me} read your follow-up`);
 lines.push(`done: ${me} took its turn`);

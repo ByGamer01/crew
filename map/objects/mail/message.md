@@ -12,16 +12,16 @@ One letter between peers, carried by the program: a row in the `messages` table,
 
 ## Why this shape
 
-Peers are separate CLI processes that cannot see each other; the mailbox is the only side-channel besides the board. Delivery is pull per round — the unread batch is rendered into the member's next prompt and marked read after its turn — so no agent ever blocks on another (`src/run.ts:164`).
+Peers are separate CLI processes that cannot see each other; the mailbox is the only side-channel besides the board. Delivery is pull per round — the unread batch is rendered into the member's next prompt and marked read after its turn — so no agent ever blocks on another (`src/run.ts:436`).
 
 ## Shape
 
-- Columns: `id`, `run_id`, `from_name`, `to_name`, `task_id` (nullable), `body`, `read` (0|1), `created_at` — `src/db.ts:59`.
-- Written by `Store.send` (`src/db.ts:209`), only via the `msg` directive applied in the loop (`src/run.ts:112`).
-- Read cycle: `unreadFor` selects `read = 0` for one member (`src/db.ts:215`); the loop marks exactly that batch read after the member's turn (`src/run.ts:179`) — mail sent during a round is first seen the next round.
-- `to_name` is not validated against the member list: a typo'd addressee's mail simply sits unread; the parser only checks the shape — `src/protocol.ts:29`.
+- Columns: `id`, `run_id`, `from_name`, `to_name`, `task_id` (nullable), `body`, `read` (0|1), `created_at` — `src/db.ts:92`.
+- Written by `Store.send` (`src/db.ts:329`), only via the `msg` directive applied in the loop (`src/run.ts:335`).
+- Read cycle: `unreadFor` selects `read = 0` for one member (`src/db.ts:336`); the loop marks exactly that batch read after the member's turn (`src/run.ts:431`) — mail sent during a round is first seen the next round.
+- `to_name` is not validated against the member list: a typo'd addressee's mail simply sits unread; the parser only checks the shape — `src/protocol.ts:35`.
 
-Citations: `src/db.ts:59`, `src/db.ts:209`, `src/db.ts:215`, `src/run.ts:179`
+Citations: `src/db.ts:92`, `src/db.ts:329`, `src/db.ts:336`, `src/run.ts:431`
 
 ## Connected to
 
@@ -32,7 +32,7 @@ Citations: `src/db.ts:59`, `src/db.ts:209`, `src/db.ts:215`, `src/run.ts:179`
 
 ## If you change this
 
-- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderInbox`), the [mail-delivery](../../processes/mail-delivery.md) cycle, the report's Conversation section (`src/report.ts:51`), `crew status` mailbox view, the web UI, `test/db.test.ts`.
+- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderInbox`), the [mail-delivery](../../processes/mail-delivery.md) cycle, the report's Conversation section (`src/report.ts:66`), `crew status` mailbox view, the web UI, `test/db.test.ts`.
 - **Does not hit:** task ownership rules, providers, the Electron shell.
 
 ## Surfaces

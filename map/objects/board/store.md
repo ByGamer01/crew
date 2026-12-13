@@ -12,16 +12,16 @@ The single reader/writer of `.crew/crew.db`: a class over `node:sqlite`'s `Datab
 
 ## Why this shape
 
-One SQLite file in the target repo is the board, the mailbox and the run log at once, so every consumer (run loop, CLI status/report, web UI) sees the same state without a server. The version check at open refuses only the crew 0.1 database; columns added since then are added in place, with defaults, so a repo keeps its history — `src/db.ts:50`.
+One SQLite file in the target repo is the board, the mailbox and the run log at once, so every consumer (run loop, CLI status/report, web UI) sees the same state without a server. The version check at open refuses only the crew 0.1 database; columns added since then are added in place, with defaults, so a repo keeps its history — `src/db.ts:52`.
 
 ## Shape
 
-- Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead` — `src/db.ts:59`; `Flow` at `src/db.ts:25`), `members` (with the CLI `session` each one resumes), `tasks` (with the `author` who wrote it — `src/db.ts:27`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
-- `SCHEMA_VERSION = 6`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:47`, `src/db.ts:50`.
-- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:199`, `src/db.ts:203`.
-- Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:86`.
+- Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead` — `src/db.ts:61`; `Flow` at `src/db.ts:25`), `members` (with the CLI `session` each one resumes), `tasks` (with the `author` who wrote it — `src/db.ts:27`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
+- `SCHEMA_VERSION = 6`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:49`, `src/db.ts:52`.
+- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:314`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:201`, `src/db.ts:205`.
+- Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:88`.
 
-Citations: `src/db.ts:47`, `src/db.ts:59`, `src/db.ts:256`
+Citations: `src/db.ts:49`, `src/db.ts:61`, `src/db.ts:258`
 
 ## Connected to
 

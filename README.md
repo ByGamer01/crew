@@ -134,7 +134,9 @@ spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
 
    `ask` is the one call that does not wait a round: crew puts the question to that teammate at once, in its own conversation, and hands the answer back so the asker goes on in the same round. Once per turn, so two members cannot keep asking each other.
 
-4. **The end.** When the board is empty, the rounds run out or the budget would be crossed, crew writes `report.md`: the board, every message and the `git diff --stat`.
+4. **The check.** With `"check"` set, crew runs it after a round that closed tasks; a failure puts them back on their closer's list, with the output.
+
+5. **The end.** When the board is empty, the rounds run out or the budget would be crossed, crew writes `report.md`: the board, every message and the `git diff --stat`.
 
 **Three flows.** The flow changes who is woken when, not the protocol:
 
@@ -175,11 +177,14 @@ Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an ag
   ],
   "flow": "lead",
   "lead": "claude",
+  "check": "npm test",
   "limits": { "maxTurns": 4, "timeoutSeconds": 900, "maxUsd": 5 }
 }
 ```
 
 `flow` is `peers` (the default), `lead` or `relay`; `lead` defaults to the first member. `--lead` and `--relay` on `crew up`, and the flow button in the window, override it per run.
+
+`check` is a command crew runs itself after every round in which tasks were closed. Agents with the default permission cannot run commands, so this is how the tests get run: a failure reopens the task for whoever closed it, with the last 40 lines of output, and whoever wrote the task hears the result either way.
 
 | Provider | CLI | Notes |
 |---|---|---|

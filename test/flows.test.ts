@@ -94,6 +94,18 @@ test('a member asks a teammate and goes on with the answer in the same round', a
   assert.ok(result.messages.some((m) => m.from_name === 'bruno' && m.to_name === 'ana' && m.body.includes('src/pay.ts') && m.read === 1));
 });
 
+test("the project's check reopens a task it fails, and the closer fixes it", async () => {
+  const dir = repo();
+  const config = { ...crew('ana'), check: 'test -f fixed || { echo "fixed is missing"; exit 1; }' };
+  const result = await runTeam({ repo: dir, goal: 'make it pass', config, flow: 'lead', lead: 'ana' });
+
+  assert.ok(result.tasks.length > 0 && result.tasks.every((t) => t.status === 'done'));
+  const checks = result.messages.filter((m) => m.from_name === 'check').map((m) => m.body);
+  // The first close fails the check (output included) and reopens; the second passes quietly.
+  assert.ok(checks.some((b) => b.includes('failed after #1') && b.includes('fixed is missing')));
+  assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2']);
+});
+
 test('a lead that is not in the crew is refused before anything runs', async () => {
   await assert.rejects(runTeam({ repo: repo(), goal: 'x', config: crew('ana'), flow: 'lead', lead: 'zoe' }), /not in the crew/);
 });

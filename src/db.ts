@@ -303,6 +303,11 @@ export class Store {
     return Number(info.changes) > 0;
   }
 
+  /** Puts a closed task back on its closer's list, e.g. after the check failed. */
+  reopenTask(runId: string, id: number, assignee: string) {
+    this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and id = ?").run(assignee, runId, id);
+  }
+
   getTask(runId: string, id: number) {
     return this.db.prepare('select id, title, assignee, status, result, author from tasks where run_id = ? and id = ?').get(runId, id) as
       | TaskRow
