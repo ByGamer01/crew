@@ -1,6 +1,6 @@
 [package]
 name = "crew-desktop"
-version = "0.6.0"
+version = "0.8.0"
 edition = "2021"
 description = "Native GPUI desktop window for crew: spawns the crew ui server and renders the board natively. No webview."
 license = "MIT"
