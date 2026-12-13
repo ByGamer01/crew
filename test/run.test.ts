@@ -276,3 +276,32 @@ test('a budget with room lets the next round run', async () => {
     process.env.PATH = previousPath;
   }
 });
+
+test('a plan-mode run proposes without owning anything', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-plan-'));
+  // The fake answers the planning prompt: proposals only, no claims.
+  const planner = "printf '%s' {prompt} | grep -q 'PLANNING' \
+    && printf '%s\\n' '```crew' 'task add unowned: guard the endpoint' 'task add unowned: test the guard' 'msg bruno: your retry idea risks double-charging' 'done: proposed' '```' \
+    || printf '%s\\n' '```crew' 'msg ana: agreed on the endpoint guard' 'done: reacted' '```'";
+  const planners: Config = {
+    members: [
+      { name: 'ana', provider: 'custom', command: planner },
+      { name: 'bruno', provider: 'custom', command: planner },
+    ],
+    limits: { maxTurns: 2, timeoutSeconds: 30 },
+  };
+
+  const result = await runTeam({ repo, goal: 'plan the retry guard', config: planners, mode: 'plan' });
+  assert.equal(result.failures.length, 0);
+
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  const run = store.getRun(result.runId);
+  store.close();
+  assert.equal(run?.mode, 'plan');
+
+  // Planning is analysis: proposals stay unowned and nothing is executed.
+  assert.ok(result.tasks.length >= 2, 'both peers proposed work');
+  assert.ok(result.tasks.every((t) => t.assignee === null), 'proposals belong to nobody');
+  assert.ok(result.tasks.every((t) => t.status === 'open'), 'nothing is closed in plan mode');
+  assert.ok(result.messages.some((m) => m.body.includes('retry idea') || m.body.includes('agreed')), 'peers debate in plan mode');
+});

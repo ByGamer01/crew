@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { Store } from './db.ts';
+import { Store, type RunMode } from './db.ts';
 import { describe, describeUsage, PROVIDERS, which } from './providers.ts';
 import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
@@ -33,6 +33,7 @@ ${bold('Usage')}
   crew log <run-id> [member]     print the stored turns
   crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
+  crew mode <plan|work> [run-id] switch a run between planning and working
   crew ui [options]              open the app on this folder
   crew desktop [folder]          same app in a native desktop window (build with cargo, see README)
 
@@ -45,6 +46,7 @@ ${bold('up options')}
   --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
   --timeout <s>     seconds per agent call (default 900)
   --budget <usd>    stop the run when the agents have spent this much (default: no cap)
+  --mode <m>        start the run in plan (propose and debate) or work (claim and execute) mode (default work)
   --dry-run         print the prompts and exit, calling nothing
   --yes             skip the confirmation
   --worktrees       give every member its own worktree and branch
@@ -53,6 +55,8 @@ ${bold('Examples')}
   crew init
   crew up "Add rate limiting to the API and a test for it"
   crew up "Fix the failing tests" --turns 2 --yes
+  crew up "Rebuild the auth flow" --mode plan
+  crew mode work
   crew status
 
 The team works in the current directory. Everything is stored in .crew/.
@@ -142,9 +146,10 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
   }
   const config = loadConfig(repo);
   const dry = flags['dry-run'] === true;
+  const mode = parseMode(flags.mode, 'work');
 
   if (dry) {
-    const prompts = dryRunPrompts({ repo, goal, config });
+    const prompts = dryRunPrompts({ repo, goal, config, mode });
     const out = [['first round', prompts.kickoff], ['a working round', prompts.round]]
       .map(([title, body]) => `# ${title}\n\n~~~text\n${body}\n~~~\n`)
       .join('\n');
@@ -186,6 +191,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     timeoutSeconds: flags.timeout ? Number(flags.timeout) : undefined,
     worktrees: flags.worktrees === true ? true : undefined,
     maxUsd: flags.budget ? Number(flags.budget) : undefined,
+    mode,
   });
 
   heading('Run finished');
@@ -222,6 +228,29 @@ async function cmdDesktop(folder?: string) {
   }
   const child = spawn(shell, [target], { stdio: 'inherit' });
   child.on('exit', (code) => process.exit(code ?? 0));
+}
+
+function parseMode(value: unknown, fallback: RunMode): RunMode {
+  if (value === undefined || value === true || value === '') return fallback;
+  if (value === 'plan' || value === 'work') return value;
+  fail(`unknown mode "${value}": use plan or work`);
+  process.exit(1);
+}
+
+function cmdMode(mode: string | undefined, runId?: string) {
+  const parsed = parseMode(mode, 'plan');
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
+  if (!run) {
+    fail(`run ${runId ?? '(latest)'} not found`);
+    process.exit(1);
+  }
+  store.setRunMode(run.id, parsed);
+  store.close();
+  ok(`${run.id} is now in ${parsed} mode`);
+  if (run.status === 'running') line(dim('the next round picks it up in the same peer conversations'));
+  else warn('that run is not active: the mode applies when it runs again');
 }
 
 function cmdSay(who: string | undefined, text: string, runId?: string) {
@@ -422,6 +451,9 @@ async function main() {
       return;
     case 'say':
       cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);
+      return;
+    case 'mode':
+      cmdMode(positional[0], flags.run ? String(flags.run) : undefined);
       return;
     case 'ui':
       await startUi({

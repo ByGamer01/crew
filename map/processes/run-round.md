@@ -7,7 +7,7 @@ produces: [../objects/runs/run.md, ../objects/board/task.md]
 
 # run-round
 
-One execution of the team on a goal: all peers in parallel per round, applying each reply's directives, until the board's open work is gone or the turn budget is.
+One execution of the team on a goal: all peers in parallel per round, applying each reply's directives, until the board's open work is gone or the turn budget is. The run's mode (`plan` or `work`) picks the instructions peers get, and it is re-read from the store every round so the human can switch it mid-run (`crew mode`, the app) — the next prompt announces the switch in the same conversation.
 
 ## Input → Movement → Output
 

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Store, type UsageTotals } from './db.ts';
+import { Store, type RunMode, type UsageTotals } from './db.ts';
 import { parseDirectives } from './protocol.ts';
 import type { MemberConfig, RunOptions } from './config.ts';
 import { peerPrompt, renderBoard, renderInbox } from './prompt.ts';
@@ -65,7 +65,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   mkdirSync(turnsDir, { recursive: true });
 
   const store = new Store(join(repo, '.crew', 'crew.db'));
-  store.createRun(runId, goal);
+  store.createRun(runId, goal, options.mode ?? 'work');
 
   for (const m of config.members) {
     store.addMember(runId, { name: m.name, provider: m.provider, model: m.model ?? null, role: m.role ?? null });
@@ -93,6 +93,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   const seenRecap = new Map<string, Map<string, string>>();
   /** What each member's last call cost, to price the next one before starting it. */
   const lastCost = new Map<string, number>();
+  /** The mode each member was last prompted with, to announce switches in the next prompt. */
+  const lastModeSent = new Map<string, RunMode>();
   let spentUsd = 0;
   let budgetHit = false;
   let rounds = 0;
@@ -151,6 +153,11 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const tree = treeFor(member);
     // A resumed session already carries the rules; repeating them is paid input.
     const resumes = sessions.has(member.name) && getProvider(member.provider)?.resumable === true;
+    // The mode is read fresh every round: the human can switch it live (crew
+    // mode, the app) and the next prompt in the same conversation picks it up.
+    const mode = (store.getRun(runId)?.mode ?? 'work') as RunMode;
+    const modeChanged = lastModeSent.get(member.name) !== undefined && lastModeSent.get(member.name) !== mode;
+    lastModeSent.set(member.name, mode);
     return {
       unread,
       others,
@@ -166,6 +173,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         others,
         worktree: tree ? { branch: tree.branch, path: tree.path } : undefined,
         rules: !resumes,
+        mode,
+        modeChanged,
       }),
     };
   };

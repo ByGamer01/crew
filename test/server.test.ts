@@ -107,3 +107,53 @@ test('the app refuses to start a run without a goal or config', async () => {
     await ui.close();
   }
 });
+
+test('runs expose their mode and it can be switched live', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
+  writeFileSync(
+    join(repo, 'crew.json'),
+    JSON.stringify({
+      members: [{ name: 'ana', provider: 'custom', command: PEER }],
+      limits: { maxTurns: 1, timeoutSeconds: 30 },
+    }),
+  );
+
+  const ui = await createUiServer({ repo, port: 0, open: false });
+  try {
+    // A run started in plan mode says so in its state.
+    const started = await fetch(ui.url + '/api/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ goal: 'plan the guard', maxTurns: 1, mode: 'plan' }),
+    });
+    assert.equal(started.status, 202);
+
+    const done = await until(async () => {
+      const state = (await (await fetch(ui.url + '/api/state')).json()) as any;
+      return state.run?.status === 'done';
+    });
+    assert.ok(done, 'the run should finish');
+    const state = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.equal(state.run.mode, 'plan');
+
+    // And the human can switch it without a new session.
+    const switched = await fetch(ui.url + '/api/mode', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'work', run: state.run.id }),
+    });
+    assert.equal(switched.status, 200);
+    const after = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.equal(after.run.mode, 'work');
+
+    // Junk modes are refused.
+    const bad = await fetch(ui.url + '/api/mode', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'vibes' }),
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    await ui.close();
+  }
+});

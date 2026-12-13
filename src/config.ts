@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { RunMode } from './db.ts';
 import { warn } from './ui.ts';
 
 export type MemberConfig = {
@@ -34,6 +35,8 @@ export type RunOptions = {
   timeoutSeconds?: number;
   worktrees?: boolean;
   maxUsd?: number;
+  /** First phase of the run; the human can switch it later (see RunMode). */
+  mode?: RunMode;
 };
 
 export function loadConfig(repo: string): Config {

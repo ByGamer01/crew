@@ -92,3 +92,17 @@ test('turns are counted per member', () => {
   assert.equal(s.turns('r1').length, 1);
   s.close();
 });
+
+test('runs start in work mode and the mode can be switched', () => {
+  const s = new Store(':memory:');
+  s.createRun('r1', 'ship it');
+  assert.equal(s.getRun('r1')?.mode, 'work');
+
+  s.createRun('r2', 'plan first', 'plan');
+  assert.equal(s.getRun('r2')?.mode, 'plan');
+
+  s.setRunMode('r2', 'work');
+  assert.equal(s.getRun('r2')?.mode, 'work');
+  assert.equal(s.listRuns()[0].mode, 'work');
+  s.close();
+});

@@ -85,6 +85,23 @@ crew status                      # board, members and mailbox
 5. **The end** is not a speech: the program writes `report.md` with the board, every message and the `git status`/`git diff --stat` of the working tree. Nothing is summarised by a model that could flatter itself.
 6. `crew log <run-id>` prints every prompt and every reply, and `crew status` shows the board and the mailbox at any time.
 
+### Modes: plan, then work
+
+A run has a mode, and the human owns the switch. The goal is not a command the peers obey blindly — it is a brief they can be asked to think about first.
+
+- **`plan`** — the council: peers read the repository, propose the work as `task add unowned:` and debate each other's takes in the mailbox: their own approach, the risks, what the others are getting wrong. Nobody claims, nobody closes, nobody edits a file.
+- **`work`** — the crew: peers claim the board, execute and close. This is the default and the shape described above.
+
+Switching is live and keeps the session: the same peers, the same conversations, the next round just asks for the other thing.
+
+```bash
+crew up "Rebuild the auth flow" --mode plan     # start in planning
+crew mode work                                 # switch the latest run
+crew mode plan <run-id>                        # or name the run
+```
+
+The app has the same switch: a mode chip in the top bar (click to flip the selected run) and a Plan/Work selector next to the composer.
+
 ### Worktrees
 
 By default every peer works in your checkout, so they see each other's files as they go. When the work is risky, give each one a copy:
