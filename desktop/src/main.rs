@@ -20,6 +20,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 // ── palette (borrowed from T3 Code's dark theme) ───────────────────────────
+const fn rgba(hex: u32, a: f32) -> gpui::Rgba {
+    let mut color = hex_rgb(hex);
+    color.a = a;
+    color
+}
+
 const fn hex_rgb(hex: u32) -> gpui::Rgba {
     let bytes = hex.to_be_bytes();
     gpui::Rgba {
@@ -30,21 +36,24 @@ const fn hex_rgb(hex: u32) -> gpui::Rgba {
     }
 }
 
-const CANVAS: gpui::Rgba = hex_rgb(0x0a0a0a);
-const SURFACE: gpui::Rgba = hex_rgb(0x111111);
-const RAISED: gpui::Rgba = hex_rgb(0x141414);
-const INPUT: gpui::Rgba = hex_rgb(0x1e1e1e);
-const BORDER: gpui::Rgba = hex_rgb(0x191919);
-const BORDER2: gpui::Rgba = hex_rgb(0x2d2d2d);
+// T3 Code's dark theme, taken from its own tokens (apps/web/src/index.css):
+// a true black canvas, surfaces one step above it, hairline white borders and
+// one blue accent read from oklch(0.571 0.21 264).
+const CANVAS: gpui::Rgba = hex_rgb(0x000000);
+const SURFACE: gpui::Rgba = hex_rgb(0x0a0a0a);
+const RAISED: gpui::Rgba = hex_rgb(0x121316);
+const INPUT: gpui::Rgba = hex_rgb(0x16171b);
+const BORDER: gpui::Rgba = rgba(0xffffff, 0.08);
+const BORDER2: gpui::Rgba = rgba(0xffffff, 0.14);
 const TEXT: gpui::Rgba = hex_rgb(0xf5f5f5);
-const MUTED: gpui::Rgba = hex_rgb(0x818181);
-const ACCENT: gpui::Rgba = hex_rgb(0x346bf1);
-const ACCENT_SOFT: gpui::Rgba = hex_rgb(0x51a2ff);
-const ERROR: gpui::Rgba = hex_rgb(0xfb414a);
-const WARNING: gpui::Rgba = hex_rgb(0xfe9a00);
-const GOOD: gpui::Rgba = hex_rgb(0x3ecf8e);
-const AMBER_BG: gpui::Rgba = hex_rgb(0x17120a);
-const FOCUS: gpui::Rgba = hex_rgb(0x3a5578);
+const MUTED: gpui::Rgba = hex_rgb(0xa1a1a1);
+const ACCENT: gpui::Rgba = hex_rgb(0x3a5cfa);
+const ACCENT_SOFT: gpui::Rgba = hex_rgb(0x7b93ff);
+const ERROR: gpui::Rgba = hex_rgb(0xf87171);
+const WARNING: gpui::Rgba = hex_rgb(0xfbbf24);
+const GOOD: gpui::Rgba = hex_rgb(0x34d399);
+const AMBER_BG: gpui::Rgba = rgba(0xfbbf24, 0.10);
+const FOCUS: gpui::Rgba = rgba(0x3a5cfa, 0.65);
 const WHITE: gpui::Rgba = hex_rgb(0xffffff);
 const CLEAR: gpui::Rgba = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
@@ -670,8 +679,8 @@ impl AppUi {
             .items_center()
             .gap_3()
             .px_4()
-            .py_2()
-            .bg(SURFACE)
+            .py_3()
+            .bg(CANVAS)
             .border_b_1()
             .border_color(BORDER)
             .child(
@@ -754,10 +763,10 @@ impl AppUi {
         let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
 
         let mut runs_list: Vec<gpui::AnyElement> = vec![div()
-            .text_size(px(10.))
+            .text_size(px(11.))
             .text_color(MUTED)
-            .font_family("monospace")
-            .child("RUNS")
+            .mb_1()
+            .child("Runs")
             .into_any_element()];
         if st.runs.is_empty() {
             runs_list.push(
@@ -815,11 +824,11 @@ impl AppUi {
         }
 
         let mut crew_list: Vec<gpui::AnyElement> = vec![div()
-            .text_size(px(10.))
+            .text_size(px(11.))
             .text_color(MUTED)
-            .font_family("monospace")
             .mt_3()
-            .child("CREW")
+            .mb_1()
+            .child("Crew")
             .into_any_element()];
         let turns: HashMap<&str, i64> = st
             .run
@@ -882,10 +891,10 @@ impl AppUi {
             .id("sidebar")
             .flex()
             .flex_col()
-            .w(px(216.))
-            .py_2()
-            .px_3()
-            .bg(SURFACE)
+            .w(px(240.))
+            .py_3()
+            .px_2()
+            .bg(CANVAS)
             .border_r_1()
             .border_color(BORDER)
             .child(
@@ -965,9 +974,9 @@ impl AppUi {
         let done: Vec<&Task> = run.tasks.iter().filter(|t| t.status == "done").collect();
 
         let columns: [(&str, Vec<&Task>); 3] = [
-            ("UNCLAIMED", open),
-            ("IN PROGRESS", working),
-            ("DONE", done),
+            ("Unclaimed", open),
+            ("In progress", working),
+            ("Done", done),
         ];
         let mut cols: Vec<gpui::AnyElement> = Vec::new();
         for (i, (title, tasks)) in columns.iter().enumerate() {
@@ -993,8 +1002,8 @@ impl AppUi {
                     .id(SharedString::from(format!("task-{}", task.id)))
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .p_2()
+                    .gap_2()
+                    .p_3()
                     .mb_2()
                     .bg(SURFACE)
                     .border_1()
@@ -1003,7 +1012,8 @@ impl AppUi {
                     } else {
                         BORDER
                     })
-                    .rounded_md()
+                    .rounded_xl()
+                    .hover(|el| el.bg(RAISED))
                     .child(
                         div()
                             .flex()
@@ -1020,8 +1030,7 @@ impl AppUi {
                                 div()
                                     .flex_1()
                                     .text_right()
-                                    .text_size(px(10.5))
-                                    .font_family("monospace")
+                                    .text_size(px(11.))
                                     .text_color(MUTED)
                                     .child(task.assignee.clone().unwrap_or_else(|| "nobody".into())),
                             ),
@@ -1119,13 +1128,14 @@ impl AppUi {
                     .py_2()
                     .mb_2()
                     .bg(AMBER_BG)
-                    .rounded_md()
+                    .border_1()
+                    .border_color(rgba(0xfbbf24, 0.22))
+                    .rounded_xl()
                     .child(
                         div()
-                            .text_size(px(10.))
-                            .font_family("monospace")
+                            .text_size(px(11.))
                             .text_color(WARNING)
-                            .child("NEEDS YOU"),
+                            .child("Needs you"),
                     )
                     .child(
                         div().text_size(px(12.5)).child(format!(
@@ -1281,7 +1291,7 @@ impl AppUi {
                     .bg(SURFACE)
                     .border_1()
                     .border_color(BORDER)
-                    .rounded_md()
+                    .rounded_xl()
                     .child(
                         div()
                             .flex()
@@ -1386,20 +1396,26 @@ impl AppUi {
             .flex()
             .items_center()
             .gap_2()
-            .px_4()
+            .mx_4()
+            .my_3()
+            .px_3()
             .py_2()
             .bg(SURFACE)
-            .border_t_1()
+            .border_1()
             .border_color(BORDER)
+            .rounded_xl()
             .child(input)
             // First phase of the run: plan (propose and debate) or work (claim and execute).
             .child(
                 div()
                     .id("start-mode")
                     .flex()
+                    .gap_1()
+                    .p_1()
+                    .bg(SURFACE)
                     .border_1()
-                    .border_color(BORDER2)
-                    .rounded_md()
+                    .border_color(BORDER)
+                    .rounded_lg()
                     .overflow_hidden()
                     .child(
                         div()
@@ -1409,10 +1425,10 @@ impl AppUi {
                                 cx.notify();
                             }))
                             .px_3()
-                            .py_2()
+                            .py_1()
+                            .rounded_md()
                             .text_size(px(12.))
-                            .font_family("monospace")
-                            .bg(if self.starts_planning { RAISED } else { CANVAS })
+                            .bg(if self.starts_planning { RAISED } else { CLEAR })
                             .text_color(if self.starts_planning { TEXT } else { MUTED })
                             .child("Plan"),
                     )
@@ -1424,11 +1440,11 @@ impl AppUi {
                                 cx.notify();
                             }))
                             .px_3()
-                            .py_2()
+                            .py_1()
+                            .rounded_md()
                             .text_size(px(12.))
-                            .font_family("monospace")
-                            .bg(if self.starts_planning { CANVAS } else { RAISED })
-                            .text_color(if self.starts_planning { MUTED } else { TEXT })
+                            .text_color(TEXT)
+                            .bg(if self.starts_planning { CLEAR } else { RAISED })
                             .child("Work"),
                     ),
             )
