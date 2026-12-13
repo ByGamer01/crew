@@ -112,7 +112,7 @@ Agents are billed per token, so `crew` treats tokens as a first-class number:
 - **Every call is priced.** `claude` reports its own cost, `agy` reports tokens, and the run stores both per call, per member. `crew status`, the report and the app show the total.
 - **The board does not grow forever.** Open tasks are always in the prompt; closed ones fold to the last eight, with the ids of the rest on one line.
 - **Effort is a per-member dial.** `"effort": "low"` for the seat doing small edits, `"high"` for the one on the hard task: claude takes `low…max`, agy `none…max`.
-- **A cap stops the run.** `limits.maxUsd` in `crew.json`, or `--budget <usd>` on the command line: once the priced calls cross it, no new turn starts and the report says the run stopped on the budget, not because the board was empty.
+- **A cap stops the run.** `limits.maxUsd` in `crew.json`, or `--budget <usd>` on the command line. The check happens *before* each call, priced with what that member's last call cost, so a $5 cap does not end at $6.50; the first call of a member has no history and always runs. The report says when a run stopped on the budget instead of on an empty board.
 
 ```
 $ crew up "Fix the failing tests" --budget 2
@@ -216,7 +216,7 @@ Members are just names: use the same provider twice with different roles if you 
 - Rounds are synchronous: a fast peer waits for the slow one before the next round.
 - With worktrees on, peers cannot see each other's edits while they work; the recap tells them what changed, not how it looks.
 - Only `claude` prices its own calls; for the rest you get tokens, not dollars.
-- The budget is a soft cap: the peer whose turn crosses it still finishes.
+- The budget prices a call with the member's last one, so a member whose cost jumps (a bigger task, a longer context) can still cross it by the difference.
 - The board is flat: no epics, no dependencies between tasks.
 
 ## Roadmap
