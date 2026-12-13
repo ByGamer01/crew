@@ -53,11 +53,31 @@ Or run it without installing:
 node /path/to/crew/src/cli.ts --help
 ```
 
+## Sign in with your AIs
+
+crew never holds a credential and never sees a token: each agent CLI keeps its own session, and crew only asks it who it is.
+
+```bash
+$ crew login
+Your AIs
+  ✓ claude     signed in you@example.com · max · expires 2027-01-01
+  ✓ agy        signed in you@example.com
+  · codex      not installed
+  · ollama     local models, no account
+
+$ crew login claude     # runs `claude auth login` in this terminal
+$ crew logout claude    # and this one signs it out
+```
+
+In the app the same thing lives in the sidebar under **Your AIs**: a green dot means the CLI is signed in, an amber one means it is installed but not signed in, and clicking that row starts the sign-in. The CLI prints a URL and waits for the code, so the app shows its output and a box to paste it — the whole flow without opening a terminal.
+
+Each probe is the CLI's own status command (`claude auth status`, `agy login --status`, `codex login status`), cached for a minute because the app polls once a second. A CLI that cannot answer is reported as *cannot tell*, never guessed.
+
 ## Quickstart
 
 ```bash
 cd your-project
-crew doctor                      # which agents can run here
+crew doctor                      # which agents can run here, and who they are signed in as
 crew init                        # writes crew.json from what it found
 crew up "Fix the failing tests"  # runs the team
 crew status                      # board, members and mailbox
@@ -150,7 +170,7 @@ crew desktop       # the app in its own window
 crew ui            # the same app in the browser, http://127.0.0.1:4321
 ```
 
-A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, a **Needs you** box where peers ask you questions and you answer without leaving the window, a **Changes** tab with the working-tree diff, the report, and a box to start a run. The browser UI is one HTML file with no build step; the desktop window is a native GPUI app (see below).
+A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, a **Needs you** box where peers ask you questions and you answer without leaving the window, a **Changes** tab with the working-tree diff, the report, a box to start a run, and **Your AIs**: who each CLI is signed in as, with a Sign in button that drives the CLI's own login and takes the pasted code. The browser UI is one HTML file with no build step; the desktop window is a native GPUI app (see below).
 
 The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the app while it happens, and a run started in the app appears in `crew status`.
 

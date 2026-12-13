@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store } from './db.ts';
 import { describe, describeUsage, PROVIDERS, which } from './providers.ts';
+import { authStatus, authStatuses, loginCommand, logoutCommand, type ProviderAuth } from './auth.ts';
 import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
@@ -26,7 +27,9 @@ const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shar
 
 ${bold('Usage')}
   crew init [--force]            write crew.json from the agents installed here
-  crew doctor                    show which agent CLIs are available
+  crew doctor                    which agent CLIs are here, and who they are signed in as
+  crew login <provider>          sign a CLI in (claude, agy, codex)
+  crew logout <provider>         sign it out
   crew up "<goal>" [options]     run the team on a goal
   crew status [run-id]           board, members and mail of a run
   crew report [run-id]           print the final report
@@ -107,13 +110,21 @@ async function cmdInit(force: boolean) {
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
 
+/** Who each CLI says it is; the account is the CLI's, never a copy crew keeps. */
+function authLabel(auth: ProviderAuth) {
+  if (!auth.installed) return 'not installed';
+  if (auth.signedIn === false) return 'not signed in';
+  if (auth.signedIn === null) return auth.note ?? 'signed in: unknown';
+  return [`signed in ${auth.account ?? ''}`.trim(), auth.plan, auth.note].filter(Boolean).join(' · ');
+}
+
 function cmdDoctor() {
   heading('Agents');
   for (const provider of PROVIDERS) {
     if (provider.id === 'custom') continue;
-    const info = describe(provider.id);
-    const mark = info.ok ? green('✓') : dim('·');
-    line(`  ${mark} ${info.id.padEnd(10)} ${dim(info.version ?? (info.ok ? 'installed' : 'not installed'))}`);
+    const auth = authStatus(provider.id);
+    const mark = auth.installed ? green('✓') : dim('·');
+    line(`  ${mark} ${auth.id.padEnd(10)} ${dim(auth.version ?? (auth.installed ? 'installed' : ''))} ${dim(`· ${authLabel(auth)}`)}`);
   }
   heading('Config');
   const path = join(repo, 'crew.json');
@@ -133,6 +144,51 @@ function cmdDoctor() {
   if (which('caveman')) {
     line(dim('  caveman is installed: your agents already shrink their own tool output before the model reads it.'));
   }
+}
+
+function cmdLogin(provider?: string) {
+  const known = PROVIDERS.filter((p) => p.id !== 'custom').map((p) => p.id);
+  if (!provider) {
+    heading('Your AIs');
+    for (const auth of authStatuses()) {
+      const mark = auth.signedIn === true ? green('✓') : auth.installed ? cyan('·') : dim('·');
+      line(`  ${mark} ${auth.id.padEnd(10)} ${authLabel(auth)}`);
+    }
+    line(dim('\nSign one in with `crew login <provider>`, e.g. crew login claude.'));
+    return;
+  }
+  if (!known.includes(provider)) {
+    fail(`unknown provider "${provider}": pick one of ${known.join(', ')}`);
+    process.exit(1);
+  }
+  const command = loginCommand(provider);
+  if (!command || !which(command.cmd)) {
+    fail(`${provider} has no sign-in crew can drive here`);
+    line(dim('Install the CLI first, then run `crew doctor`.'));
+    process.exit(1);
+  }
+  heading(`Signing in ${provider}`);
+  line(dim('The browser opens and the CLI asks for the code. Nothing leaves this machine.'));
+  // stdio inherited: the sign-in prompt belongs to the user's terminal.
+  spawnSync(command.cmd, command.args, { stdio: 'inherit' });
+  const auth = authStatus(provider);
+  if (auth.signedIn === true) ok(`signed in ${auth.account ?? ''} ${auth.plan ? `(${auth.plan})` : ''}`.trim());
+  else warn(`still not signed in${auth.note ? `: ${auth.note}` : ''}`);
+}
+
+function cmdLogout(provider?: string) {
+  if (!provider) {
+    fail('usage: crew logout <provider>');
+    process.exit(1);
+  }
+  const command = logoutCommand(provider);
+  if (!command || !which(command.cmd)) {
+    fail(`crew cannot sign ${provider} out here`);
+    process.exit(1);
+  }
+  const auth = signOut(provider);
+  if (auth.signedIn === false) ok(`signed out of ${provider}`);
+  else warn(`${provider} still reports a session${auth.account ? ` (${auth.account})` : ''}`);
 }
 
 async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
@@ -404,6 +460,12 @@ async function main() {
     case 'up':
     case 'run':
       await cmdUp(positional.join(' '), flags);
+      return;
+    case 'login':
+      cmdLogin(positional[0]);
+      return;
+    case 'logout':
+      cmdLogout(positional[0]);
       return;
     case 'status':
       cmdStatus(positional[0]);
