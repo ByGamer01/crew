@@ -16,12 +16,12 @@ The server is the single reader of state and the only thing that spawns agents, 
 
 ## Shape
 
-- Routes: `GET /api/state` (repo, git branch, config, effort levels per provider, run list, the run's members, tasks, messages, turns with their summaries, spend, mode, the last run error and a sign-in in progress — `statePayload`, `src/server.ts:99`), `GET /api/providers` (every provider, installed first, with its sign-in status — `src/server.ts:178`), `POST /api/providers` and `/api/providers/remove` (the user's own providers — `src/server.ts:183`), `POST /api/members` (a seat for a provider in crew.json — `src/server.ts:203`), `POST /api/runs` (start a run: goal, optional `mode`, `members` to take part of crew.json and `effort` per member — `src/server.ts:354`), `POST /api/say` (a message from you; `to: "all"` reaches every member of the run — `src/server.ts:298`), `POST /api/mode`, and the sign-in routes `/api/login` (a terminal window for CLIs that need one — `src/server.ts:213`), `/api/login/input`, `/api/logout`.
+- Routes: `GET /api/state` (repo, git branch, config, effort levels per provider, run list, the run's members, tasks, messages, turns with their summaries, spend, mode, the last run error and a sign-in in progress — `statePayload`, `src/server.ts:99`), `GET /api/providers` (every provider, installed first, with its sign-in status — `src/server.ts:178`), `POST /api/providers` and `/api/providers/remove` (the user's own providers — `src/server.ts:183`), `POST /api/members` (a seat for a provider in crew.json — `src/server.ts:203`), `POST /api/runs` (start a run: goal, optional `mode`, `members` to take part of crew.json and `effort` per member — `src/server.ts:369`), `POST /api/say` (a message from you; `to: "all"` reaches every member of the run — `src/server.ts:313`), `POST /api/mode`, `POST /api/install` (the registry's install line in a terminal window, or its download page — `src/server.ts:214`), and the sign-in routes `/api/login` (a terminal window for CLIs that need one — `src/server.ts:228`), `/api/login/input`, `/api/logout`.
 - One active run at a time per server (`active: ActiveRun | null` — `src/server.ts:159`).
 - `startUi` listens on the given port (`0` = any free one) and prints one JSON line with the URL: the window's contract (`src/server.ts:436`).
 - Body limit 1 MB (`readBody`, `src/server.ts:20`); binds `127.0.0.1` only.
 
-Citations: `src/server.ts:99`, `src/server.ts:298`, `src/server.ts:436`
+Citations: `src/server.ts:99`, `src/server.ts:313`, `src/server.ts:436`
 
 ## Connected to
 

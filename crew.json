@@ -1,0 +1,16 @@
+{
+  "members": [
+    {
+      "name": "claude",
+      "provider": "claude"
+    },
+    {
+      "name": "agy",
+      "provider": "agy"
+    },
+    {
+      "name": "ollama",
+      "provider": "ollama"
+    }
+  ]
+}

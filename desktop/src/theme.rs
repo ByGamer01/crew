@@ -87,6 +87,21 @@ const ICONS: &[(&str, &str)] = &[
     ("settings", include_str!("../icons/settings.svg")),
     ("shield", include_str!("../icons/shield.svg")),
     ("square-pen", include_str!("../icons/square-pen.svg")),
+    ("logo-claude", include_str!("../icons/logos/claude.svg")),
+    ("logo-agy", include_str!("../icons/logos/agy.svg")),
+    ("logo-codex", include_str!("../icons/logos/codex.svg")),
+    ("logo-ollama", include_str!("../icons/logos/ollama.svg")),
+    ("logo-openrouter", include_str!("../icons/logos/openrouter.svg")),
+    ("logo-opencode", include_str!("../icons/logos/opencode.svg")),
+    ("logo-hermes", include_str!("../icons/logos/hermes.svg")),
+    ("logo-openclaw", include_str!("../icons/logos/openclaw.svg")),
+    ("logo-gemini", include_str!("../icons/logos/gemini.svg")),
+    ("logo-qwen", include_str!("../icons/logos/qwen.svg")),
+    ("logo-kimi", include_str!("../icons/logos/kimi.svg")),
+    ("logo-copilot", include_str!("../icons/logos/copilot.svg")),
+    ("logo-grok", include_str!("../icons/logos/grok.svg")),
+    ("logo-goose", include_str!("../icons/logos/goose.svg")),
+    ("logo-amp", include_str!("../icons/logos/amp.svg")),
 ];
 
 impl gpui::AssetSource for Icons {
@@ -105,23 +120,41 @@ pub fn icon(name: &'static str, size: f32, color: gpui::Rgba) -> gpui::Svg {
 }
 
 /// The agent CLI's mark and colour. CLIs without a mark get their initial.
-pub fn provider_mark(provider: &str) -> (String, gpui::Rgba) {
-    let known = match provider {
-        "claude" => Some(("✳", 0xd97757)),
-        "agy" | "gemini" => Some(("▲", 0x4f8ff7)),
-        "codex" => Some(("◎", 0xe5e5e5)),
-        "ollama" => Some(("◉", 0xb4b4b4)),
-        _ => None,
-    };
-    match known {
-        Some((mark, color)) => (mark.to_string(), hex_rgb(color)),
-        None => (provider.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), member_color(provider)),
+pub fn provider_mark(provider: &str) -> (Mark, gpui::Rgba) {
+    let logo = |name: &'static str, color: u32| (Mark::Logo(name), hex_rgb(color));
+    match provider {
+        "claude" => logo("logo-claude", 0xd97757),
+        "agy" => logo("logo-agy", 0x4f8ff7),
+        "gemini" => logo("logo-gemini", 0x4f8ff7),
+        "openrouter" => logo("logo-openrouter", 0x8b8ef7),
+        "openclaw" => logo("logo-openclaw", 0xff6b5e),
+        "qwen" => logo("logo-qwen", 0x8b7cf6),
+        "amp" => logo("logo-amp", 0xf5634a),
+        "codex" => logo("logo-codex", 0xe5e5e5),
+        "ollama" => logo("logo-ollama", 0xe5e5e5),
+        "opencode" => logo("logo-opencode", 0xe5e5e5),
+        "hermes" => logo("logo-hermes", 0xe5e5e5),
+        "kimi" => logo("logo-kimi", 0xe5e5e5),
+        "copilot" => logo("logo-copilot", 0xe5e5e5),
+        "grok" => logo("logo-grok", 0xe5e5e5),
+        "goose" => logo("logo-goose", 0xe5e5e5),
+        _ => (Mark::Initial(initial(provider)), member_color(provider)),
     }
+}
+
+/// A provider's logo from desktop/icons/logos, or an initial for CLIs without one.
+pub enum Mark {
+    Logo(&'static str),
+    Initial(String),
+}
+
+fn initial(name: &str) -> String {
+    name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
 }
 
 pub fn avatar(name: &str, provider: &str, size: f32) -> gpui::AnyElement {
     let (mark, color) = if provider.is_empty() || provider == "custom" {
-        (name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), member_color(name))
+        (Mark::Initial(initial(name)), member_color(name))
     } else {
         provider_mark(provider)
     };
@@ -137,7 +170,10 @@ pub fn avatar(name: &str, provider: &str, size: f32) -> gpui::AnyElement {
         .justify_center()
         .text_size(px(size * 0.55))
         .text_color(color)
-        .child(mark)
+        .map(|el| match mark {
+            Mark::Logo(logo) => el.child(icon(logo, size * 0.6, color)),
+            Mark::Initial(letter) => el.child(letter),
+        })
         .into_any_element()
 }
 

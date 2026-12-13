@@ -153,6 +153,13 @@ export function invalidateAuth() {
   cache = null;
 }
 
+/** Opens a link in the default browser. */
+export function openUrl(url: string) {
+  const [cmd, args] =
+    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  spawn(cmd, args as string[], { detached: true, stdio: 'ignore' }).unref();
+}
+
 /** Every provider crew knows about, installed ones first, with its own answer about being signed in. */
 export function authStatuses(force = false): ProviderAuth[] {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.list;

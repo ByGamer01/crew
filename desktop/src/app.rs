@@ -478,7 +478,7 @@ impl AppUi {
         let focus = self.composer_focus.clone();
         let focused = focus.is_focused(window);
         let placeholder = if st.members.is_empty() {
-            "Add members to crew.json first (crew init)"
+            "Pick who joins from the menu below to start"
         } else if live.is_some() {
             "Message the crew · @name talks to one of them"
         } else if st.active {
@@ -563,7 +563,7 @@ impl AppUi {
             None => self.picked(),
         };
         let label = match in_run.as_slice() {
-            [] => "Nobody".to_string(),
+            [] => "Pick the crew".to_string(),
             [one] => one.name.clone(),
             many => format!("Crew · {}", many.len()),
         };
@@ -874,6 +874,7 @@ impl AppUi {
             (true, Some(true)) if p.can_sign_out => Some(("Sign out", "/api/logout")),
             (true, Some(true)) => None,
             (true, _) if p.can_sign_in => Some(("Sign in", "/api/login")),
+            (false, _) if p.install.is_some() => Some(("Install", "/api/install")),
             _ => None,
         };
         let id = p.id.clone();
@@ -911,6 +912,8 @@ impl AppUi {
                     ui.notice = None;
                     if path == "/api/login" && terminal {
                         ui.notice = Some(format!("Finish signing in to {label} in the terminal window that opened, then press Refresh."));
+                    } else if path == "/api/install" {
+                        ui.notice = Some(format!("Installing {label} in the terminal window that opened (or the download page). Press Refresh when it is done."));
                     } else if path == "/api/login" {
                         ui.code.clear();
                         window.focus(&ui.code_focus, cx);

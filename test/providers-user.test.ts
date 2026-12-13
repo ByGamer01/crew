@@ -69,6 +69,7 @@ test('the window adds providers and seats through the local API', async () => {
     assert.ok(saved.providers.some((p: any) => p.id === 'mine' && p.user && p.terminal));
 
     assert.equal((await post('/api/members', { provider: 'nope' })).status, 400);
+    assert.equal((await post('/api/install', { provider: 'mine' })).status, 400);
     assert.deepEqual(await (await post('/api/members', { provider: 'mine' })).json(), { name: 'mine' });
     assert.deepEqual(loadConfig(repo).members.map((m) => [m.name, m.provider]), [['mine', 'mine']]);
 

@@ -5,7 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { Store, type RunMode } from './db.ts';
 import { addMember, loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
-import { authStatuses, invalidateAuth, openInTerminal, signOut } from './auth.ts';
+import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
@@ -207,6 +207,21 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         json(res, 200, { name: addMember(repo, payload.provider!) });
+        return;
+      }
+
+      // Runs the registry's own install line in a terminal you can watch, or opens its download page.
+      if (req.method === 'POST' && url.pathname === '/api/install') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { provider?: string };
+        const install = getProvider((payload.provider ?? '').trim())?.install;
+        if (!install) {
+          json(res, 400, { error: 'crew has no install command for that provider' });
+          return;
+        }
+        if (/^https?:\/\//.test(install)) openUrl(install);
+        else openInTerminal({ cmd: install, args: [] }, repo);
+        invalidateAuth();
+        json(res, 202, { status: /^https?:/.test(install) ? 'browser' : 'terminal' });
         return;
       }
 

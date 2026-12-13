@@ -13,3 +13,7 @@ AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR 
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
 NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE
 OF THIS SOFTWARE.
+
+The provider logos in logos/ come from Lobe Icons (https://github.com/lobehub/lobe-icons),
+MIT License, Copyright (c) 2023 LobeHub. Each logo is the trademark of its owner and is used
+only to identify that provider's CLI.
