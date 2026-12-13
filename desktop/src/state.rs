@@ -27,6 +27,9 @@ pub struct Task {
     pub result: Option<String>,
     pub assignee: Option<String>,
     pub status: String,
+    /// Who wrote it; differs from the assignee when it was handed to a teammate.
+    pub author: Option<String>,
+    pub at: String,
 }
 
 #[derive(Clone, Default)]
@@ -211,6 +214,8 @@ fn parse_run(run: &Value) -> RunDetail {
                 result: opt_text(t, "result"),
                 assignee: opt_text(t, "assignee"),
                 status: text(t, "status"),
+                author: opt_text(t, "author"),
+                at: text(t, "created_at"),
             })
             .collect(),
         messages: array(run, "messages")

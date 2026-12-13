@@ -32,6 +32,8 @@ export type TaskRow = {
   result: string | null;
   /** Who wrote it on the board; told when someone else closes it. */
   author: string | null;
+  /** Only `listTasks` reads it: the window places a handed-out task in the chat by it. */
+  created_at?: string;
 };
 
 export type MessageRow = {
@@ -262,7 +264,7 @@ export class Store {
 
   listTasks(runId: string) {
     return this.db
-      .prepare('select id, title, assignee, status, result, author from tasks where run_id = ? order by id')
+      .prepare('select id, title, assignee, status, result, author, created_at from tasks where run_id = ? order by id')
       .all(runId) as TaskRow[];
   }
 

@@ -22,6 +22,7 @@ pub fn timeline(run: &RunDetail, members: &[Member], open: &HashSet<String>, cx:
             let tag = if to == "human" { "asks you".to_string() } else { format!("→ {to}") };
             peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false)
         }
+        Entry::Gave { from, to, task, title } => peer_row(&from, &provider_of(&from), format!("gives {to}"), Some(task), &title, false, false),
         Entry::Did { member, n, summary, error } => {
             let (text, failed) = match (summary, error) {
                 (_, Some(e)) => (e, true),
@@ -85,6 +86,8 @@ pub enum Entry {
     You { body: String, to: Option<String> },
     /// A peer wrote to a teammate, or to you ("human").
     Said { from: String, to: String, task: Option<i64>, body: String },
+    /// A member handed a task to a teammate (`task add for`).
+    Gave { from: String, to: String, task: i64, title: String },
     /// A peer's turn ended: what it reports having done, or why it failed.
     Did { member: String, n: i64, summary: Option<String>, error: Option<String> },
 }
@@ -101,6 +104,7 @@ fn is_work(entry: &Entry) -> bool {
     match entry {
         Entry::You { .. } => false,
         Entry::Said { to, .. } => to != "human",
+        Entry::Gave { .. } => true,
         Entry::Did { error, .. } => error.is_none(),
     }
 }
@@ -125,7 +129,7 @@ fn work_toggle(key: &str, entries: &[Entry], unfolded: bool, cx: &mut Context<Ap
     let mut names: Vec<&str> = Vec::new();
     for e in entries {
         let name = match e {
-            Entry::Said { from, .. } => from.as_str(),
+            Entry::Said { from, .. } | Entry::Gave { from, .. } => from.as_str(),
             Entry::Did { member, .. } => member.as_str(),
             Entry::You { .. } => continue,
         };
@@ -181,6 +185,13 @@ pub fn chat_entries(run: &RunDetail) -> Vec<Entry> {
             Entry::Said { from: m.from.clone(), to: m.to.clone(), task: m.task_id, body: m.body.clone() },
         ));
         i += 1;
+    }
+    for t in &run.tasks {
+        if let (Some(from), Some(to)) = (&t.author, &t.assignee) {
+            if from != to {
+                timed.push((t.at.clone(), Entry::Gave { from: from.clone(), to: to.clone(), task: t.id, title: t.title.clone() }));
+            }
+        }
     }
     for t in &run.turns {
         timed.push((
@@ -341,5 +352,23 @@ mod tests {
             })
             .collect();
         assert_eq!(shape, ["work@0x2", "shown", "work@3x1", "shown"]);
+    }
+
+    #[test]
+    fn a_task_handed_to_a_teammate_shows_in_the_chat() {
+        use crate::state::Task;
+        let task = |author: &str, assignee: &str| Task {
+            id: 1,
+            title: "write the guard".into(),
+            result: None,
+            assignee: Some(assignee.into()),
+            status: "open".into(),
+            author: Some(author.into()),
+            at: "2026-01-01T00:00:01Z".into(),
+        };
+        let run = RunDetail { tasks: vec![task("claude", "agy"), task("agy", "agy")], ..RunDetail::default() };
+        let e = chat_entries(&run);
+        assert_eq!(e.len(), 1, "a task its writer kept is not a handoff");
+        assert!(matches!(&e[0], Entry::Gave { from, to, .. } if from == "claude" && to == "agy"));
     }
 }
