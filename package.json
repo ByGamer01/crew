@@ -32,5 +32,14 @@
   ],
   "devDependencies": {
     "electron": "^45.7.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ByGamer01/crew.git"
+  },
+  "homepage": "https://github.com/ByGamer01/crew#readme",
+  "bugs": {
+    "url": "https://github.com/ByGamer01/crew/issues"
+  },
+  "author": "ByGamer01 (https://github.com/ByGamer01)"
 }

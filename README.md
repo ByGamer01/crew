@@ -41,7 +41,7 @@ That is different from the other shapes in the market:
 Requires Node 24 or newer (it uses the built-in SQLite and TypeScript support, so there are no dependencies to install).
 
 ```bash
-git clone https://github.com/<you>/crew
+git clone https://github.com/ByGamer01/crew
 cd crew
 npm link          # puts `crew` on your PATH
 ```
