@@ -8,7 +8,7 @@ A crew of local coding agents: peers on a shared board and mailbox, driven throu
 |---|---|
 | `src/` | the program: one module per job (see below) |
 | `test/` | `node --test` suite; `npm test` |
-| `desktop/` | Electron shell around `crew ui` |
+| `desktop/` | native window (Rust + GPUI) around `crew ui`; its look follows T3 Code |
 | `src/web/` | the single-page app the UI server serves |
 | `map/` | the System map: cards citing the code; open `map/AGENTS.md` first |
 
