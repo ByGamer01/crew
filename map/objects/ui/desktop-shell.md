@@ -21,7 +21,7 @@ A native GPUI window that shows the same local app: it spawns `crew ui --no-open
 - Reads the child's stdout until the JSON line with the port arrives, then keeps draining the pipe in a thread so the server never blocks — `spawn_server`, `desktop/src/main.rs:338`.
 - Talks to the server with a hand-rolled localhost HTTP client (no request library), including chunked-transfer decoding because Node sends `Transfer-Encoding: chunked` — `http`, `desktop/src/main.rs:286`, `dechunk`, `desktop/src/main.rs:262`.
 - A poller task fetches `/api/state` about once a second on a background thread and updates the window entity; `POST /api/runs` and `POST /api/say` go back over the same client — `poll_loop`, `desktop/src/main.rs:1573`.
-- Window close drops the entity, which kills the server child — `impl Drop for AppUi`, `desktop/src/main.rs:1284`.
+- The server is spawned as its own process-group leader (`process_group(0)`, `desktop/src/main.rs:373`); window close signals the whole group so the node server, the agent CLIs mid-round and their own children all die with the window — SIGTERM, then SIGKILL after two seconds — `impl Drop for Server`, `desktop/src/main.rs:328`.
 - `--smoke` flag: spawn the server, verify one `/api/state` round-trip, print `SMOKE_OK`/`SMOKE_FAIL` and exit without opening a window — `desktop/src/main.rs:1484`.
 - Started via `crew desktop <folder>`, which looks for `desktop/target/release/crew-desktop` (falling back to the debug build) — `src/cli.ts:196`. Built with `cargo build --release --manifest-path desktop/Cargo.toml`; the Rust toolchain is pinned in `desktop/rust-toolchain.toml` (GPUI needs 1.100).
 

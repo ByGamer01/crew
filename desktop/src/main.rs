@@ -354,6 +354,32 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // The server was spawned as its own process-group leader, so
+        // signalling the group takes down the whole tree with the window:
+        // the node server, the agent CLIs it is running mid-round (claude,
+        // agy, codex…) and anything they spawned. Graceful SIGTERM first,
+        // then force it if the tree is still alive after two seconds.
+        #[cfg(unix)]
+        {
+            let pgid = self.child.id() as i32;
+            unsafe {
+                libc::kill(-pgid, libc::SIGTERM);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = self.child.kill();
+
+        for _ in 0..20 {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                _ => thread::sleep(Duration::from_millis(100)),
+            }
+        }
+
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -365,7 +391,19 @@ fn cli_path() -> &'static str {
 }
 
 fn spawn_server(repo: &str) -> Result<Server, String> {
-    let mut child = Command::new("node")
+    // New process group: killing the group on window close also kills the
+    // agent CLIs the server spawns mid-run instead of orphaning them.
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new("node");
+        command.process_group(0);
+        command
+    };
+    #[cfg(not(unix))]
+    let mut command = Command::new("node");
+
+    let mut child = command
         .arg(cli_path())
         .args(["ui", "--no-open", "--port", "0", "--json"])
         .current_dir(repo)
@@ -423,6 +461,8 @@ enum Tab {
 const ROUNDS: [u64; 3] = [2, 4, 6];
 
 struct AppUi {
+    /// Owned for its Drop: closing the window kills the whole server tree.
+    #[allow(dead_code)]
     server: Server,
     port: u16,
     state: State,
@@ -1359,9 +1399,8 @@ impl Render for AppUi {
 
 impl Drop for AppUi {
     fn drop(&mut self) {
-        // The window is gone; take the server down with it.
-        let _ = self.server.child.kill();
-        let _ = self.server.child.wait();
+        // The window is gone; dropping the Server field kills the whole
+        // process group (see Server::drop).
     }
 }
 
