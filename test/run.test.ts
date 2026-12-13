@@ -75,7 +75,7 @@ test('the run stops when the board is empty, even with rounds left', async () =>
   const store = new Store(join(repo, '.crew', 'crew.db'));
   const ana = store.listMembers(result.runId).find((m) => m.name === 'ana');
   assert.equal(ana?.turns, 2, 'one turn to write the board, one to close the task');
-  assert.equal(result.rounds, 1);
+  assert.equal(result.rounds, 2, 'the first look, then the round that closed it');
   assert.equal(result.tasks[0].status, 'done');
   store.close();
 });
@@ -177,7 +177,7 @@ test('the budget stops the run before it spends more', async () => {
 
     // One call at $0.60 already crosses the $0.50 cap: no second round.
     assert.equal(result.budgetHit, true);
-    assert.equal(result.rounds, 0);
+    assert.equal(result.rounds, 1);
     assert.equal(result.spend.calls, 1);
     assert.equal(result.spend.costUsd, 0.6);
 

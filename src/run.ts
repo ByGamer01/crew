@@ -474,6 +474,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     } else {
       // Round 0: the lead alone, or everybody, reads the repo and writes the work on the board.
       await parallel(flow === 'lead' ? [leader as MemberConfig] : config.members, 0);
+      rounds = 1;
       if (!store.listTasks(runId).length) {
         warn(`nobody wrote a task on the board; falling back to the goal${flow === 'lead' ? `, for ${lead}` : ', unclaimed'}`);
         store.addTask(runId, goal, flow === 'lead' ? (lead as string) : null);
@@ -503,7 +504,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         return unclaimed > 0 && (flow !== 'lead' || m.name === lead);
       });
       if (!active.length) break;
-      rounds = round - offset;
+      // Every round with calls counts, the first look included; a continued run counts its own.
+      rounds = round - offset + (resumed ? 0 : 1);
       await parallel(active, round);
       await runCheck();
     }
