@@ -5,8 +5,9 @@
 
 use gpui::prelude::*;
 use gpui::{
-    rgb, App, AppContext, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent,
-    Render, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
+    rgb, Animation, AnimationExt, App, AppContext, AsyncApp, Bounds, ClickEvent, Context, Entity,
+    FocusHandle, KeyDownEvent, Render, SharedString, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, ease_in_out, px, size,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -43,6 +44,7 @@ const ERROR: gpui::Rgba = hex_rgb(0xfb414a);
 const WARNING: gpui::Rgba = hex_rgb(0xfe9a00);
 const GOOD: gpui::Rgba = hex_rgb(0x3ecf8e);
 const AMBER_BG: gpui::Rgba = hex_rgb(0x17120a);
+const FOCUS: gpui::Rgba = hex_rgb(0x3a5578);
 const WHITE: gpui::Rgba = hex_rgb(0xffffff);
 const CLEAR: gpui::Rgba = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
@@ -990,7 +992,7 @@ impl AppUi {
             .children(cols)
     }
 
-    fn right_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn right_panel(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = self.state.clone();
         let run = st.run.clone().unwrap_or_default();
 
@@ -1005,6 +1007,7 @@ impl AppUi {
                 .entry(q.id)
                 .or_insert_with(|| cx.focus_handle())
                 .clone();
+            let reply_focused = focus.is_focused(window);
             let draft = self.replies.entry(q.id).or_default().clone();
             let empty = draft.trim().is_empty();
             children.push(
@@ -1038,7 +1041,6 @@ impl AppUi {
                             .id(SharedString::from(format!("reply-{}", q.id)))
                             .flex()
                             .items_center()
-                            .gap_2()
                             .track_focus(&focus)
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
@@ -1054,18 +1056,29 @@ impl AppUi {
                             .py_1()
                             .bg(INPUT)
                             .border_1()
-                            .border_color(BORDER2)
+                            .border_color(if reply_focused { FOCUS } else { BORDER2 })
                             .rounded_md()
                             .cursor(gpui::CursorStyle::IBeam)
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .text_color(if draft.is_empty() { MUTED } else { TEXT })
-                                    .child(if draft.is_empty() {
-                                        format!("answer {}…", from)
-                                    } else {
-                                        draft
-                                    }),
+                                    .flex()
+                                    .items_center()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(if draft.is_empty() && !reply_focused {
+                                                MUTED
+                                            } else {
+                                                TEXT
+                                            })
+                                            .child(if draft.is_empty() && !reply_focused {
+                                                format!("answer {}…", from)
+                                            } else {
+                                                draft
+                                            }),
+                                    )
+                                    .child(caret(reply_focused, q.id as u64)),
                             ),
                     )
                     .child(
@@ -1209,13 +1222,26 @@ impl AppUi {
         div().flex().flex_col().children(items)
     }
 
-    fn composer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn composer(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = &self.state;
         let busy = st.active;
         let no_members = st.members_cfg.is_empty();
         let goal = self.goal.clone();
         let focus = self.composer_focus.clone();
         let turns = self.turns;
+        let focused = self.composer_focus.is_focused(window);
+
+        let placeholder = if no_members {
+            "add members to crew.json first (crew init)".to_string()
+        } else {
+            "What should the crew do?".to_string()
+        };
+        // Placeholder hides while typing, like a real input.
+        let (shown, shown_color) = if goal.is_empty() && !focused {
+            (placeholder, MUTED)
+        } else {
+            (goal, TEXT)
+        };
 
         let input = div()
             .id("composer-input")
@@ -1236,18 +1262,22 @@ impl AppUi {
             .py_2()
             .bg(INPUT)
             .border_1()
-            .border_color(BORDER2)
+            .border_color(if focused { FOCUS } else { BORDER2 })
             .rounded_md()
             .cursor(gpui::CursorStyle::IBeam)
-            .child(div().text_size(px(13.)).text_color(if goal.is_empty() { MUTED } else { TEXT }).child(if goal.is_empty() {
-                if no_members {
-                    "add members to crew.json first (crew init)".to_string()
-                } else {
-                    "What should the crew do?".to_string()
-                }
-            } else {
-                goal
-            }));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(shown_color)
+                            .child(shown),
+                    )
+                    .child(caret(focused, "caret-composer")),
+            );
 
         let rounds_label = format!("{} rounds", ROUNDS[turns]);
         let start_label: SharedString = if busy { "Running…".into() } else { "Start run".into() };
@@ -1300,10 +1330,10 @@ impl AppUi {
 }
 
 impl Render for AppUi {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.sidebar(cx);
-        let right = self.right_panel(cx);
-        let composer = self.composer(cx);
+        let right = self.right_panel(cx, window);
+        let composer = self.composer(cx, window);
         div()
             .id("root")
             .flex()
@@ -1347,6 +1377,27 @@ fn run_ended_time(run: Option<&RunDetail>) -> Option<String> {
     let ended = run?.ended_at.as_str();
     let time = ended.get(11..16)?;
     (!time.is_empty()).then(|| time.to_string())
+}
+
+/// The blinking caret for the hand-rolled text fields. GPUI ships no input
+/// widget, so the caret is a thin quad that toggles opacity every cycle.
+/// It only shows while the field is focused, like a native caret.
+fn caret(focused: bool, id: impl Into<gpui::ElementId>) -> gpui::AnyElement {
+    if !focused {
+        return div().into_any_element();
+    }
+    div()
+        .w(px(1.5))
+        .h(px(15.))
+        .bg(TEXT)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1100))
+                .repeat()
+                .with_easing(ease_in_out),
+            |el, progress| el.opacity(if progress < 0.5 { 1.0 } else { 0.0 }),
+        )
+        .into_any_element()
 }
 
 fn empty_line(title: &str) -> &'static str {
