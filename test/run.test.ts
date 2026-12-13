@@ -235,3 +235,44 @@ test('a peer with nothing to do is not called, and costs nothing', async () => {
   assert.equal(turns.get('worker'), 2);
   assert.equal(result.tasks[0].status, 'done');
 });
+
+test('the budget is priced before the call, so it is not overshot', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-noshoot-'));
+  const { dir } = stubClaude(); // every call costs $0.60
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'stay under a dollar',
+      config: { members: [{ name: 'claude', provider: 'claude' }], limits: { maxTurns: 4, timeoutSeconds: 30 } },
+      maxUsd: 1,
+    });
+
+    // $0.60 + $0.60 would cross $1.00, so the second call never starts.
+    assert.equal(result.spend.calls, 1);
+    assert.equal(result.spend.costUsd, 0.6);
+    assert.equal(result.budgetHit, true);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('a budget with room lets the next round run', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-room-'));
+  const { dir } = stubClaude();
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'room for two',
+      config: { members: [{ name: 'claude', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+      maxUsd: 1.3,
+    });
+    assert.equal(result.spend.calls, 2);
+    assert.equal(result.budgetHit, false);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
