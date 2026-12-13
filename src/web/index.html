@@ -78,6 +78,14 @@
     font: 12px var(--mono); cursor: pointer; border-bottom: 2px solid transparent;
   }
   .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .needs { padding: 10px 14px; border-bottom: 1px solid var(--line); background: #191510; }
+  .needs h3 { margin: 0 0 6px; font: 600 11px var(--mono); letter-spacing: .07em; text-transform: uppercase; color: var(--amber); }
+  .needs .q { margin-bottom: 8px; font-size: 13px; }
+  .needs .q b { color: var(--amber); font-weight: 500; }
+  .reply { display: flex; gap: 6px; margin-top: 6px; }
+  .reply input { flex: 1; padding: 6px 8px; font-size: 12px; }
+  .reply button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: 12px inherit; cursor: pointer; }
+  .diff { font: 11.5px/1.45 var(--mono); white-space: pre; }
   .report { padding: 14px; max-height: 60vh; overflow: auto; font-size: 13px; }
   .report h1 { font-size: 17px; margin: 0 0 10px; }
   .report h2 { all: unset; display: block; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 16px 0 6px; }
@@ -142,12 +150,15 @@
   </section>
 
   <section>
+    <div id="needs" class="needs hidden"></div>
     <div class="tabs">
       <button id="tab-mail" class="on">Mailbox</button>
       <button id="tab-report">Report</button>
+      <button id="tab-changes">Changes</button>
     </div>
     <div id="mail" class="mail"></div>
     <div id="report" class="report hidden"></div>
+    <div id="changes" class="report hidden"></div>
   </section>
 </main>
 
@@ -231,6 +242,20 @@ function render(s) {
 
   $('report').innerHTML = run && s.report ? md(s.report) : '<div class="empty">no report yet</div>';
 
+  const questions = run?.questions || [];
+  $('needs').classList.toggle('hidden', questions.length === 0);
+  $('needs').innerHTML = questions.length
+    ? '<h3>Needs you</h3>' + questions.map((q) => `<div class="q"><b>${esc(q.from_name)}</b>${q.task_id ? ` on #${q.task_id}` : ''}: ${esc(q.body)}
+        <div class="reply"><input id="reply-${q.id}" placeholder="answer ${esc(q.from_name)}…" />
+        <button data-to="${esc(q.from_name)}" data-input="reply-${q.id}">Send</button></div></div>`).join('')
+    : '';
+
+  const d = s.diff;
+  $('changes').innerHTML = d
+    ? `<pre class="diff">${esc([d.stat, d.untracked ? 'untracked:\n' + d.untracked : '', d.patch].filter(Boolean).join('\n\n') || 'nothing changed in the working tree')}</pre>
+       ${d.truncated ? '<div class="empty">diff truncated</div>' : ''}`
+    : '<div class="empty">not a git repository</div>';
+
   const busy = Boolean(s.active);
   $('start').disabled = busy || !(s.config?.members || []).length;
   $('start').textContent = busy ? 'Running…' : 'Start run';
@@ -273,17 +298,31 @@ $('start').addEventListener('click', async () => {
   tick();
 });
 
-$('tab-mail').addEventListener('click', () => {
-  $('tab-mail').classList.add('on');
-  $('tab-report').classList.remove('on');
-  $('mail').classList.remove('hidden');
-  $('report').classList.add('hidden');
-});
-$('tab-report').addEventListener('click', () => {
-  $('tab-report').classList.add('on');
-  $('tab-mail').classList.remove('on');
-  $('report').classList.remove('hidden');
-  $('mail').classList.add('hidden');
+const TABS = [['tab-mail', 'mail'], ['tab-report', 'report'], ['tab-changes', 'changes']];
+for (const [tab, pane] of TABS) {
+  $(tab).addEventListener('click', () => {
+    for (const [otherTab, otherPane] of TABS) {
+      $(otherTab).classList.toggle('on', otherTab === tab);
+      $(otherPane).classList.toggle('hidden', otherPane !== pane);
+    }
+  });
+}
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-to]');
+  if (!button) return;
+  const input = $(button.dataset.input);
+  const body = input.value.trim();
+  if (!body) return;
+  button.disabled = true;
+  const res = await fetch('/api/say', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ to: button.dataset.to, body }),
+  });
+  button.disabled = false;
+  if (res.ok) { input.value = ''; tick(); }
+  else alert(((await res.json().catch(() => ({}))).error) || 'could not send');
 });
 
 tick();

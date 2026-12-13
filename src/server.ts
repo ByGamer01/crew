@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { Store } from './db.ts';
 import { loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
@@ -42,6 +42,29 @@ function json(res: ServerResponse, status: number, payload: unknown) {
   const body = JSON.stringify(payload);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(body);
+}
+
+/** The working-tree diff for the Changes tab; null when this is not a git repo. */
+function repoDiff(repo: string) {
+  const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] as const, maxBuffer: 16_000_000 };
+  try {
+    const stat = execFileSync('git', ['diff', 'HEAD', '--stat'], opts).trim();
+    const patch = execFileSync('git', ['diff', 'HEAD'], opts);
+    const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], opts)
+      .split('\n')
+      .filter((line) => line && !line.startsWith('.crew/'))
+      .join('\n')
+      .trim();
+    const limit = 200_000;
+    return {
+      stat,
+      untracked,
+      patch: patch.slice(0, limit),
+      truncated: patch.length > limit,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function dbPath(repo: string) {
@@ -85,8 +108,10 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
       tasks: store.listTasks(run.id),
       messages: store.messages(run.id),
       turns: store.turns(run.id),
+      questions: store.questionsForHuman(run.id),
     },
     report: run.report ?? '',
+    diff: repoDiff(repo),
     hint: null,
   };
   store.close();
@@ -140,6 +165,33 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         }
         res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
         res.end(run.report ?? '');
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/say') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { to?: string; body?: string; run?: string };
+        const to = (payload.to ?? '').trim();
+        const body = (payload.body ?? '').trim();
+        const path = dbPath(repo);
+        if (!to || !body || !existsSync(path)) {
+          json(res, 400, { error: 'a member and a message are required' });
+          return;
+        }
+        const store = new Store(path);
+        const run = payload.run ? store.getRun(payload.run) : (active?.id ? store.getRun(active.id) : store.latestRun());
+        if (!run) {
+          store.close();
+          json(res, 404, { error: 'no run here' });
+          return;
+        }
+        if (!store.listMembers(run.id).some((m) => m.name === to)) {
+          store.close();
+          json(res, 400, { error: `"${to}" is not in that run` });
+          return;
+        }
+        store.say(run.id, to, body);
+        store.close();
+        json(res, 202, { queued: true, run: run.id, to });
         return;
       }
 

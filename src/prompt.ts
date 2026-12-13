@@ -20,6 +20,7 @@ const PROTOCOL_RULES = [
   '  task done <id>: <what you changed>',
   '  msg <member>: <message>',
   '  msg <member> #<id>: <message about that task>',
+  '  msg human: <question for the person running the crew>',
   '  done: <one line summary of your round>',
   '- Never invent ids: use the ids on the board.',
 ].join('\n');
@@ -77,6 +78,7 @@ export function peerPrompt(args: {
       '- Answer whoever wrote to you. If you need a decision or a hand, message the person who owns that part, quoting the task id.',
       '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',
       '- You are allowed to disagree. If a task on the board is wrong or duplicated, say so in a message and explain why.',
+      "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
       '- Do not wait for permission: if the work is clear and small, do it this round.',
     ].join('\n'),
     'Reply with a short account of your round for the humans reading later, then exactly one protocol block:',
