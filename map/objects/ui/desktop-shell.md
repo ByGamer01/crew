@@ -8,7 +8,7 @@ entity: desktop/src/main.rs
 
 # Desktop shell
 
-A native GPUI window that shows the same local app: it spawns `crew ui --no-open --port 0 --json` as a child, reads the JSON line with the URL and renders the board itself in Rust. No webview, no HTML, no browser engine — the window is GPU-drawn by [GPUI](https://github.com/zed-industries/zed) (`gpui` 0.3 + `gpui_platform` from crates.io). The server is a child of the window, so closing the window kills the server.
+A native GPUI window that shows the same local app: it spawns `crew ui --no-open --port 0 --json` as a child, reads the JSON line with the URL and renders the board itself in Rust. No webview, no HTML, no browser engine — the window is GPU-drawn by [GPUI](https://github.com/zed-industries/zed) (`gpui` 0.3 + `gpui_platform` from crates.io), with a per-platform backend: Metal on macOS, Vulkan over Wayland/X11 on Linux. The server is a child of the window, so closing the window kills the server.
 
 ## Why this shape
 

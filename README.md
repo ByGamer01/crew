@@ -164,6 +164,8 @@ cargo build --release --manifest-path desktop/Cargo.toml
 crew desktop           # or: npm run desktop
 ```
 
+It builds on Linux (Vulkan + Wayland/X11) and on macOS (Metal) alike — GPUI picks the backend per platform. On a Mac you need Xcode (the Metal shader toolchain) and Rust 1.100 (`rustup` follows `desktop/rust-toolchain.toml`); on Linux the usual Vulkan/mesa stack. The `wayland`/`x11` cargo features are inert on macOS, and vice versa.
+
 ## Configuration
 
 `crew.json` in the project root:
