@@ -531,9 +531,30 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
 
 // ── the app ────────────────────────────────────────────────────────────────
 
+/// Where the settings sheet is: the list on its left, the pane on its right.
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Section {
+    General,
+    Providers,
+    Projects,
+    About,
+}
+
+impl Section {
+    const ALL: [Section; 4] = [Section::General, Section::Providers, Section::Projects, Section::About];
+
+    fn label(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Providers => "Providers",
+            Section::Projects => "Projects",
+            Section::About => "About",
+        }
+    }
+}
+
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
-    Ais,
     Board,
     Report,
     Changes,
@@ -549,6 +570,9 @@ struct AppUi {
     state: State,
     selected: Option<String>,
     tab: Tab,
+    /// The settings sheet, when it is open, and which section it shows.
+    settings: Option<Section>,
+    settings_focus: FocusHandle,
     goal: String,
     turns: usize,
     /// The mode a run started from the composer will begin in.
@@ -566,8 +590,6 @@ struct AppUi {
     settled_open: bool,
     /// Timeline: show the peer-to-peer traffic instead of folding it.
     thread_open: bool,
-    /// The first state decides where to open: sign-in if a CLI needs it.
-    tab_chosen: bool,
     /// macOS can restore a stale frame; the first render forces ours once.
     sized: bool,
     dirty: Arc<AtomicBool>,
@@ -585,6 +607,8 @@ impl AppUi {
             },
             selected: None,
             tab: Tab::Board,
+            settings: None,
+            settings_focus: cx.focus_handle(),
             goal: String::new(),
             turns: 1,
             starts_planning: false,
@@ -597,7 +621,6 @@ impl AppUi {
             code_focus: cx.focus_handle(),
             settled_open: false,
             thread_open: false,
-            tab_chosen: false,
             sized: false,
             dirty: Arc::new(AtomicBool::new(true)),
         }
@@ -980,6 +1003,10 @@ impl AppUi {
     /// a "Settled N" row at the foot and the icon row.
     fn sidebar(&self, cx: &Context<Self>, _window: &Window) -> impl IntoElement {
         let st = &self.state;
+        let needs_signin = st
+            .providers
+            .iter()
+            .any(|p| p.installed && p.can_sign_in && p.signed_in != Some(true));
         let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
         let repo_name = std::path::Path::new(&st.repo)
             .file_name()
@@ -1192,7 +1219,27 @@ impl AppUi {
                     .flex_shrink_0()
                     .border_t_1()
                     .border_color(BORDER)
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("⚙"))
+                    .child(
+                        div()
+                            .id("open-settings")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, window, cx| {
+                                ui.settings = Some(Section::General);
+                                window.focus(&ui.settings_focus.clone(), cx);
+                                cx.notify();
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_1()
+                            .rounded_md()
+                            .text_size(px(13.))
+                            .text_color(if needs_signin { WARNING } else { MUTED })
+                            .hover(|el| el.bg(RAISED).text_color(TEXT))
+                            .child("⚙")
+                            .when(needs_signin, |el| {
+                                el.child(div().size(px(4.)).rounded_full().bg(WARNING))
+                            }),
+                    )
                     .child(div().text_size(px(13.)).text_color(MUTED).child("⌘"))
                     .child(div().text_size(px(13.)).text_color(MUTED).child("◷"))
                     .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
@@ -1563,6 +1610,265 @@ impl AppUi {
         div().flex().flex_col().children(cards)
     }
 
+
+    /// T3's settings: a sheet over the window, a list on the left, one section
+    /// on the right. The sign-in lives here, under Providers, not in a tab.
+    fn settings_sheet(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
+        let section = self.settings.unwrap_or(Section::General);
+        let focus = self.settings_focus.clone();
+
+        let nav: Vec<gpui::AnyElement> = Section::ALL
+            .iter()
+            .map(|entry| {
+                let this = *entry;
+                let on = this == section;
+                div()
+                    .id(SharedString::from(format!("section-{:?}", this)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.settings = Some(this);
+                        cx.notify();
+                    }))
+                    .mx_1()
+                    .px_2()
+                    .py_2()
+                    .rounded_md()
+                    .text_size(px(12.5))
+                    .text_color(if on { TEXT } else { MUTED })
+                    .when(on, |el| el.bg(SELECTED))
+                    .hover(|el| el.bg(RAISED))
+                    .child(this.label())
+                    .into_any_element()
+            })
+            .collect();
+
+        let body = match section {
+            Section::General => self.settings_general(cx).into_any_element(),
+            Section::Providers => self.ais(cx, window).into_any_element(),
+            Section::Projects => self.settings_projects().into_any_element(),
+            Section::About => settings_about().into_any_element(),
+        };
+
+        div()
+            .id("settings-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000, 0.55))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|ui, _: &gpui::MouseDownEvent, _, cx| {
+                    ui.settings = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("settings")
+                    .w(px(880.))
+                    .h(px(640.))
+                    .flex()
+                    .flex_row()
+                    .bg(CANVAS)
+                    .border_1()
+                    .border_color(BORDER2)
+                    .rounded_xl()
+                    .overflow_hidden()
+                    .track_focus(&focus)
+                    .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
+                        if ev.keystroke.key == "escape" {
+                            ui.settings = None;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        |_: &gpui::MouseDownEvent, _, cx| cx.stop_propagation(),
+                    )
+                    // the list on the left, under the wordmark
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(216.))
+                            .flex_shrink_0()
+                            .py_3()
+                            .bg(SIDEBAR_BG)
+                            .border_r_1()
+                            .border_color(BORDER)
+                            .child(
+                                div()
+                                    .px_3()
+                                    .pb_3()
+                                    .text_size(px(13.))
+                                    .text_color(TEXT)
+                                    .child("Settings"),
+                            )
+                            .children(nav),
+                    )
+                    // one section on the right
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .h(px(52.))
+                                    .px_5()
+                                    .flex_shrink_0()
+                                    .border_b_1()
+                                    .border_color(BORDER)
+                                    .child(div().text_size(px(12.5)).text_color(MUTED).child("Settings"))
+                                    .child(div().text_size(px(12.5)).text_color(rgba(0xffffff, 0.25)).child("/"))
+                                    .child(div().text_size(px(13.)).text_color(TEXT).child(section.label()))
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .id("close-settings")
+                                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                                ui.settings = None;
+                                                cx.notify();
+                                            }))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_size(px(13.))
+                                            .text_color(MUTED)
+                                            .hover(|el| el.bg(RAISED).text_color(TEXT))
+                                            .child("✕"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-body")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .px_5()
+                                    .py_4()
+                                    .child(body),
+                            ),
+                    ),
+            )
+    }
+
+    fn settings_general(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let folded = !self.settled_open;
+        let quiet = !self.thread_open;
+        let toggle = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .w(px(34.))
+                .h(px(20.))
+                .p(px(2.))
+                .rounded_full()
+                .bg(if on { ACCENT } else { rgba(0xffffff, 0.16) })
+                .flex()
+                .items_center()
+                .when(on, |el| el.justify_end())
+                .child(div().size(px(16.)).rounded_full().bg(WHITE))
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(settings_heading("Sidebar"))
+            .child(settings_row(
+                "Fold settled runs",
+                "Keep the six most recent in the list and put the rest behind Settled, as T3 does.",
+                div()
+                    .id("set-fold")
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.settled_open = !ui.settled_open;
+                        cx.notify();
+                    }))
+                    .child(toggle("fold", folded)),
+            ))
+            .child(settings_heading("Conversation"))
+            .child(settings_row(
+                "Quiet crew traffic",
+                "Peer-to-peer messages fold into the Thinking line. Off shows every message inline.",
+                div()
+                    .id("set-quiet")
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.thread_open = !ui.thread_open;
+                        cx.notify();
+                    }))
+                    .child(toggle("quiet", quiet)),
+            ))
+            .child(
+                div()
+                    .id("restore")
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.settled_open = false;
+                        ui.thread_open = false;
+                        cx.notify();
+                    }))
+                    .self_start()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(BORDER2)
+                    .text_size(px(11.5))
+                    .text_color(MUTED)
+                    .hover(|el| el.bg(RAISED).text_color(TEXT))
+                    .child("Restore defaults"),
+            )
+    }
+
+    fn settings_projects(&self) -> impl IntoElement {
+        let st = &self.state;
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            settings_heading("Project").into_any_element(),
+            div()
+                .font_family("monospace")
+                .text_size(px(12.))
+                .text_color(MUTED)
+                .child(st.repo.clone())
+                .into_any_element(),
+            settings_heading("Members").into_any_element(),
+        ];
+        if st.members_cfg.is_empty() {
+            rows.push(
+                div()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("no crew.json here yet: crew init writes one from the CLIs installed")
+                    .into_any_element(),
+            );
+        }
+        for member in &st.members_cfg {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_1()
+                    .child(div().text_size(px(12.5)).text_color(TEXT).child(member.name.clone()))
+                    .child(div().text_size(px(11.5)).text_color(MUTED).child(member.provider.clone()))
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .mt_2()
+                .text_size(px(11.))
+                .text_color(rgba(0xffffff, 0.35))
+                .child("crew.json in the project root is the source of truth; the app only reads it.")
+                .into_any_element(),
+        );
+        div().flex().flex_col().children(rows)
+    }
+
     /// T3's second pane: the questions that need a human, then the surface tabs.
     fn right_panel(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = self.state.clone();
@@ -1686,19 +1992,8 @@ impl AppUi {
         }
 
         // Surface tabs: board first, like T3's pane lists its surfaces.
-        let waiting = st
-            .providers
-            .iter()
-            .filter(|p| p.installed && p.can_sign_in && p.signed_in != Some(true))
-            .count();
-        let ais_label = if waiting > 0 {
-            format!("Your AIs ({waiting})")
-        } else {
-            "Your AIs".to_string()
-        };
         let tabs = [
             (Tab::Board, format!("Board ({})", run.tasks.len())),
-            (Tab::Ais, ais_label),
             (Tab::Report, "Report".to_string()),
             (Tab::Changes, "Changes".to_string()),
         ];
@@ -1730,7 +2025,6 @@ impl AppUi {
             }));
 
         let content = match self.tab {
-            Tab::Ais => self.ais(cx, window).into_any_element(),
             Tab::Board => self.board().into_any_element(),
             Tab::Report => markdown(&st.report).into_any_element(),
             Tab::Changes => changes(&st),
@@ -2073,6 +2367,62 @@ impl AppUi {
     }
 }
 
+
+fn settings_heading(title: &str) -> impl IntoElement {
+    div().text_size(px(12.)).text_color(TEXT).child(title.to_string())
+}
+
+fn settings_row(title: &str, detail: &str, control: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .px_3()
+        .py_3()
+        .bg(SURFACE)
+        .border_1()
+        .border_color(BORDER)
+        .rounded_xl()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(12.5)).text_color(TEXT).child(title.to_string()))
+                .child(div().text_size(px(11.)).text_color(MUTED).child(detail.to_string())),
+        )
+        .child(control)
+}
+
+fn settings_about() -> impl IntoElement {
+    let version = env!("CARGO_PKG_VERSION");
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(settings_heading("crew"))
+        .child(
+            div()
+                .text_size(px(12.)
+                )
+                .text_color(MUTED)
+                .child(format!("version {version} · MIT")),
+        )
+        .child(settings_row(
+            "No credentials",
+            "Each CLI keeps its own session; crew asks it who it is and forwards the code you paste. Nothing is stored here.",
+            div().text_size(px(11.)).text_color(rgba(0xffffff, 0.35)).child("by design"),
+        ))
+        .child(
+            div()
+                .text_size(px(11.5))
+                .text_color(MUTED)
+                .child("github.com/ByGamer01/crew"),
+        )
+}
+
 impl Render for AppUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // AppKit may restore an old frame and hand us a sliver of a window.
@@ -2085,22 +2435,11 @@ impl Render for AppUi {
                 window.resize(size(px(1280.), px(832.)));
             }
         }
-        // Open where the work is: a CLI that is not signed in comes first.
-        if !self.tab_chosen && !self.state.providers.is_empty() {
-            self.tab_chosen = true;
-            if self
-                .state
-                .providers
-                .iter()
-                .any(|p| p.installed && p.can_sign_in && p.signed_in != Some(true))
-            {
-                self.tab = Tab::Ais;
-            }
-        }
         let sidebar = self.sidebar(cx, window);
         let header = self.header(cx);
         let composer = self.composer(cx, window);
         let right = self.right_panel(cx, window);
+        let sheet = self.settings.map(|_| self.settings_sheet(cx, window));
         let run = self.state.run.clone();
         let has_run = run.is_some();
 
@@ -2192,6 +2531,7 @@ impl Render for AppUi {
 
         div()
             .id("root")
+            .relative()
             .flex()
             .flex_row()
             .size_full()
@@ -2213,6 +2553,7 @@ impl Render for AppUi {
                     .child(body),
             )
             .when(has_run, |el| el.child(right))
+            .when_some(sheet, |el, sheet| el.child(sheet))
             .with_animation(
                 "boot",
                 Animation::new(Duration::from_millis(240)).with_easing(ease_out),
