@@ -31,7 +31,7 @@ Citations: `src/providers.ts:70`, `src/providers.ts:548`, `src/auth.ts:72`
 ## Connected to
 
 - **owned-by:** a [member](../board/member.md) config names one by `id`.
-- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:93`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:93`).
+- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:93`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:94`).
 - **looks-like-but-is-not:** OpenRouter is not a CLI: its entry is Claude Code with a different endpoint.
 
 ## If you change this

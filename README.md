@@ -184,7 +184,7 @@ Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an ag
 
 `flow` is `peers` (the default), `lead` or `relay`; `lead` defaults to the first member. `--lead` and `--relay` on `crew up`, and the flow button in the window, override it per run.
 
-`check` is a command crew runs itself after every round in which tasks were closed. Agents with the default permission cannot run commands, so this is how the tests get run: a failure reopens the task for whoever closed it, with the last 40 lines of output, and whoever wrote the task hears the result either way.
+`check` is a command crew runs itself after every round in which tasks were closed. Agents with the default permission cannot run commands, so this is how the tests get run: a failure reopens the task for whoever closed it, with the last 40 lines of output, and whoever wrote the task hears the result either way. `crew init` fills it in when the project makes it plain (`npm test`, `cargo test`, `go test ./...`, `pytest`).
 
 | Provider | CLI | Notes |
 |---|---|---|

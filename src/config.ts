@@ -88,7 +88,8 @@ function cleanEnv(env: unknown, member: string): Record<string, string> | undefi
   return Object.keys(clean).length > 0 ? clean : undefined;
 }
 
-const RESERVED = ['human', 'all', 'you'];
+// Mail addresses crew itself uses: you, everyone, and the project's check.
+const RESERVED = ['human', 'all', 'you', 'check'];
 
 export function loadConfig(repo: string): Config {
   const path = join(repo, 'crew.json');
@@ -106,12 +107,15 @@ export function loadConfig(repo: string): Config {
   }
   const seen = new Set<string>();
   for (const member of raw.members) {
-    // Names become branch names and mail addresses; "human", "all" and "you" are taken.
+    // Names become branch names and mail addresses; the RESERVED ones are taken.
     if (!/^[a-z0-9_-]+$/.test(member.name ?? '') || seen.has(member.name) || RESERVED.includes(member.name)) {
-      throw new Error(`member name "${member.name}" must be unique, not human/all/you, and use only a-z 0-9 _ -`);
+      throw new Error(`member name "${member.name}" must be unique, not ${RESERVED.join('/')}, and use only a-z 0-9 _ -`);
     }
     seen.add(member.name);
     member.env = cleanEnv(member.env, member.name);
+  }
+  if (raw.check !== undefined && (typeof raw.check !== 'string' || !raw.check.trim())) {
+    throw new Error('crew.json "check" must be a command, e.g. "npm test".');
   }
   const config: Config = { members: raw.members, worktrees: raw.worktrees, check: raw.check, limits: raw.limits, flow: raw.flow, lead: raw.lead };
   resolveFlow(config);
@@ -129,4 +133,23 @@ export function addMember(repo: string, provider: string): string {
   members.push({ name, provider });
   writeFileSync(path, JSON.stringify({ ...raw, members }, null, 2) + '\n');
   return name;
+}
+
+/** The project's own test command, when its files make it plain; `crew init` drafts `check` from it. */
+export function guessCheck(repo: string): string | undefined {
+  const read = (file: string) => (existsSync(join(repo, file)) ? readFileSync(join(repo, file), 'utf8') : null);
+  const pkg = read('package.json');
+  if (pkg) {
+    try {
+      const test = (JSON.parse(pkg) as { scripts?: Record<string, string> }).scripts?.test;
+      // npm init writes a test script that only fails.
+      if (test && !test.includes('no test specified')) return 'npm test';
+    } catch {
+      // A broken package.json is not ours to report.
+    }
+  }
+  if (read('Cargo.toml') !== null) return 'cargo test';
+  if (read('go.mod') !== null) return 'go test ./...';
+  if (read('pytest.ini') !== null || read('pyproject.toml')?.includes('[tool.pytest')) return 'pytest';
+  return undefined;
 }

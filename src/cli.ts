@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
 import { allProviders, describeUsage, getProvider, installed, which } from './providers.ts';
 import { authStatus, authStatuses, signOut, type ProviderAuth } from './auth.ts';
-import { loadConfig, resolveFlow, type Config } from './config.ts';
+import { guessCheck, loadConfig, resolveFlow, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
@@ -102,14 +102,16 @@ async function cmdInit(force: boolean) {
     process.exit(1);
   }
   const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
+  const check = guessCheck(repo);
   const config: Config = {
     members,
+    ...(check ? { check } : {}),
     limits: { maxTurns: 4, timeoutSeconds: 900, maxUsd: 5 },
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
 
   ensureCrewIgnored(repo);
-  ok(`crew.json written with ${members.map((m) => m.name).join(', ')}`);
+  ok(`crew.json written with ${members.map((m) => m.name).join(', ')}${check ? `; crew runs \`${check}\` after closed tasks` : ''}`);
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
 
