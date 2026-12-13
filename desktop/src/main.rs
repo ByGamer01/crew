@@ -143,6 +143,7 @@ struct RunDetail {
     id: String,
     goal: String,
     status: String,
+    mode: String,
     ended_at: String,
     members: Vec<(String, i64)>,
     tasks: Vec<Task>,
@@ -217,6 +218,7 @@ fn parse_state(v: &Value) -> State {
             id: text(&run, "id"),
             goal: text(&run, "goal"),
             status: text(&run, "status"),
+            mode: text(&run, "mode"),
             ended_at: text(&run, "ended_at"),
             ..RunDetail::default()
         };
@@ -470,6 +472,8 @@ struct AppUi {
     tab: Tab,
     goal: String,
     turns: usize,
+    /// The mode a run started from the composer will begin in.
+    starts_planning: bool,
     replies: HashMap<i64, String>,
     reply_focus: HashMap<i64, FocusHandle>,
     composer_focus: FocusHandle,
@@ -490,6 +494,7 @@ impl AppUi {
             tab: Tab::Mail,
             goal: String::new(),
             turns: 1,
+            starts_planning: false,
             replies: HashMap::new(),
             reply_focus: HashMap::new(),
             composer_focus: cx.focus_handle(),
@@ -505,7 +510,8 @@ impl AppUi {
         }
         self.goal.clear();
         self.state.active = true; // optimistic: the button flips immediately
-        let body = json!({ "goal": goal, "maxTurns": ROUNDS[self.turns] }).to_string();
+        let mode = if self.starts_planning { "plan" } else { "work" };
+        let body = json!({ "goal": goal, "maxTurns": ROUNDS[self.turns], "mode": mode }).to_string();
         let port = self.port;
         let dirty = self.dirty.clone();
         cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -515,6 +521,26 @@ impl AppUi {
             dirty.store(true, Ordering::Relaxed);
         })
         .detach();
+        cx.notify();
+    }
+
+    /// POST a mode switch: the same run keeps its peer conversations and the
+    /// next round picks the new mode up.
+    fn post_mode(&mut self, next: &'static str, run: Option<String>, cx: &mut Context<Self>) {
+        let payload = json!({ "mode": next, "run": run }).to_string();
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", "/api/mode", Some(&payload)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
+        // Optimistic: the chip flips immediately, the poller confirms it.
+        if let Some(run) = self.state.run.as_mut() {
+            run.mode = next.to_string();
+        }
         cx.notify();
     }
 
@@ -609,8 +635,8 @@ impl AppUi {
 
     // ── render pieces ──────────────────────────────────────────────────────
 
-    fn top_bar(&self) -> impl IntoElement {
-        let st = &self.state;
+    fn top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = self.state.clone();
         let (label, color) = if st.offline {
             ("offline".to_string(), ERROR)
         } else if st.active {
@@ -688,6 +714,39 @@ impl AppUi {
                         |el, ended| el.child(format!("· {ended}")),
                     ),
             )
+            // The run's mode: click to switch it live, same peer conversations.
+            .when_some(st.run.clone(), |el, run| {
+                let planning = run.mode == "plan";
+                let next: &'static str = if planning { "work" } else { "plan" };
+                let run_id = run.id.clone();
+                el.child(
+                    div()
+                        .id("mode-chip")
+                        .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                            ui.post_mode(next, Some(run_id.clone()), cx);
+                        }))
+                        .flex()
+                        .items_center()
+                        .px_2()
+                        .py_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if planning {
+                            hex_rgb(0x22304d)
+                        } else {
+                            BORDER2
+                        })
+                        .text_size(px(11.))
+                        .font_family("monospace")
+                        .text_color(if planning { ACCENT_SOFT } else { MUTED })
+                        .hover(|el| el.bg(RAISED))
+                        .child(format!(
+                            "mode: {} ⇄ {}",
+                            run.mode,
+                            next
+                        )),
+                )
+            })
     }
 
     fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -1333,6 +1392,46 @@ impl AppUi {
             .border_t_1()
             .border_color(BORDER)
             .child(input)
+            // First phase of the run: plan (propose and debate) or work (claim and execute).
+            .child(
+                div()
+                    .id("start-mode")
+                    .flex()
+                    .border_1()
+                    .border_color(BORDER2)
+                    .rounded_md()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("mode-seg-plan")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                ui.starts_planning = true;
+                                cx.notify();
+                            }))
+                            .px_3()
+                            .py_2()
+                            .text_size(px(12.))
+                            .font_family("monospace")
+                            .bg(if self.starts_planning { RAISED } else { CANVAS })
+                            .text_color(if self.starts_planning { TEXT } else { MUTED })
+                            .child("Plan"),
+                    )
+                    .child(
+                        div()
+                            .id("mode-seg-work")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                ui.starts_planning = false;
+                                cx.notify();
+                            }))
+                            .px_3()
+                            .py_2()
+                            .text_size(px(12.))
+                            .font_family("monospace")
+                            .bg(if self.starts_planning { CANVAS } else { RAISED })
+                            .text_color(if self.starts_planning { MUTED } else { TEXT })
+                            .child("Work"),
+                    ),
+            )
             .child(
                 div()
                     .id("rounds")
@@ -1374,6 +1473,7 @@ impl Render for AppUi {
         let sidebar = self.sidebar(cx);
         let right = self.right_panel(cx, window);
         let composer = self.composer(cx, window);
+        let top = self.top_bar(cx);
         div()
             .id("root")
             .flex()
@@ -1381,7 +1481,7 @@ impl Render for AppUi {
             .size_full()
             .bg(CANVAS)
             .text_color(TEXT)
-            .child(self.top_bar())
+            .child(top)
             .child(
                 div()
                     .id("main")
