@@ -43,6 +43,9 @@ const CANVAS: gpui::Rgba = hex_rgb(0x000000);
 const SURFACE: gpui::Rgba = hex_rgb(0x0a0a0a);
 const RAISED: gpui::Rgba = hex_rgb(0x121316);
 const INPUT: gpui::Rgba = hex_rgb(0x16171b);
+const SIDEBAR_BG: gpui::Rgba = hex_rgb(0x0b0b0b);
+const SELECTED: gpui::Rgba = hex_rgb(0x1c1d20);
+const BUBBLE: gpui::Rgba = hex_rgb(0x17181b);
 const BORDER: gpui::Rgba = rgba(0xffffff, 0.08);
 const BORDER2: gpui::Rgba = rgba(0xffffff, 0.14);
 const TEXT: gpui::Rgba = hex_rgb(0xf5f5f5);
@@ -91,7 +94,9 @@ struct MemberCfg {
 #[derive(Clone, Default)]
 struct RunBrief {
     id: String,
+    goal: String,
     status: String,
+    started_at: String,
 }
 
 #[derive(Clone, Default)]
@@ -217,7 +222,9 @@ fn parse_state(v: &Value) -> State {
         .iter()
         .map(|r| RunBrief {
             id: text(r, "id"),
+            goal: text(r, "goal"),
             status: text(r, "status"),
+            started_at: text(r, "started_at"),
         })
         .collect();
     st.active = matches!(field(v, "active"), Value::Object(_));
@@ -486,6 +493,9 @@ struct AppUi {
     replies: HashMap<i64, String>,
     reply_focus: HashMap<i64, FocusHandle>,
     composer_focus: FocusHandle,
+    /// Sidebar search: filters the run list by goal or id.
+    search: String,
+    search_focus: FocusHandle,
     dirty: Arc<AtomicBool>,
 }
 
@@ -507,6 +517,8 @@ impl AppUi {
             replies: HashMap::new(),
             reply_focus: HashMap::new(),
             composer_focus: cx.focus_handle(),
+            search: String::new(),
+            search_focus: cx.focus_handle(),
             dirty: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -574,6 +586,47 @@ impl AppUi {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The sidebar search: same text editing as the composer, no submit.
+    fn handle_search(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = ev.keystroke.clone();
+        if ks.modifiers.control || ks.modifiers.platform {
+            if ks.key == "v" {
+                if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    self.search.push_str(&pasted);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if ks.modifiers.alt {
+            return;
+        }
+        if ks.key == "escape" {
+            self.search.clear();
+            cx.notify();
+            return;
+        }
+        if ks.key == "backspace" {
+            self.search.pop();
+            cx.notify();
+            return;
+        }
+        if ks.key == "enter" {
+            return;
+        }
+        let ch = ks.key_char.clone().or_else(|| {
+            ks.key
+                .chars()
+                .next()
+                .filter(|_| ks.key.chars().count() == 1)
+                .map(|c| c.to_string())
+        });
+        if let Some(ch) = ch {
+            self.search.push_str(&ch);
+            cx.notify();
+        }
     }
 
     fn handle_typing(&mut self, ev: &KeyDownEvent, field: Option<i64>, cx: &mut Context<Self>) {
@@ -673,23 +726,48 @@ impl AppUi {
             (_, Some(cost)) => Some(format!("${:.2}", cost)),
             (calls, None) => Some(format!("{} call(s)", calls)),
         }).flatten();
+        let repo_name = std::path::Path::new(&st.repo)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| st.repo.clone());
+        let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
+
         div()
             .id("top")
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .px_4()
             .py_3()
             .bg(CANVAS)
             .border_b_1()
             .border_color(BORDER)
+            // breadcrumb: a small tile, the repo, a slash, the goal
+            .child(
+                div()
+                    .size_4()
+                    .rounded_sm()
+                    .bg(RAISED)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(8.5))
+                    .text_color(MUTED)
+                    .child(repo_initials),
+            )
+            .child(div().text_size(px(12.5)).text_color(MUTED).child(repo_name))
+            .child(div().text_size(px(12.5)).text_color(rgba(0xffffff, 0.25)).child("/"))
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(14.))
+                    .min_w_0()
+                    .text_size(px(13.))
                     .text_color(if st.run.is_some() { TEXT } else { MUTED })
                     .child(goal),
             )
+            .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+            .child(div().text_size(px(13.)).text_color(MUTED).child("⧉"))
+            .child(div().text_size(px(13.)).text_color(MUTED).child("◫"))
             .child(
                 div()
                     .id("status")
@@ -758,189 +836,215 @@ impl AppUi {
             })
     }
 
-    fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// T3's sidebar shape: titlebar, search, Working/Settled groups, icon row.
+    fn sidebar(&self, cx: &Context<Self>, window: &Window) -> impl IntoElement {
         let st = &self.state;
         let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
+        let repo_name = std::path::Path::new(&st.repo)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| st.repo.clone());
+        let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
 
-        let mut runs_list: Vec<gpui::AnyElement> = vec![div()
-            .text_size(px(11.))
-            .text_color(MUTED)
-            .mb_1()
-            .child("Runs")
-            .into_any_element()];
-        if st.runs.is_empty() {
-            runs_list.push(
+        let query = self.search.trim().to_lowercase();
+        let keep = |r: &&RunBrief| {
+            query.is_empty() || r.goal.to_lowercase().contains(&query) || r.id.to_lowercase().contains(&query)
+        };
+        let working: Vec<&RunBrief> = st.runs.iter().filter(|r| r.status == "running").filter(keep).collect();
+        let settled: Vec<&RunBrief> = st.runs.iter().filter(|r| r.status != "running").filter(keep).collect();
+
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (label, runs) in [("Working", working), ("Settled", settled)] {
+            if runs.is_empty() {
+                continue;
+            }
+            rows.push(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .child(div().text_size(px(11.)).text_color(MUTED).child(label))
+                    .child(div().text_size(px(11.)).text_color(MUTED).child(format!("{}", runs.len())))
+                    .child(div().text_size(px(11.)).text_color(MUTED).child("›"))
+                    .into_any_element(),
+            );
+            for run in runs {
+                let id = run.id.clone();
+                let on = Some(&run.id) == current.as_ref();
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("run-{}", run.id)))
+                        .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                            ui.selected = Some(id.clone());
+                            ui.dirty.store(true, Ordering::Relaxed);
+                            cx.notify();
+                        }))
+                        .mx_1()
+                        .px_2()
+                        .py_2()
+                        .mb_1()
+                        .rounded_lg()
+                        .bg(if on { SELECTED } else { CLEAR })
+                        .hover(|el| el.bg(RAISED))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .size_4()
+                                        .rounded_sm()
+                                        .bg(if on { ACCENT } else { RAISED })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(8.5))
+                                        .text_color(WHITE)
+                                        .child(repo_initials.clone()),
+                                )
+                                .child(div().text_size(px(11.5)).text_color(MUTED).child(repo_name.clone()))
+                                .child(div().flex_1())
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(MUTED)
+                                        .child(relative_time(&run.started_at)),
+                                ),
+                        )
+                        .child(div().text_size(px(13.)).text_color(TEXT).child(run.goal.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_size(px(11.)).text_color(MUTED).child("▭ this Mac"))
+                                .child(div().flex_1())
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(if run.status == "running" { ACCENT_SOFT } else { MUTED })
+                                        .child("✳"),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .px_3()
+                    .py_2()
                     .text_size(px(12.))
                     .text_color(MUTED)
-                    .child("no runs yet")
-                    .into_any_element(),
-            );
-        }
-        for run in &st.runs {
-            let id = run.id.clone();
-            let on = Some(&run.id) == current.as_ref();
-            let is_active = st.active && Some(&run.id) == st.run.as_ref().map(|r| &r.id);
-            let dot = if is_active {
-                WARNING
-            } else if run.status == "done" {
-                GOOD
-            } else {
-                MUTED
-            };
-            runs_list.push(
-                div()
-                    .id(SharedString::from(format!("run-{}", run.id)))
-                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
-                        ui.selected = Some(id.clone());
-                        ui.dirty.store(true, Ordering::Relaxed);
-                        cx.notify();
-                    }))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(if on { RAISED } else { CLEAR })
-                    .hover(|el| el.bg(RAISED))
-                    .child(div().size_2().rounded_full().bg(dot))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.5))
-                            .font_family("monospace")
-                            .text_color(if on { TEXT } else { MUTED })
-                            .child(short_run_id(&run.id)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(MUTED)
-                            .child(run.status.clone()),
-                    )
+                    .child(if self.search.is_empty() { "no runs yet" } else { "nothing matches" })
                     .into_any_element(),
             );
         }
 
-        let mut crew_list: Vec<gpui::AnyElement> = vec![div()
-            .text_size(px(11.))
-            .text_color(MUTED)
-            .mt_3()
-            .mb_1()
-            .child("Crew")
-            .into_any_element()];
-        let turns: HashMap<&str, i64> = st
-            .run
-            .as_ref()
-            .map(|r| r.members.iter().map(|(n, t)| (n.as_str(), *t)).collect())
-            .unwrap_or_default();
-        for m in &st.members_cfg {
-            let color = member_color(&m.name);
-            crew_list.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size_5()
-                            .rounded_sm()
-                            .bg(color)
-                            .text_size(px(9.))
-                            .text_color(WHITE)
-                            .child(m.name.chars().take(2).collect::<String>()),
-                    )
-                    .child(div().text_size(px(12.5)).child(m.name.clone()))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(MUTED)
-                            .child(m.provider.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_right()
-                            .text_size(px(10.5))
-                            .text_color(MUTED)
-                            .child(match turns.get(m.name.as_str()) {
-                                Some(t) => format!("{} turns", t),
-                                None => String::new(),
-                            }),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if st.members_cfg.is_empty() {
-            crew_list.push(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(MUTED)
-                    .child("no members — run crew init")
-                    .into_any_element(),
-            );
-        }
+        let search_focus = self.search_focus.clone();
+        let search_focused = self.search_focus.is_focused(window);
+        let search_text = if self.search.is_empty() && !search_focused {
+            "Search".to_string()
+        } else {
+            self.search.clone()
+        };
+        let search_color = if self.search.is_empty() && !search_focused { MUTED } else { TEXT };
 
         div()
             .id("sidebar")
             .flex()
             .flex_col()
-            .w(px(240.))
-            .py_3()
-            .px_2()
-            .bg(CANVAS)
+            .w(px(250.))
+            .bg(SIDEBAR_BG)
             .border_r_1()
             .border_color(BORDER)
             .child(
                 div()
                     .flex()
-                    .items_baseline()
-                    .mb_2()
-                    .child(
-                        // "crew" as one word: the blue w sits flush against "cre"
-                        div()
-                            .font_family("monospace")
-                            .text_size(px(16.))
-                            .child("cre"),
-                    )
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pt_3()
+                    .pb_2()
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+                    .child(div().font_family("monospace").text_size(px(13.)).child("cre"))
                     .child(
                         div()
                             .font_family("monospace")
-                            .text_size(px(16.))
-                            .text_color(ACCENT)
+                            .text_size(px(13.))
+                            .text_color(ACCENT_SOFT)
                             .child("w"),
                     )
+                    .child(div().flex_1())
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("←"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("→")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pb_2()
                     .child(
                         div()
-                            .ml_2()
-                            .text_size(px(11.))
-                            .text_color(MUTED)
-                            .child("no captain"),
-                    ),
+                            .id("search")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_lg()
+                            .bg(if search_focused { INPUT } else { RAISED })
+                            .track_focus(&search_focus)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
+                                    window.focus(&search_focus, cx);
+                                }),
+                            )
+                            .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| ui.handle_search(ev, cx)))
+                            .child(div().text_size(px(12.)).text_color(MUTED).child("⌕"))
+                            .child(div().text_size(px(12.5)).text_color(search_color).child(search_text)),
+                    )
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⧉"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("✎")),
             )
-            .children(runs_list)
-            .children(crew_list)
+            .child(div().id("run-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
             .child(
-                // flexible spacer, then the repo path pinned to the bottom
                 div()
-                    .flex_1()
-                    .min_h_0()
-                    .when_some(
-                        (!st.repo.is_empty()).then_some(()),
-                        |el, _| el.child(
-                            div()
-                                .mt_auto()
-                                .text_size(px(10.))
-                                .font_family("monospace")
-                                .text_color(MUTED)
-                                .child(st.repo.clone()),
-                        ),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(BORDER)
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⚙"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⌘"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("◷"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .size_6()
+                            .rounded_full()
+                            .bg(ACCENT)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.))
+                            .text_color(WHITE)
+                            .child("c"),
                     ),
             )
     }
@@ -1270,64 +1374,96 @@ impl AppUi {
             )
     }
 
+    /// T3's timeline: plain tool rows for the peers, bubbles for the human.
     fn mailbox(&self, run: &RunDetail) -> impl IntoElement {
-        if run.messages.is_empty() {
-            return div()
-                .py_2()
-                .text_size(px(12.))
-                .text_color(MUTED)
-                .child("the mailbox is empty");
-        }
+        let round = run.turns.iter().map(|t| t.n).max().unwrap_or(0);
         let mut items: Vec<gpui::AnyElement> = Vec::new();
+
+        if round > 0 {
+            items.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_2()
+                    .child(div().flex_1().h(px(1.)).bg(BORDER))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(MUTED)
+                            .child(format!("Round {round}")),
+                    )
+                    .child(div().flex_1().h(px(1.)).bg(BORDER))
+                    .into_any_element(),
+            );
+        }
+
+        if run.messages.is_empty() {
+            items.push(
+                div()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("the mailbox is empty")
+                    .into_any_element(),
+            );
+        }
+
         for m in run.messages.iter().rev() {
+            if m.from == "you" {
+                // The human's turn, on the right, in a bubble like T3's.
+                items.push(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .mb_3()
+                        .child(
+                            div()
+                                .max_w(px(430.))
+                                .px_3()
+                                .py_2()
+                                .bg(BUBBLE)
+                                .rounded_xl()
+                                .child(div().text_size(px(12.5)).text_color(TEXT).child(m.body.clone())),
+                        )
+                        .into_any_element(),
+                );
+                continue;
+            }
             let color = member_color(&m.from);
             items.push(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_3()
-                    .mb_2()
-                    .bg(SURFACE)
-                    .border_1()
-                    .border_color(BORDER)
-                    .rounded_xl()
+                    .items_start()
+                    .gap_2()
+                    .py_1()
+                    .child(div().text_size(px(11.)).text_color(color).child("ⓘ"))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size_2().rounded_sm().bg(color))
-                            .child(div().text_size(px(11.5)).text_color(color).child(m.from.clone()))
-                            .child(div().text_size(px(11.5)).text_color(MUTED).child("→"))
-                            .child(div().text_size(px(11.5)).child(m.to.clone()))
-                            .when_some(m.task_id, |el, id| {
-                                el.child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .font_family("monospace")
-                                        .text_color(ACCENT_SOFT)
-                                        .child(format!("#{id}")),
-                                )
-                            })
+                            .flex_col()
+                            .gap_1()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .text_right()
-                                    .text_size(px(10.))
-                                    .font_family("monospace")
-                                    .text_color(MUTED)
-                                    .child(m.time.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .child(m.body.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().text_size(px(11.5)).text_color(color).child(m.from.clone()))
+                                    .child(div().text_size(px(11.)).text_color(MUTED).child("→"))
+                                    .child(div().text_size(px(11.5)).text_color(MUTED).child(m.to.clone()))
+                                    .when_some(m.task_id, |el, id| {
+                                        el.child(div().text_size(px(10.5)).text_color(MUTED).child(format!("#{id}")))
+                                    })
+                                    .child(div().flex_1())
+                                    .child(div().text_size(px(10.5)).text_color(MUTED).child(m.time.clone())),
+                            )
+                            .child(div().text_size(px(12.5)).text_color(TEXT).child(m.body.clone())),
                     )
                     .into_any_element(),
             );
         }
+
         div().flex().flex_col().children(items)
     }
 
@@ -1343,7 +1479,7 @@ impl AppUi {
         let placeholder = if no_members {
             "add members to crew.json first (crew init)".to_string()
         } else {
-            "What should the crew do?".to_string()
+            "Ask anything — what should the crew do?".to_string()
         };
         // Placeholder hides while typing, like a real input.
         let (shown, shown_color) = if goal.is_empty() && !focused {
@@ -1367,12 +1503,7 @@ impl AppUi {
             .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
                 ui.handle_typing(ev, None, cx);
             }))
-            .px_3()
-            .py_2()
-            .bg(INPUT)
-            .border_1()
-            .border_color(if focused { FOCUS } else { BORDER2 })
-            .rounded_md()
+            .py_1()
             .cursor(gpui::CursorStyle::IBeam)
             .child(
                 div()
@@ -1394,99 +1525,105 @@ impl AppUi {
         div()
             .id("composer")
             .flex()
-            .items_center()
+            .flex_col()
             .gap_2()
             .mx_4()
             .my_3()
             .px_3()
-            .py_2()
+            .pt_2()
+            .pb_2()
             .bg(SURFACE)
             .border_1()
-            .border_color(BORDER)
+            .border_color(if focused { BORDER2 } else { BORDER })
             .rounded_xl()
             .child(input)
-            // First phase of the run: plan (propose and debate) or work (claim and execute).
             .child(
                 div()
-                    .id("start-mode")
                     .flex()
-                    .gap_1()
-                    .p_1()
-                    .bg(SURFACE)
-                    .border_1()
-                    .border_color(BORDER)
-                    .rounded_lg()
-                    .overflow_hidden()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⊕"))
+                    .child(div().flex_1())
+                    // First phase of the run: plan (propose and debate) or work (claim and execute).
                     .child(
                         div()
-                            .id("mode-seg-plan")
-                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.starts_planning = true;
-                                cx.notify();
-                            }))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .text_size(px(12.))
-                            .bg(if self.starts_planning { RAISED } else { CLEAR })
-                            .text_color(if self.starts_planning { TEXT } else { MUTED })
-                            .child("Plan"),
+                            .id("start-mode")
+                            .flex()
+                            .gap_1()
+                            .p_1()
+                            .bg(RAISED)
+                            .rounded_lg()
+                            .child(
+                                div()
+                                    .id("mode-seg-plan")
+                                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                        ui.starts_planning = true;
+                                        cx.notify();
+                                    }))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_size(px(11.5))
+                                    .bg(if self.starts_planning { SELECTED } else { CLEAR })
+                                    .text_color(if self.starts_planning { TEXT } else { MUTED })
+                                    .child("Plan"),
+                            )
+                            .child(
+                                div()
+                                    .id("mode-seg-work")
+                                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                        ui.starts_planning = false;
+                                        cx.notify();
+                                    }))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_size(px(11.5))
+                                    .bg(if self.starts_planning { CLEAR } else { SELECTED })
+                                    .text_color(if self.starts_planning { MUTED } else { TEXT })
+                                    .child("Work"),
+                            ),
                     )
                     .child(
                         div()
-                            .id("mode-seg-work")
+                            .id("rounds")
                             .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.starts_planning = false;
+                                ui.turns = (ui.turns + 1) % ROUNDS.len();
                                 cx.notify();
                             }))
-                            .px_3()
+                            .px_2()
                             .py_1()
+                            .text_size(px(11.5))
+                            .text_color(MUTED)
                             .rounded_md()
-                            .text_size(px(12.))
-                            .text_color(TEXT)
-                            .bg(if self.starts_planning { CLEAR } else { RAISED })
-                            .child("Work"),
+                            .hover(|el| el.bg(RAISED))
+                            .child(rounds_label),
+                    )
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("◍"))
+                    .child(
+                        div()
+                            .id("start")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                ui.post_start(cx);
+                            }))
+                            .size_8()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if busy { ERROR } else { ACCENT })
+                            .text_color(WHITE)
+                            .text_size(px(13.))
+                            .when(busy, |el| el.opacity(0.8))
+                            .child(if busy { "■".to_string() } else { "↑".to_string() }),
                     ),
-            )
-            .child(
-                div()
-                    .id("rounds")
-                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                        ui.turns = (ui.turns + 1) % ROUNDS.len();
-                        cx.notify();
-                    }))
-                    .px_3()
-                    .py_2()
-                    .text_size(px(12.))
-                    .font_family("monospace")
-                    .text_color(MUTED)
-                    .border_1()
-                    .border_color(BORDER2)
-                    .rounded_md()
-                    .hover(|el| el.bg(RAISED))
-                    .child(rounds_label),
-            )
-            .child(
-                div()
-                    .id("start")
-                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                        ui.post_start(cx);
-                    }))
-                    .px_4()
-                    .py_2()
-                    .text_size(px(13.))
-                    .bg(if busy { MUTED } else { ACCENT })
-                    .text_color(WHITE)
-                    .rounded_md()
-                    .when(busy, |el| el.opacity(0.5))
-                    .child(start_label),
             )
     }
 }
 
 impl Render for AppUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = self.sidebar(cx);
+        let sidebar = self.sidebar(cx, window);
         let right = self.right_panel(cx, window);
         let composer = self.composer(cx, window);
         let top = self.top_bar(cx);
@@ -1506,10 +1643,21 @@ impl Render for AppUi {
                     .flex_1()
                     .min_h_0()
                     .child(sidebar)
-                    .child(self.board())
+                    // The centre column is the work: board on top, composer under it,
+                    // the way T3 docks its composer inside the conversation.
+                    .child(
+                        div()
+                            .id("centre")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(self.board())
+                            .child(composer),
+                    )
                     .child(right),
             )
-            .child(composer)
     }
 }
 
@@ -1521,6 +1669,46 @@ impl Drop for AppUi {
 }
 
 // ── small render helpers ───────────────────────────────────────────────────
+
+/// "now", "15m", "2h", "1d": the run row's right-hand label, like T3's.
+fn relative_time(started_at: &str) -> String {
+    let Ok(when) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return String::new();
+    };
+    let now = when.as_secs() as i64;
+    // "2026-12-13T06:25:14.900Z"
+    let days = days_from_civil(
+        text_num(started_at, 0, 4),
+        text_num(started_at, 5, 2),
+        text_num(started_at, 8, 2),
+    );
+    let at = days * 86_400 + text_num(started_at, 11, 2) * 3600 + text_num(started_at, 14, 2) * 60;
+    let delta = (now - at).max(0);
+    if delta < 60 {
+        "now".to_string()
+    } else if delta < 3600 {
+        format!("{}m", delta / 60)
+    } else if delta < 86_400 {
+        format!("{}h", delta / 3600)
+    } else {
+        format!("{}d", delta / 86_400)
+    }
+}
+
+fn text_num(iso: &str, start: usize, len: usize) -> i64 {
+    iso.get(start..start + len).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0)
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
 
 fn short_run_id(id: &str) -> String {
     // "2026-12-13_05-02-11" → "12-13 05-02"
