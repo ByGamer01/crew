@@ -4,3 +4,4 @@ node_modules/
 *.log
 desktop/target/
 desktop/app/
+crew.json
