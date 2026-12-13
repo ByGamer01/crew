@@ -6,6 +6,7 @@
  *
  *   ```crew
  *   task add cover the 402 path with a test
+ *   task add for gemini: document the retry guard
  *   task claim 3
  *   task done 3: added the guard and one test in test/pay.test.ts
  *   msg bruno #3: the guard lives in src/pay.ts, reuse it
@@ -13,13 +14,15 @@
  *   done: took the retry guard, left the docs to someone else
  *   ```
  *
- * Nobody is special: every member can add, claim and close tasks and write to
- * anybody else. Everything outside the block is prose for the transcript.
+ * Every member can add, claim and close tasks, hand a task to a teammate and
+ * write to anybody else; the run's flow (peers, lead, relay) only changes what
+ * the prompt asks of each one. Everything outside the block is prose for the
+ * transcript.
  */
 
 export type Directive =
   | { kind: 'msg'; to: string; taskId: number | null; body: string }
-  | { kind: 'task-add'; title: string; unowned: boolean }
+  | { kind: 'task-add'; title: string; unowned: boolean; for: string | null }
   | { kind: 'task-claim'; id: number }
   | { kind: 'task-done'; id: number; result: string }
   | { kind: 'done'; summary: string };
@@ -30,6 +33,8 @@ const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
 // `task add: x` is yours; `task add unowned: x` leaves it on the board for
 // whoever wants it.
 const ADD = /^task\s+add\s*(?:\(?(unowned|open)\)?)?\s*:?\s+(.+)$/i;
+// `task add for gemini: x` hands the task to that teammate.
+const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
 const CLAIM = /^task\s+claim\s+#?(\d+)\s*$/i;
 const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\s*:\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
@@ -71,9 +76,16 @@ function parseBlock(body: string): Directive[] {
       continue;
     }
 
+    const addFor = ADD_FOR.exec(trimmed);
+    if (addFor) {
+      current = { kind: 'task-add', title: addFor[2].trim(), unowned: false, for: addFor[1].toLowerCase() };
+      out.push(current);
+      continue;
+    }
+
     const add = ADD.exec(trimmed);
     if (add) {
-      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]) };
+      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]), for: null };
       out.push(current);
       continue;
     }

@@ -28,8 +28,14 @@ pub fn timeline(run: &RunDetail, members: &[Member], open: &HashSet<String>, cx:
                 (Some(s), None) => (s, false),
                 (None, None) => ("took a turn".to_string(), false),
             };
-            // Round 0 is everyone reading the repo before the board exists.
-            let tag = if n == 0 { "first look".to_string() } else { format!("round {n}") };
+            // A relay's first turns are its stages; round 0 is otherwise everyone reading the repo.
+            let tag = if run.flow == "relay" && (n as usize) < run.members.len() {
+                format!("stage {}", n + 1)
+            } else if n == 0 {
+                "first look".to_string()
+            } else {
+                format!("round {n}")
+            };
             peer_row(&member, &provider_of(&member), tag, None, &text, false, failed)
         }
     };

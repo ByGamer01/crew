@@ -12,16 +12,16 @@ The single reader/writer of `.crew/crew.db`: a class over `node:sqlite`'s `Datab
 
 ## Why this shape
 
-One SQLite file in the target repo is the board, the mailbox and the run log at once, so every consumer (run loop, CLI status/report, web UI) sees the same state without a server. The version check at open refuses the old leader-era db instead of migrating: the data is per-repo scratch state, not a treasure — `src/db.ts:95`.
+One SQLite file in the target repo is the board, the mailbox and the run log at once, so every consumer (run loop, CLI status/report, web UI) sees the same state without a server. The version check at open refuses only the crew 0.1 database; columns added since then are added in place, with defaults, so a repo keeps its history — `src/db.ts:50`.
 
 ## Shape
 
-- Six tables: `runs` (with a `mode` column, `plan` or `work`, `src/db.ts:33`), `members`, `tasks`, `messages`, `turns`, `worktrees`; all `create table if not exists`.
-- `SCHEMA_VERSION = 5`, stamped into `pragma user_version` on every open; a db written by an older `crew` throws with instructions to delete it (v0.1 leader-era, and any pre-mode schema).
-- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live (`src/db.ts`).
+- Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead` — `src/db.ts:59`; `Flow` at `src/db.ts:25`), `members` (with the CLI `session` each one resumes), `tasks` (with the `author` who wrote it — `src/db.ts:27`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
+- `SCHEMA_VERSION = 6`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:47`, `src/db.ts:50`.
+- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:199`, `src/db.ts:203`.
 - Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:86`.
 
-Citations: `src/db.ts:30`, `src/db.ts:83`, `src/db.ts:94`
+Citations: `src/db.ts:47`, `src/db.ts:59`, `src/db.ts:256`
 
 ## Connected to
 

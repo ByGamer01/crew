@@ -12,28 +12,27 @@ The wire protocol: the ` ```crew ` fenced block an agent ends its reply with, pa
 
 ## Why this shape
 
-Nobody is special: every member uses the same five line forms to add, claim and close work and to write to anybody. The block is deliberately a tiny line grammar, not JSON, because the writers are LLMs whose reliability drops with format complexity; anything unparseable is ignored loudly (the member gets muted), not guessed at (`src/run.ts:93`).
+Every member uses the same line forms to add, claim, close and hand out work and to write to anybody; the run's flow only changes what the prompt asks of each one. The block is deliberately a tiny line grammar, not JSON, because the writers are LLMs whose reliability drops with format complexity; anything unparseable is ignored loudly (the member gets muted), not guessed at (`src/run.ts:286`).
 
 ## Shape
 
-- Fence regex: ```` ```crew ````-opened blocks anywhere in the output, all of them parsed in order — `src/protocol.ts:27`.
-- `Directive` union: `msg`, `task-add` (with `unowned` flag), `task-claim`, `task-done`, `done` — `src/protocol.ts:20`.
-- Line forms: `task add:`, `task add unowned:`, `task claim <id>`, `task done <id>:` (also `<id> done:`), `msg <member> [#<id>]:`, `done:` — `src/protocol.ts:29`.
-- Continuation lines wrap onto the current `msg` / `task-done` / `done` but are dropped after a claim or an add; empty directives are filtered out at the end — `src/protocol.ts:95`, `src/protocol.ts:105`.
-- `stripProtocol` and `doneSummary` are exported for transcripts and tests — `src/protocol.ts:122`, `src/protocol.ts:127`.
+- Fence regex: ```` ```crew ````-opened blocks anywhere in the output, all of them parsed in order — `src/protocol.ts:30`.
+- `Directive` union: `msg`, `task-add` (with `unowned` and `for`), `task-claim`, `task-done`, `done` — `src/protocol.ts:23`.
+- Line forms: `task add:`, `task add unowned:`, `task add for <member>:` (also `task add @<member>:`), `task claim <id>`, `task done <id>:` (also `<id> done:`), `msg <member> [#<id>]:`, `done:` — `src/protocol.ts:32`, `src/protocol.ts:37`.
+- Continuation lines wrap onto the current `msg` / `task-done` / `done` but are dropped after a claim or an add; empty directives are filtered out at the end — `src/protocol.ts:117`.
 
-Citations: `src/protocol.ts:20`, `src/protocol.ts:27`, `src/protocol.ts:38`
+Citations: `src/protocol.ts:23`, `src/protocol.ts:30`, `src/protocol.ts:43`
 
 ## Connected to
 
 - **owned-by:** a peer reply (the turn transcript holds the raw text).
-- **joins:** applied one-by-one against the [store](../board/store.md) in the loop's `apply` (`src/run.ts:90`).
-- **looks-like-but-is-not:** the `done:` summary is parsed and then a no-op in `apply` (`src/run.ts:120`) — it is a turn summary for humans, not a close.
+- **joins:** applied one-by-one against the [store](../board/store.md) in the loop's `apply` (`src/run.ts:286`); a `task add for` to someone outside the crew stays with its writer (`src/run.ts:295`).
+- **looks-like-but-is-not:** the `done:` summary is parsed and then a no-op in `apply` (`src/run.ts:286`) — it is a turn summary for humans, not a close.
 
 ## If you change this
 
-- **Hits:** [peer-prompt](peer-prompt.md) (`PROTOCOL_RULES` must teach the same forms — `src/prompt.ts:13`), the loop's `apply` switch (`src/run.ts:90`), the README's protocol example, `test/protocol.test.ts`, `test/run.test.ts` (fixture replies).
-- **Does not hit:** the db schema, providers, the web UI (it reads the db, never raw replies).
+- **Hits:** [peer-prompt](peer-prompt.md) (`PROTOCOL_RULES` must teach the same forms — `src/prompt.ts:21`), the loop's `apply` switch (`src/run.ts:286`), the README's protocol example, `test/protocol.test.ts`, `test/run.test.ts` (fixture replies).
+- **Does not hit:** the db schema, providers, the window (it reads the db, never raw replies).
 
 ## Surfaces
 

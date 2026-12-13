@@ -1,0 +1,24 @@
+// A stand-in for an agent CLI in the flow tests: it reads its prompt and
+// answers with the protocol block a sensible member would write.
+const prompt = process.argv[2] ?? '';
+const me = /You are ([a-z0-9_-]+)/.exec(prompt)?.[1] ?? 'nobody';
+const mine = [...(prompt.split('Your open tasks:')[1] ?? '').matchAll(/^- #(\d+) /gm)].map((m) => m[1]);
+const lines = [];
+
+if (prompt.includes('the lead of a crew')) {
+  if (prompt.includes('first round')) {
+    lines.push('task add for bruno: write the guard', 'task add for cara: test the guard');
+  } else if (prompt.includes('closed #1:') && !prompt.includes('#3')) {
+    // The first result is not good enough: one follow-up, then the lead is satisfied.
+    lines.push('task add for bruno: round to cents');
+  }
+} else if (prompt.includes('You go first')) {
+  lines.push('task add for cara: document the guard', 'msg bruno: the design is in DESIGN.md');
+} else if (prompt.includes('works after you')) {
+  lines.push('msg cara: the guard is written');
+}
+for (const id of mine) lines.push(`task done ${id}: ${me} did it`);
+if (prompt.includes('you: ')) lines.push(`msg human: ${me} read your follow-up`);
+lines.push(`done: ${me} took its turn`);
+
+console.log(['```crew', ...lines, '```'].join('\n'));

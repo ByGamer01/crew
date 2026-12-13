@@ -2,8 +2,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store, type RunMode, type UsageTotals } from './db.ts';
 import { parseDirectives } from './protocol.ts';
-import type { MemberConfig, RunOptions } from './config.ts';
-import { peerPrompt, renderBoard, renderInbox } from './prompt.ts';
+import { resolveFlow, type MemberConfig, type RunOptions } from './config.ts';
+import { peerPrompt, renderBoard, renderInbox, type FlowView } from './prompt.ts';
 import { invoke, type Call } from './invoke.ts';
 import { describeUsage, getProvider } from './providers.ts';
 import { buildReport } from './report.ts';
@@ -39,10 +39,18 @@ function uniqueRunId() {
 
 /**
  * The program is the scrum master: it keeps the board, carries the mail and
- * stops the rounds. It never decides what the work is.
+ * stops the rounds. It never decides what the work is; the flow decides who
+ * is woken when:
+ * - peers: everyone reads the repo, then whoever has work, mail or something
+ *   free to claim works, in parallel.
+ * - lead: the lead alone reads the repo and hands the work out; workers are
+ *   woken by what they were given; every result goes back to the lead, who
+ *   reviews it in its own conversation and hands out follow-ups.
+ * - relay: the members work one after the other in the order given, each
+ *   handing over to the next; anything left open is then worked as peers.
  */
 export async function runTeam(options: RunOptions): Promise<RunResult> {
-  const { repo, goal, config } = options;
+  const { repo, config } = options;
   const maxTurns = options.maxTurns ?? config.limits?.maxTurns ?? 4;
   const timeoutSeconds = options.timeoutSeconds ?? config.limits?.timeoutSeconds ?? 900;
   const budgetUsd = options.maxUsd ?? config.limits?.maxUsd ?? null;
@@ -62,23 +70,39 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   const useWorktrees = options.worktrees ?? config.worktrees ?? false;
   if (useWorktrees && !isGitRepo(repo)) throw new Error('worktrees need a git repository with at least one commit');
 
-  const runId = uniqueRunId();
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  const resumed = options.resume ? store.getRun(options.resume.runId) : undefined;
+  if (options.resume && !resumed) {
+    store.close();
+    throw new Error(`no run ${options.resume.runId} to continue`);
+  }
+  const { flow, lead } = resumed
+    ? { flow: resumed.flow, lead: resumed.lead }
+    : resolveFlow(config, options.flow, options.lead);
+  const runId = resumed?.id ?? uniqueRunId();
+  const goal = resumed?.goal ?? options.goal;
   const dir = join(repo, '.crew', 'runs', runId);
   const turnsDir = join(dir, 'turns');
   mkdirSync(turnsDir, { recursive: true });
 
-  const store = new Store(join(repo, '.crew', 'crew.db'));
-  store.createRun(runId, goal, options.mode ?? 'work');
+  if (resumed) store.reopenRun(runId);
+  else store.createRun(runId, goal, options.mode ?? 'work', flow, lead);
 
   try {
-
-    for (const m of config.members) {
-      store.addMember(runId, { name: m.name, provider: m.provider, model: m.model ?? null, role: m.role ?? null });
-      step(m.name, dim(`${m.provider}${m.role ? ` · ${m.role}` : ''}`));
+    /** Provider conversation per member: the agent keeps its context instead of re-reading everything. */
+    const sessions = new Map<string, string>();
+    if (resumed) {
+      for (const m of store.listMembers(runId)) if (m.session) sessions.set(m.name, m.session);
+    } else {
+      for (const m of config.members) {
+        store.addMember(runId, { name: m.name, provider: m.provider, model: m.model ?? null, role: m.role ?? null });
+        step(m.name, dim(`${m.provider}${m.role ? ` · ${m.role}` : ''}`));
+      }
     }
+    if (flow !== 'peers') step('flow', dim(flow === 'lead' ? `${lead} leads` : config.members.map((m) => m.name).join(' → ')));
 
-    let worktrees: MemberWorktree[] = [];
-    if (useWorktrees) {
+    let worktrees: MemberWorktree[] = resumed ? store.listWorktrees(runId) : [];
+    if (useWorktrees && !resumed) {
       ensureCrewIgnored(repo);
       const base = headCommit(repo);
       worktrees = createWorktrees(repo, runId, config.members.map((m) => m.name), base);
@@ -90,8 +114,6 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
     const failures: Array<{ member: string; error: string }> = [];
     const muted = new Set<string>();
-    /** Provider conversation per member: the agent keeps its context instead of re-reading everything. */
-    const sessions = new Map<string, string>();
     /** The last recap each member saw, so a round does not repeat what it already read. */
     const seenRecap = new Map<string, Map<string, string>>();
     /** What each member's last call cost, to price the next one before starting it. */
@@ -101,6 +123,11 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     let spentUsd = 0;
     let budgetHit = false;
     let rounds = 0;
+    /** Turns already taken in this run, so a continued run numbers on from where it stopped. */
+    const offset = resumed ? Math.max(-1, ...store.turns(runId).map((t) => t.n)) : 0;
+    const order = config.members.map((m) => m.name);
+    const viewFor = (member: MemberConfig, stage?: number): FlowView =>
+      flow === 'lead' ? { kind: 'lead', lead: lead as string } : flow === 'relay' ? { kind: 'relay', order, stage } : { kind: 'peers' };
 
     const overBudget = () => budgetUsd !== null && spentUsd >= budgetUsd;
 
@@ -149,9 +176,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     };
 
     /** Everything a member needs this round, built once so the turn and the bookkeeping agree. */
-    const promptFor = (member: MemberConfig, round: number) => {
-      const unread = round === 0 ? [] : store.unreadFor(runId, member.name);
-      const mine = round === 0 ? [] : store.openTasksFor(runId, member.name);
+    const promptFor = (member: MemberConfig, round: number, stage?: number) => {
+      const kickoff = round === 0 && !resumed;
+      const unread = kickoff ? [] : store.unreadFor(runId, member.name);
+      const mine = kickoff ? [] : store.openTasksFor(runId, member.name);
       const others = freshRecap(member.name);
       const tree = treeFor(member);
       // A resumed session already carries the rules; repeating them is paid input.
@@ -172,8 +200,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           inbox: renderInbox(unread),
           mine: mine.map((t) => `- #${t.id} ${t.title}`).join('\n'),
           round,
-          maxTurns,
+          maxTurns: offset + maxTurns,
           others,
+          flow: viewFor(member, stage),
           worktree: tree ? { branch: tree.branch, path: tree.path } : undefined,
           rules: !resumes,
           mode,
@@ -221,7 +250,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         session: sessions.get(member.name) ?? null,
       });
       rememberRecap(member.name, others);
-      if (call.session) sessions.set(member.name, call.session);
+      if (call.session) {
+        sessions.set(member.name, call.session);
+        store.saveSession(runId, member.name, call.session);
+      }
       if (call.usage) {
         store.recordUsage(runId, member.name, call.usage);
         if (call.usage.costUsd !== null) {
@@ -261,9 +293,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       for (const d of directives) {
         switch (d.kind) {
           case 'task-add': {
-            const owner = d.unowned ? null : member.name;
-            store.addTask(runId, d.title, owner);
-            step(member.name, dim(`added task${owner ? '' : ' (unowned)'}: ${d.title}`));
+            let owner = d.unowned ? null : member.name;
+            if (d.for && d.for !== member.name) {
+              if (config.members.some((m) => m.name === d.for)) owner = d.for;
+              else step(member.name, dim(`"${d.for}" is not in the crew; the task stays with ${member.name}`));
+            }
+            store.addTask(runId, d.title, owner, member.name);
+            step(member.name, dim(owner && owner !== member.name ? `→ ${owner}: ${d.title}` : `added task${owner ? '' : ' (unowned)'}: ${d.title}`));
             break;
           }
           case 'task-claim':
@@ -272,7 +308,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             break;
           case 'task-done': {
             if (!store.getTask(runId, d.id)) step(member.name, dim(`#${d.id} does not exist`));
-            else if (store.completeTask(runId, d.id, d.result, member.name)) step(member.name, dim(`closed #${d.id}`));
+            else if (store.completeTask(runId, d.id, d.result, member.name)) {
+              step(member.name, dim(`closed #${d.id}`));
+              // Whoever wrote the task hears how it ended, so a lead can review it.
+              const author = store.getTask(runId, d.id)?.author;
+              if (author && author !== member.name && config.members.some((m) => m.name === author)) {
+                store.send(runId, member.name, author, `closed #${d.id}: ${d.result}`, d.id);
+              }
+            }
             else step(member.name, dim(`#${d.id} was already closed or belongs to someone else`));
             break;
           }
@@ -291,55 +334,64 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       }
     };
 
-    // Round 0: everybody reads the repo and writes the work on the board.
-    await Promise.allSettled(
-      config.members.map(async (member) => {
-        if (wouldOverspend(member)) return;
-        const built = promptFor(member, 0);
-        const call = await takeTurn(member, 0, built.prompt, built.others);
-        // A failed call is not a protocol breach: the member is called again.
-        if (!call.error) apply(member, call.text);
-      }),
-    ).then(reportRejected);
+    const turn = async (member: MemberConfig, round: number, stage?: number) => {
+      // The budget can run out between two members of the same round.
+      if (overBudget() || wouldOverspend(member)) return;
+      const built = promptFor(member, round, stage);
+      const call = await takeTurn(member, round, built.prompt, built.others);
+      // A failed call is not a protocol breach, and its mail stays unread for the next one.
+      if (call.error) return;
+      store.markRead(built.unread.map((m) => m.id));
+      apply(member, call.text);
+    };
+    const parallel = (members: MemberConfig[], round: number) =>
+      Promise.allSettled(members.map((m) => turn(m, round))).then(reportRejected);
+    const leader = config.members.find((m) => m.name === lead);
 
-    if (!store.listTasks(runId).length) {
-      warn('nobody wrote a task on the board; falling back to the goal, unclaimed');
-      store.addTask(runId, goal, null);
+    let next = offset + 1;
+    if (resumed) {
+      const { message, to } = options.resume!;
+      // A follow-up goes where it was sent; in a lead run "everyone" means the lead.
+      const recipients = to && to !== 'all' ? [to] : flow === 'lead' ? [lead as string] : order;
+      for (const name of recipients) store.say(runId, name, message);
+    } else if (flow === 'relay') {
+      // Each stage reads what the stage before handed over, then hands over in turn.
+      for (const [stage, member] of config.members.entries()) await turn(member, stage, stage);
+      next = config.members.length;
+      rounds = next;
+    } else {
+      // Round 0: the lead alone, or everybody, reads the repo and writes the work on the board.
+      await parallel(flow === 'lead' ? [leader as MemberConfig] : config.members, 0);
+      if (!store.listTasks(runId).length) {
+        warn(`nobody wrote a task on the board; falling back to the goal${flow === 'lead' ? `, for ${lead}` : ', unclaimed'}`);
+        store.addTask(runId, goal, flow === 'lead' ? (lead as string) : null);
+      }
     }
 
-    // Rounds: peers work in parallel, then read what arrived.
-    for (let round = 1; round <= maxTurns; round++) {
+    for (let round = next; round < next + maxTurns; round++) {
       if (overBudget()) break;
-      const tasks = store.listTasks(runId).filter((t) => t.status === 'open');
-      // Mail alone does not keep a run alive: rounds exist to move the board, and
-      // two peers answering each other would otherwise never stop.
-      if (!tasks.length) break;
-
+      const open = store.listTasks(runId).filter((t) => t.status === 'open');
       const unclaimed = store.unclaimedTasks(runId).length;
-      // A peer with no mail, nothing of its own and nothing free to claim has no
-      // reason to cost a call: an idle seat stays quiet instead of being woken to
-      // say it has nothing to say.
+      const waiting = (m: MemberConfig) => store.unreadFor(runId, m.name).length > 0;
+      const owns = (m: MemberConfig) => store.openTasksFor(runId, m.name).length > 0;
+      // Mail alone does not keep a run alive: rounds exist to move the board, and
+      // two peers answering each other would otherwise never stop. The exceptions:
+      // a lead reviewing what came back, and a human who just wrote in.
+      const reviewing = leader && waiting(leader);
+      const firstFollowUp = resumed && round === next;
+      if (!open.length && !reviewing && !firstFollowUp) break;
+
+      // A member with no mail, nothing of its own and nothing it may take has no
+      // reason to cost a call: an idle seat stays quiet.
       const active = config.members.filter((m) => {
         if (muted.has(m.name)) return false;
-        const unread = store.unreadFor(runId, m.name).length;
-        const mine = store.openTasksFor(runId, m.name).length;
-        return unread > 0 || mine > 0 || unclaimed > 0;
+        if (waiting(m) || owns(m)) return true;
+        // In a lead run only the lead hands out what nobody was given.
+        return unclaimed > 0 && (flow !== 'lead' || m.name === lead);
       });
       if (!active.length) break;
-      rounds = round;
-
-      await Promise.allSettled(
-        active.map(async (member) => {
-          // The budget can run out between two peers of the same round.
-          if (overBudget() || wouldOverspend(member)) return;
-          const built = promptFor(member, round);
-          const call = await takeTurn(member, round, built.prompt, built.others);
-          // Mail stays unread until a call that actually saw it succeeds.
-          if (call.error) return;
-          store.markRead(built.unread.map((m) => m.id));
-          apply(member, call.text);
-        }),
-      ).then(reportRejected);
+      rounds = round - offset;
+      await parallel(active, round);
     }
 
     const tasks = store.listTasks(runId);
@@ -363,6 +415,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       branchDiffs,
       spend,
       budgetUsd,
+      flow,
+      lead,
     });
     const reportPath = join(dir, 'report.md');
     writeFileSync(reportPath, report);

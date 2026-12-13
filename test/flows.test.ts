@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Store } from '../src/db.ts';
+import { runTeam } from '../src/run.ts';
+import type { Config } from '../src/config.ts';
+
+const AGENT = `node ${fileURLToPath(new URL('./fake-agent.mjs', import.meta.url))} {prompt}`;
+const crew = (...names: string[]): Config => ({
+  members: names.map((name) => ({ name, provider: 'custom', command: AGENT })),
+  limits: { maxTurns: 6, timeoutSeconds: 30 },
+});
+const repo = () => mkdtempSync(join(tmpdir(), 'crew-flow-'));
+const turnsOf = (dir: string, runId: string) => {
+  const store = new Store(join(dir, '.crew', 'crew.db'));
+  const turns = store.turns(runId).map((t) => `${t.member}@${t.n}`);
+  const run = store.getRun(runId);
+  store.close();
+  return { turns, run };
+};
+
+test('a lead hands the work out, reviews what comes back and asks for a fix', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config: crew('ana', 'bruno', 'cara'), flow: 'lead', lead: 'ana' });
+
+  assert.deepEqual(
+    result.tasks.map((t) => [t.title, t.assignee, t.status]),
+    [
+      ['write the guard', 'bruno', 'done'],
+      ['test the guard', 'cara', 'done'],
+      ['round to cents', 'bruno', 'done'],
+    ],
+  );
+  // Each closed task went back to the lead, who wrote it.
+  const back = result.messages.filter((m) => m.to_name === 'ana' && m.body.startsWith('closed #'));
+  assert.equal(back.length, 3);
+
+  const { turns, run } = turnsOf(dir, result.runId);
+  assert.equal(run?.flow, 'lead');
+  assert.equal(run?.lead, 'ana');
+  // Only the lead reads the repo first; the workers start once they have work.
+  assert.deepEqual(turns.filter((t) => t.endsWith('@0')), ['ana@0']);
+  assert.ok(turns.includes('bruno@1') && turns.includes('cara@1'));
+  // The lead reviews after the first results and again after the fix, then the run stops.
+  assert.ok(turns.includes('ana@2') && turns.includes('ana@4'));
+  assert.ok(!turns.includes('cara@3'), 'a worker with nothing to do is not called');
+});
+
+test('a relay passes the work along in order, then stops when nothing is left', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config: crew('ana', 'bruno', 'cara'), flow: 'relay' });
+
+  const { turns, run } = turnsOf(dir, result.runId);
+  assert.equal(run?.flow, 'relay');
+  assert.deepEqual(turns, ['ana@0', 'bruno@1', 'cara@2'], 'one stage after the other, nobody twice');
+  assert.ok(result.messages.some((m) => m.from_name === 'ana' && m.to_name === 'bruno'), 'the first stage hands over');
+  assert.deepEqual(
+    result.tasks.map((t) => [t.title, t.assignee, t.status]),
+    [['document the guard', 'cara', 'done']],
+    'work left for a later stage is done there',
+  );
+});
+
+test('a follow-up continues the same run, board and sessions', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno');
+  const first = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  const again = await runTeam({ repo: dir, goal: '', config, resume: { runId: first.runId, message: 'also log retries' } });
+
+  assert.equal(again.runId, first.runId);
+  const { turns, run } = turnsOf(dir, first.runId);
+  assert.equal(run?.status, 'done');
+  assert.equal(run?.goal, 'add the retry guard', 'the goal stays the one the thread started with');
+  // In a lead run the follow-up goes to the lead, numbered after the turns already taken.
+  const before = Math.max(...turns.slice(0, -1).map((t) => Number(t.split('@')[1])));
+  assert.equal(turns.at(-1), `ana@${before + 1}`);
+  assert.ok(again.messages.some((m) => m.from_name === 'ana' && m.to_name === 'human' && m.body.includes('follow-up')));
+});
+
+test('a lead that is not in the crew is refused before anything runs', async () => {
+  await assert.rejects(runTeam({ repo: repo(), goal: 'x', config: crew('ana'), flow: 'lead', lead: 'zoe' }), /not in the crew/);
+});

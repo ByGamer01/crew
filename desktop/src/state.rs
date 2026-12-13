@@ -63,6 +63,9 @@ pub struct RunDetail {
     pub goal: String,
     pub status: String,
     pub mode: String,
+    /// "peers", "lead" or "relay"; `lead` names the lead of a lead run.
+    pub flow: String,
+    pub lead: String,
     pub ended_at: String,
     pub members: Vec<String>,
     pub tasks: Vec<Task>,
@@ -197,6 +200,8 @@ fn parse_run(run: &Value) -> RunDetail {
         goal: text(run, "goal"),
         status: text(run, "status"),
         mode: text(run, "mode"),
+        flow: text(run, "flow"),
+        lead: text(run, "lead"),
         ended_at: text(run, "ended_at"),
         members: array(run, "members").map(|m| text(m, "name")).collect(),
         tasks: array(run, "tasks")

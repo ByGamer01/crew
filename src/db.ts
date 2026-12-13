@@ -17,12 +17,21 @@ export type MemberRow = {
  */
 export type RunMode = 'plan' | 'work';
 
+/**
+ * How the crew organises itself. `peers`: equals, nobody assigns. `lead`: one
+ * member plans, hands the work out and reviews what comes back. `relay`: the
+ * members take turns in order, each handing over to the next.
+ */
+export type Flow = 'peers' | 'lead' | 'relay';
+
 export type TaskRow = {
   id: number;
   title: string;
   assignee: string | null;
   status: 'open' | 'done';
   result: string | null;
+  /** Who wrote it on the board; told when someone else closes it. */
+  author: string | null;
 };
 
 export type MessageRow = {
@@ -35,7 +44,16 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
+
+/** Columns added after version 4, with defaults, so older databases keep their history. */
+const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
+  ['runs', 'mode', "mode text not null default 'work'"],
+  ['runs', 'flow', "flow text not null default 'peers'"],
+  ['runs', 'lead', 'lead text'],
+  ['tasks', 'author', 'author text'],
+  ['members', 'session', 'session text'],
+];
 
 const SCHEMA = `
 create table if not exists runs (
@@ -45,7 +63,9 @@ create table if not exists runs (
   started_at text not null,
   ended_at text,
   report text,
-  mode text not null default 'work'
+  mode text not null default 'work',
+  flow text not null default 'peers',
+  lead text
 );
 create table if not exists members (
   run_id text not null,
@@ -54,6 +74,7 @@ create table if not exists members (
   model text,
   role text,
   turns integer not null default 0,
+  session text,
   primary key (run_id, name)
 );
 create table if not exists tasks (
@@ -63,6 +84,7 @@ create table if not exists tasks (
   assignee text,
   status text not null default 'open',
   result text,
+  author text,
   created_at text not null
 );
 create table if not exists messages (
@@ -115,6 +137,8 @@ export type RunRow = {
   ended_at: string | null;
   report: string | null;
   mode: RunMode;
+  flow: Flow;
+  lead: string | null;
 };
 
 export type UsageTotals = {
@@ -150,11 +174,9 @@ export class Store {
         );
       }
       if (version < SCHEMA_VERSION) {
-        // 4 -> 5 only added `runs.mode` with a default, so the history stays:
-        // an old install keeps its runs instead of being told to delete them.
-        const columns = this.db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>;
-        if (!columns.some((column) => column.name === 'mode')) {
-          this.db.exec("alter table runs add column mode text not null default 'work'");
+        for (const [table, column, ddl] of ADDED_COLUMNS) {
+          const columns = this.db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>;
+          if (!columns.some((c) => c.name === column)) this.db.exec(`alter table ${table} add column ${ddl}`);
         }
       }
     }
@@ -167,8 +189,19 @@ export class Store {
     this.db.close();
   }
 
-  createRun(id: string, goal: string, mode: RunMode = 'work') {
-    this.db.prepare('insert into runs(id, goal, started_at, mode) values (?, ?, ?, ?)').run(id, goal, now(), mode);
+  createRun(id: string, goal: string, mode: RunMode = 'work', flow: Flow = 'peers', lead: string | null = null) {
+    this.db
+      .prepare('insert into runs(id, goal, started_at, mode, flow, lead) values (?, ?, ?, ?, ?, ?)')
+      .run(id, goal, now(), mode, flow, lead);
+  }
+
+  /** A finished run taken up again: the same thread, board and sessions. */
+  reopenRun(id: string) {
+    this.db.prepare("update runs set status = 'running', ended_at = null where id = ?").run(id);
+  }
+
+  saveSession(runId: string, name: string, session: string) {
+    this.db.prepare('update members set session = ? where run_id = ? and name = ?').run(session, runId, name);
   }
 
   setRunMode(id: string, mode: RunMode) {
@@ -187,7 +220,7 @@ export class Store {
 
   listRuns(limit = 30) {
     return this.db
-      .prepare('select id, goal, status, started_at, ended_at, mode from runs order by started_at desc limit ?')
+      .prepare('select id, goal, status, started_at, ended_at, mode, flow, lead from runs order by started_at desc limit ?')
       .all(limit) as Array<{
         id: string;
         goal: string;
@@ -195,6 +228,8 @@ export class Store {
         started_at: string;
         ended_at: string | null;
         mode: RunMode;
+        flow: Flow;
+        lead: string | null;
       }>;
   }
 
@@ -210,7 +245,7 @@ export class Store {
 
   listMembers(runId: string) {
     return this.db.prepare('select * from members where run_id = ? order by rowid').all(runId) as Array<
-      MemberRow & { turns: number }
+      MemberRow & { turns: number; session: string | null }
     >;
   }
 
@@ -218,30 +253,30 @@ export class Store {
     this.db.prepare('update members set turns = turns + 1 where run_id = ? and name = ?').run(runId, name);
   }
 
-  addTask(runId: string, title: string, assignee: string | null) {
+  addTask(runId: string, title: string, assignee: string | null, author: string | null = null) {
     const info = this.db
-      .prepare('insert into tasks(run_id, title, assignee, created_at) values (?, ?, ?, ?)')
-      .run(runId, title, assignee, now());
+      .prepare('insert into tasks(run_id, title, assignee, author, created_at) values (?, ?, ?, ?, ?)')
+      .run(runId, title, assignee, author, now());
     return Number(info.lastInsertRowid);
   }
 
   listTasks(runId: string) {
     return this.db
-      .prepare('select id, title, assignee, status, result from tasks where run_id = ? order by id')
+      .prepare('select id, title, assignee, status, result, author from tasks where run_id = ? order by id')
       .all(runId) as TaskRow[];
   }
 
   openTasksFor(runId: string, assignee: string) {
     return this.db
       .prepare(
-        "select id, title, assignee, status, result from tasks where run_id = ? and assignee = ? and status = 'open' order by id",
+        "select id, title, assignee, status, result, author from tasks where run_id = ? and assignee = ? and status = 'open' order by id",
       )
       .all(runId, assignee) as TaskRow[];
   }
 
   unclaimedTasks(runId: string) {
     return this.db
-      .prepare("select id, title, assignee, status, result from tasks where run_id = ? and assignee is null and status = 'open' order by id")
+      .prepare("select id, title, assignee, status, result, author from tasks where run_id = ? and assignee is null and status = 'open' order by id")
       .all(runId) as TaskRow[];
   }
 
@@ -267,7 +302,7 @@ export class Store {
   }
 
   getTask(runId: string, id: number) {
-    return this.db.prepare('select id, title, assignee, status, result from tasks where run_id = ? and id = ?').get(runId, id) as
+    return this.db.prepare('select id, title, assignee, status, result, author from tasks where run_id = ? and id = ?').get(runId, id) as
       | TaskRow
       | undefined;
   }

@@ -183,3 +183,35 @@ test('a run can take part of the crew, and refuses an empty pick', async () => {
     await ui.close();
   }
 });
+
+test('a run can be led by one member, and a finished thread continues where it stopped', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-flow-'));
+  const agent = `node ${join(import.meta.dirname, 'fake-agent.mjs')} {prompt}`;
+  const member = (name: string) => ({ name, provider: 'custom', command: agent });
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [member('ana'), member('bruno'), member('cara')], limits: { maxTurns: 6, timeoutSeconds: 30 } }));
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (path: string, body: unknown) => fetch(ui.url + path, { method: 'POST', body: JSON.stringify(body) });
+  const state = async () => (await (await fetch(ui.url + '/api/state')).json()) as any;
+  try {
+    assert.equal((await post('/api/runs', { goal: 'x', flow: 'lead', lead: 'zoe' })).status, 400);
+    assert.equal((await post('/api/runs', { goal: 'add the guard', flow: 'lead', lead: 'ana' })).status, 202);
+    assert.ok(await until(async () => (await state()).run?.status === 'done'));
+    const led = await state();
+    assert.equal(led.run.flow, 'lead');
+    assert.equal(led.run.lead, 'ana');
+    const turns = led.run.turns.length;
+
+    // Writing into a finished thread takes it up again: same run, the lead answers.
+    const again = (await (await post('/api/say', { to: 'all', body: 'also log retries' })).json()) as any;
+    assert.equal(again.continued, true);
+    assert.ok(await until(async () => {
+      const s = await state();
+      return s.run.status === 'done' && s.run.turns.length > turns && !s.active;
+    }));
+    const after = await state();
+    assert.equal(after.runs.length, 1, 'no new run was started');
+    assert.ok(after.run.messages.some((m: any) => m.from_name === 'ana' && m.to_name === 'human'));
+  } finally {
+    await ui.close();
+  }
+});

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RunMode } from './db.ts';
+import type { Flow, RunMode } from './db.ts';
 import { warn } from './ui.ts';
 
 export type MemberConfig = {
@@ -23,6 +23,10 @@ export type MemberConfig = {
 
 export type Config = {
   members: MemberConfig[];
+  /** How the crew organises itself (default `peers`); see Flow. */
+  flow?: Flow;
+  /** Who leads a `lead` run; defaults to the first member. */
+  lead?: string;
   /** Give every member its own git worktree and branch (default off). */
   worktrees?: boolean;
   limits?: {
@@ -43,7 +47,27 @@ export type RunOptions = {
   maxUsd?: number;
   /** First phase of the run; the human can switch it later (see RunMode). */
   mode?: RunMode;
+  /** Overrides crew.json's flow and lead for this run. In `relay`, members run in the order given. */
+  flow?: Flow;
+  lead?: string;
+  /**
+   * Take a finished run up again instead of starting one: the same thread,
+   * board and agent sessions, woken by a new message from the human.
+   */
+  resume?: { runId: string; message: string; to?: string };
 };
+
+const FLOWS: Flow[] = ['peers', 'lead', 'relay'];
+
+/** The flow and lead a run uses, checked against its members. */
+export function resolveFlow(config: Config, flow?: Flow, lead?: string): { flow: Flow; lead: string | null } {
+  const chosen = flow ?? config.flow ?? 'peers';
+  if (!FLOWS.includes(chosen)) throw new Error(`flow "${chosen}" is not one of ${FLOWS.join(', ')}`);
+  if (chosen !== 'lead') return { flow: chosen, lead: null };
+  const name = lead ?? config.lead ?? config.members[0]?.name;
+  if (!config.members.some((m) => m.name === name)) throw new Error(`the lead "${name}" is not in the crew`);
+  return { flow: chosen, lead: name };
+}
 
 /** Only string values reach the child: a number here is a typo, not a secret. */
 function cleanEnv(env: unknown, member: string): Record<string, string> | undefined {
@@ -68,11 +92,13 @@ export function loadConfig(repo: string): Config {
     throw new Error(`No crew.json in ${repo}. Run \`crew init\` first.`);
   }
   const raw = JSON.parse(readFileSync(path, 'utf8')) as Config & { leader?: string };
+  // crew 0.1 named its boss "leader"; that is a lead run now.
+  if (raw.leader && !raw.flow) {
+    raw.flow = 'lead';
+    raw.lead = raw.leader;
+  }
   if (!Array.isArray(raw.members) || raw.members.length === 0) {
     throw new Error('crew.json has no members.');
-  }
-  if (raw.leader) {
-    warn('"leader" is ignored: every member is a peer now, delete the field');
   }
   const seen = new Set<string>();
   for (const member of raw.members) {
@@ -83,7 +109,9 @@ export function loadConfig(repo: string): Config {
     seen.add(member.name);
     member.env = cleanEnv(member.env, member.name);
   }
-  return { members: raw.members, worktrees: raw.worktrees, limits: raw.limits };
+  const config: Config = { members: raw.members, worktrees: raw.worktrees, limits: raw.limits, flow: raw.flow, lead: raw.lead };
+  resolveFlow(config);
+  return config;
 }
 
 /** Adds a seat for `provider` to crew.json (creating it), named after the provider. Returns the name. */

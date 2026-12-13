@@ -12,7 +12,7 @@ One peer of the team. Two homes, one noun: the `crew.json` entry (`MemberConfig`
 
 ## Why this shape
 
-There is no captain, so a member is only: a name the others see, the provider that runs it, an optional model and role for the prompt, and a turn counter for the report. Roles are flavour text in the prompt (`src/prompt.ts:64`), never dispatch logic — nothing assigns work.
+A member is only: a name the others see, the provider that runs it, an optional model and role for the prompt, a turn counter for the report and the CLI session it resumes. Roles are flavour text in the prompt (`src/prompt.ts:65`), never dispatch logic: work is assigned only by members themselves (`task add for`), as a lead does in a lead run.
 
 ## Shape
 

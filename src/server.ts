@@ -2,8 +2,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { Store, type RunMode } from './db.ts';
-import { addMember, loadConfig, type Config } from './config.ts';
+import { Store, type Flow, type RunMode } from './db.ts';
+import { addMember, loadConfig, resolveFlow, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
@@ -131,6 +131,8 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         goal: run.goal,
         status: run.status,
         mode: run.mode,
+        flow: run.flow,
+        lead: run.lead,
         started_at: run.started_at,
         ended_at: run.ended_at,
         members: store.listMembers(run.id),
@@ -160,6 +162,22 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   let lastError: string | null = null;
   const logins = new Map<string, Login>();
   let lastLogin: Login | undefined;
+
+  /** One run at a time: a new one, or a finished thread taken up again. */
+  const start = (goal: string, run: ReturnType<typeof runTeam>) => {
+    active = { goal, startedAt: new Date().toISOString() };
+    lastError = null;
+    step('app', dim(`run started: ${goal}`));
+    run
+      .then((result) => ok(`run ${result.runId} finished`))
+      .catch((error: unknown) => {
+        lastError = error instanceof Error ? error.message : String(error);
+        warn(`run failed: ${lastError}`);
+      })
+      .finally(() => {
+        active = null;
+      });
+  };
 
   const server = createServer(async (req, res) => {
     // Only the window may call: a web page sends an Origin, and DNS rebinding a foreign Host.
@@ -334,9 +352,32 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `"${to}" is not in that run` });
           return;
         }
-        for (const name of targets) store.say(run.id, name, body);
+        if (run.status === 'running') {
+          for (const name of targets) store.say(run.id, name, body);
+          store.close();
+          json(res, 202, { queued: true, run: run.id, to });
+          return;
+        }
         store.close();
-        json(res, 202, { queued: true, run: run.id, to });
+        // A finished thread is taken up again: same board, same agent sessions.
+        if (active) {
+          json(res, 409, { error: 'a run is already going' });
+          return;
+        }
+        let config: Config;
+        try {
+          config = loadConfig(repo);
+        } catch (error) {
+          json(res, 400, { error: error instanceof Error ? error.message : 'no crew.json' });
+          return;
+        }
+        config = { ...config, members: config.members.filter((m) => members.includes(m.name)) };
+        if (!config.members.length) {
+          json(res, 400, { error: 'nobody from that run is still in crew.json' });
+          return;
+        }
+        start(run.goal, runTeam({ repo, goal: run.goal, config, resume: { runId: run.id, message: body, to } }));
+        json(res, 202, { continued: true, run: run.id, to });
         return;
       }
 
@@ -378,6 +419,9 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           members?: string[];
           /** Per-member effort for this run, over crew.json's. */
           effort?: Record<string, string>;
+          /** How the crew organises itself; in a relay, `members` is the order. */
+          flow?: Flow;
+          lead?: string;
         };
         const goal = (body.goal ?? '').trim();
         if (!goal) {
@@ -397,7 +441,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         }
 
         if (body.members) {
-          const picked = config.members.filter((m) => body.members?.includes(m.name));
+          const picked = body.members.flatMap((name) => config.members.filter((m) => m.name === name));
           if (!picked.length) {
             json(res, 400, { error: 'pick at least one member of crew.json' });
             return;
@@ -405,21 +449,14 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           config = { ...config, members: picked };
         }
         config = { ...config, members: config.members.map((m) => ({ ...m, effort: body.effort?.[m.name] ?? m.effort })) };
+        try {
+          resolveFlow(config, body.flow, body.lead);
+        } catch (error) {
+          json(res, 400, { error: error instanceof Error ? error.message : 'bad flow' });
+          return;
+        }
 
-        active = { goal, startedAt: new Date().toISOString() };
-        lastError = null;
-        step('app', dim(`run started: ${goal}`));
-
-        runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined })
-          .then((result) => ok(`run ${result.runId} finished`))
-          .catch((error: unknown) => {
-            lastError = error instanceof Error ? error.message : String(error);
-            warn(`run failed: ${lastError}`);
-          })
-          .finally(() => {
-            active = null;
-          });
-
+        start(goal, runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined, flow: body.flow, lead: body.lead }));
         json(res, 202, { started: true });
         return;
       }

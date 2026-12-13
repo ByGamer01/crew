@@ -91,3 +91,23 @@ test('a mode switch is announced in the next prompt', () => {
   assert.match(toPlan, /switched this run to PLANNING mode/);
   assert.doesNotMatch(peerPrompt({ ...base, mode: 'work' }), /switched this run/);
 });
+
+test('the flow tells each member its part: lead, worker or relay stage', () => {
+  const lead = peerPrompt({ ...base, round: 0, flow: { kind: 'lead', lead: 'ana' } });
+  assert.match(lead, /the lead of a crew of 2/);
+  assert.match(lead, /task add for <member>/);
+  assert.doesNotMatch(lead, /no leader/);
+
+  const worker = peerPrompt({ ...base, member: config.members[1], flow: { kind: 'lead', lead: 'ana' } });
+  assert.match(worker, /ana leads this run/);
+  assert.match(worker, /nothing given to you yet/);
+  assert.doesNotMatch(worker, /take something unclaimed/);
+
+  const first = peerPrompt({ ...base, round: 0, flow: { kind: 'relay', order: ['ana', 'bruno'], stage: 0 } });
+  assert.match(first, /relay: ana → bruno/);
+  assert.match(first, /You go first/);
+  assert.match(first, /msg bruno: <what you did/);
+  const last = peerPrompt({ ...base, member: config.members[1], round: 1, flow: { kind: 'relay', order: ['ana', 'bruno'], stage: 1 } });
+  assert.match(last, /You are the last stage/);
+  assert.match(last, /give it back with `task add for <member>/);
+});

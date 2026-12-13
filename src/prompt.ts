@@ -1,11 +1,19 @@
 import { Store, type MessageRow, type RunMode } from './db.ts';
-import type { Config, MemberConfig, RunOptions } from './config.ts';
+import { resolveFlow, type Config, type MemberConfig, type RunOptions } from './config.ts';
 
 /**
- * What each peer sees every round: the goal, the team, the board, its own
+ * What each member sees every round: the goal, the team, the board, its own
  * tasks and its inbox — plus the rules of the protocol block it must answer
- * with. Everyone gets the same shape; nobody gets a special role.
+ * with. Everyone gets the same shape; the flow only changes who plans, who is
+ * handed work and who hands over to whom.
  */
+
+/** The run's flow as one member sees it. */
+export type FlowView =
+  | { kind: 'peers' }
+  | { kind: 'lead'; lead: string }
+  /** `stage` is set while the relay is passing through; afterwards it is undefined. */
+  | { kind: 'relay'; order: string[]; stage?: number };
 
 const F = '```';
 const block = (lines: string[]) => [F + 'crew', ...lines, F].join('\n');
@@ -16,6 +24,7 @@ const PROTOCOL_RULES = [
   '- Inside the block use only these line forms:',
   '  task add: <a task you are taking; it becomes yours>',
   '  task add unowned: <work for whoever wants it>',
+  '  task add for <member>: <a task you hand to that teammate>',
   '  task claim <id>',
   '  task done <id>: <what you changed>',
   '  msg <member>: <message>',
@@ -80,13 +89,73 @@ export function peerPrompt(args: {
   mode?: RunMode;
   /** The human switched the mode since this peer's last turn. */
   modeChanged?: boolean;
+  flow?: FlowView;
 }) {
   const { config, goal, member, board, inbox, mine, round, maxTurns } = args;
   const mode = args.mode ?? 'work';
   const kickoff = round === 0;
   const planning = mode === 'plan';
+  const flow = args.flow ?? { kind: 'peers' };
+  const speciality = member.role ? ` Your speciality: ${member.role}.` : '';
+  const leading = flow.kind === 'lead' && flow.lead === member.name;
+  const stage = flow.kind === 'relay' ? flow.stage : undefined;
+  const before = flow.kind === 'relay' && stage !== undefined ? flow.order[stage - 1] : undefined;
+  const after = flow.kind === 'relay' && stage !== undefined ? flow.order[stage + 1] : undefined;
+  const n = config.members.length;
+  const intro =
+    flow.kind === 'lead'
+      ? leading
+        ? `You are ${member.name}, the lead of a crew of ${n} working in this repository. You do not have to do the work yourself: you split the goal, hand each part to the teammate best suited for it, and review what comes back.${speciality}`
+        : `You are ${member.name}, one of ${n} developers working in this repository. ${flow.lead} leads this run: it hands out the work and reviews it.${speciality}`
+      : flow.kind === 'relay'
+        ? `You are ${member.name}, one of ${n} developers working in this repository as a relay: ${flow.order.join(' → ')}. Each one does its part and hands over to the next.${speciality}`
+        : `You are ${member.name}, one of ${n} developers working in this repository as equals. There is no leader and nobody assigns you work: the team coordinates on a shared board and by messaging each other.${speciality}`;
+  const where =
+    stage !== undefined
+      ? `You are stage ${stage + 1} of ${n}. ${before ? `${before} worked before you; what they handed over is in your inbox and on the board.` : 'You go first: the board is empty.'} ${after ? `${after} works after you.` : 'You are the last stage.'}`
+      : kickoff
+        ? planning
+          ? 'This is the first round of the PLANNING phase: the board is empty and nobody has proposed anything yet.'
+          : 'This is the first round: the board is still empty.'
+        : `Round ${round} of at most ${maxTurns}.`;
+  const shared = [
+    "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
+    '- You are allowed to disagree. If a task is wrong or duplicated, say so in a message and explain why.',
+    '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',
+  ];
+  const steps: string[] =
+    planning || flow.kind === 'peers'
+      ? []
+      : leading
+        ? [
+            kickoff
+              ? '- Read the repository enough to know what this goal needs. Then hand the work out: one `task add for <member>: <task>` per piece, to whoever suits it best. Keep a piece yourself with `task add:` only when that is quicker than explaining it.'
+              : '- Each `closed #<id>` in your inbox is a teammate\'s result. Check it in the repository. If it is not right, hand a follow-up with `task add for <member>: <what to fix>`; if it is right, move on.',
+            '- Work left unclaimed on the board is yours to hand out (`task add for <member>:`) or to take (`task claim <id>`). Answer whoever asked you something.',
+            '- When the goal is met, end with `done:` and no new tasks: the run stops when the board is clear.',
+            ...shared,
+          ]
+        : flow.kind === 'lead'
+          ? [
+              `- Do the tasks you were given in the repository and close each with \`task done <id>: <result>\`: the result goes back to ${flow.lead}.`,
+              `- If a task is unclear or wrong, message ${flow.lead} with its id. Work nobody gave you goes to ${flow.lead} as a message, not on the board.`,
+              ...shared,
+            ]
+          : stage !== undefined
+            ? [
+                '- Do your part of the goal now, in the repository, in this one turn. Close tasks given to you with `task done <id>: <result>`.',
+                '- Work you leave for a later stage goes to them with `task add for <member>: <task>`.',
+                after
+                  ? `- End by handing over: \`msg ${after}: <what you did and what they should do next>\`.`
+                  : '- Review what the stages before you did. If something is wrong, give it back with `task add for <member>: <what to fix>`.',
+                ...shared,
+              ]
+            : [
+                '- The relay has passed: finish the tasks you were given and close each with `task done <id>: <result>`. Answer whoever wrote to you.',
+                ...shared,
+              ];
   return [
-    `You are ${member.name}, one of ${config.members.length} developers working in this repository as equals. There is no leader and nobody assigns you work: the team coordinates on a shared board and by messaging each other.${member.role ? ` Your speciality: ${member.role}.` : ''}`,
+    intro,
     `Goal the team shares: ${goal}`,
     `Team: ${renderTeam(config, member.name)}.`,
     ...(args.worktree
@@ -94,11 +163,7 @@ export function peerPrompt(args: {
           `You are working in your own copy of the repository at ${args.worktree.path}, on branch ${args.worktree.branch}. Other peers have their own copies: your edits are not visible to them until the human lands the branches. Do not merge, rebase or push; just work and close tasks.`,
         ]
       : []),
-    kickoff
-      ? planning
-        ? 'This is the first round of the PLANNING phase: the board is empty and nobody has proposed anything yet.'
-        : 'This is the first round: the board is still empty.'
-      : `Round ${round} of at most ${maxTurns}.`,
+    where,
     ...(args.modeChanged
       ? [
           planning
@@ -109,7 +174,12 @@ export function peerPrompt(args: {
     `Shared board:\n${board}`,
     ...(planning
       ? []
-      : [`Your open tasks:\n${mine || '(nothing claimed by you — take something unclaimed or add what is missing)'}`]),
+      : [
+          `Your open tasks:\n${
+            mine ||
+            (flow.kind === 'lead' && !leading ? `(nothing given to you yet — ${flow.lead} hands out the work)` : '(nothing claimed by you — take something unclaimed or add what is missing)')
+          }`,
+        ]),
     `Inbox (messages since your last turn):\n${inbox}`,
     ...(args.others && args.others.length
       ? [
@@ -117,7 +187,9 @@ export function peerPrompt(args: {
           ...args.others.map((other) => `- ${other.name}: ${other.text}`),
         ]
       : []),
-    [
+    steps.length
+      ? ['What to do this round:', ...steps, '- Keep it short: a couple of lines and the block. Every word you write is paid for by whoever runs the crew. Code, commands and paths stay exact.'].join('\n')
+      : [
       'What to do this round:',
       planning
         ? kickoff
@@ -154,7 +226,7 @@ export function peerPrompt(args: {
     'Reply with a short account of your round for the humans reading later, then exactly one protocol block:',
     block([
       'task add: <only if you are taking work nobody wrote down>',
-      'task add unowned: <work that belongs to someone else>',
+      ...(flow.kind === 'peers' ? ['task add unowned: <work that belongs to someone else>'] : ['task add for <member>: <work you hand to that teammate>']),
       'task claim <id>',
       'task done <id>: <what you changed>',
       'msg <member> #<id>: <what they need to know>',
@@ -167,8 +239,13 @@ export function peerPrompt(args: {
 /** The prompts `crew up --dry-run` prints, with a mocked board: nothing is called. */
 export function dryRunPrompts(options: RunOptions) {
   const { config } = options;
-  const member = config.members[0];
+  const { flow, lead } = resolveFlow(config, options.flow, options.lead);
+  // The member whose prompt shows the flow best: the lead, or the relay's first stage.
+  const member = config.members.find((m) => m.name === lead) ?? config.members[0];
+  const view: FlowView =
+    flow === 'lead' ? { kind: 'lead', lead: lead as string } : flow === 'relay' ? { kind: 'relay', order: config.members.map((m) => m.name) } : { kind: 'peers' };
   const mode = options.mode ?? 'work';
+  const maxTurns = options.maxTurns ?? config.limits?.maxTurns ?? 4;
   return {
     kickoff: peerPrompt({
       config,
@@ -178,8 +255,9 @@ export function dryRunPrompts(options: RunOptions) {
       inbox: '(no new messages)',
       mine: '',
       round: 0,
-      maxTurns: options.maxTurns ?? config.limits?.maxTurns ?? 4,
+      maxTurns,
       mode,
+      flow: view.kind === 'relay' ? { ...view, stage: 0 } : view,
     }),
     round: peerPrompt({
       config,
@@ -189,8 +267,9 @@ export function dryRunPrompts(options: RunOptions) {
       inbox: '[task #1] bruno: the helper lives in lib/math.js',
       mine: '',
       round: 1,
-      maxTurns: options.maxTurns ?? config.limits?.maxTurns ?? 4,
+      maxTurns,
       mode,
+      flow: view,
     }),
   };
 }

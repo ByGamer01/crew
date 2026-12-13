@@ -1,10 +1,10 @@
 # crew
 
-**Your coding agents, in one group chat. No captain.**
+**Your coding agents, in one group chat: as equals, under a lead, or as a relay.**
 
 ![A run: three agents split the work, message each other, and one asks you a question](docs/chat.png)
 
-crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, OpenCode, Hermes, OpenClaw, Copilot, Qwen, Kimi, Ollama and more) in one chat on one repository. You write the goal. They read the code, write the work on a shared board, claim what they can do, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`.
+crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, OpenCode, Hermes, OpenClaw, Copilot, Qwen, Kimi, Ollama and more) in one chat on one repository. You write the goal and choose how they organise: as equals who split the work themselves, under one of them who hands it out and reviews it (Claude giving tasks to Gemini and Codex), or as a relay where each one hands over to the next. They read the code, work on a shared board, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`, and pick a finished chat up again where it stopped.
 
 crew never calls a model API. It runs the CLIs on your machine, signed in as you, so it spends **your** subscriptions, not tokens bought through a reseller.
 
@@ -17,11 +17,11 @@ Most multi-agent tools pick one of three shapes:
 | Parallel sessions | T3 Code, Vibe Kanban, claude-squad | You, by hand, per session |
 | Leader and employees | AionUi, Paperclip | One model delegates to the rest |
 | Councils | llm-council, claude-council | Nobody: they all answer the same question |
-| **crew** | | The peers, on a shared board |
+| **crew** | | You choose: the peers, a lead, or a relay, on one shared board |
 
-A real dev team works the fourth way. Nobody hands out tickets. Everyone looks at the problem, says what they will take, does it, and tells the person whose code they touched. crew is that team:
+A real dev team does not work one way. Sometimes nobody hands out tickets: everyone looks at the problem, says what they will take, does it, and tells the person whose code they touched. Sometimes one senior splits the work and reviews it. Sometimes the work passes from design to build to review. crew is all three, with the same board, mail and agents:
 
-- **Peers, not a boss.** Every member can add work, claim it and close only what it owns. A `role` is a speciality, never an authority.
+- **Peers by default, a lead when you want one.** In a peer run every member adds work, claims it and closes only what it owns. In a lead run one member hands the work out with `task add for codex: ...`, gets every result back in its own conversation, and asks for fixes. A `role` is a speciality, never an authority.
 - **The program is only the scrum master.** It keeps the board and the mail, decides when the rounds stop, and writes the report. No model summarises the run, so nobody grades their own work.
 - **You stay in charge.** You set the goal, switch between planning and working, answer questions, and read the diff before anything lands.
 - **Local and yours.** Your CLIs, your accounts, your machine. The only thing that listens is a server on `127.0.0.1`, for the window.
@@ -34,7 +34,8 @@ A native desktop window (Rust and [GPUI](https://github.com/zed-industries/zed),
 
 - **The chat.** Your goal on the right. Every AI on the left under its own name and icon: what it did each round, what it tells a teammate (`claude → codex #2`) and, highlighted, what it asks you.
 - **The crew button.** Under the box, where T3 Code picks a model. Tick which AIs join the run (all by default) and set each one's effort. Any other CLI you have installed is one click away under *Add to the crew*. **Plan** starts the run as a debate instead of straight into work.
-- **While they work**, the box talks to them. Plain text goes to everyone, `@gemini ...` to one of them.
+- **The flow button**, next to it: *Peers*, *Lead: claude* (or any member), or *Relay* in the crew's order.
+- **The chat is a session.** While they work, the box talks to them: plain text goes to everyone, `@gemini ...` to one of them. When they are done, writing in the same chat wakes them again with the same board and the same CLI conversations; a new chat starts from scratch. What they did and told each other folds into one *worked · N steps* row; questions for you stay in view.
 - **The side panel.** The board (unclaimed, in progress, done) and the working-tree diff.
 - **Under the box:** the folder, the git branch, and what the crew may do (*Edits only* or *Full access*).
 - **Providers** (the gear) lists every agent CLI crew knows: installed or not (and how to install it), signed in as whom, on which plan. **Sign in** runs the CLI's own login. For Claude Code and Antigravity the window shows its output, opens the link in your browser and has a box for the code; CLIs whose login is a menu or a hidden key prompt get a terminal window. **Add your own** turns any CLI that takes a prompt into a provider.
@@ -90,6 +91,9 @@ Or stay in the terminal:
 
 ```bash
 crew up "Make the tests pass and document divide()"
+crew up "Add rate limiting" --lead claude           # claude hands the work out and reviews it
+crew up "Ship the export" --relay claude,agy,codex  # design, build, review, in that order
+crew continue "Also log every retry"                # the same run, board and conversations
 crew status                   # board, members and mailbox
 crew say claude "keep add() in m.js"
 crew log <run-id>             # every prompt and every reply
@@ -112,7 +116,7 @@ spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
 
 ## How it works
 
-1. **First look.** Every member reads the repository and writes the work it is taking (`task add:`), or leaves work for anyone (`task add unowned:`). The plan is what the team wrote.
+1. **First look.** Every member reads the repository and writes the work it is taking (`task add:`), leaves work for anyone (`task add unowned:`), or hands it to a teammate (`task add for codex:`). The plan is what the team wrote.
 2. **Rounds.** Every member with something to do or mail to read gets one turn, all in parallel. A turn is one CLI call whose prompt carries the board, its own tasks, its inbox and one line per teammate saying what they did last. The next turn continues the same CLI conversation (`--resume`), so nobody re-reads the repo from scratch.
 3. **The protocol.** A CLI cannot call back into crew, so each reply ends with a block crew parses:
 
@@ -120,13 +124,24 @@ spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
    ```crew
    task claim 3
    task done 3: added the guard in src/pay.ts and covered it
-   msg bruno #3: reuse the guard, do not write a second one
+   task add for codex: cover the 402 path with a test
+   msg agy #3: reuse the guard, do not write a second one
    msg human: should reduced VAT rates be set per product?
    done: took the retry guard, docs still free
    ```
    ````
 
 4. **The end.** When the board is empty, the rounds run out or the budget would be crossed, crew writes `report.md`: the board, every message and the `git diff --stat`.
+
+**Three flows.** The flow changes who is woken when, not the protocol:
+
+| Flow | First look | Then |
+|---|---|---|
+| `peers` | everyone | whoever has work, mail or something free to claim |
+| `lead` | the lead alone, who hands the work out | workers are woken by what they were given; each closed task goes back to the lead, who reviews it in the same conversation and hands out fixes; the run ends when the lead adds nothing more |
+| `relay` | the first member | each member in turn, reading what the one before handed over; the last one reviews and can give work back; anything left open is then worked as peers |
+
+**A chat is a session.** Every member's CLI conversation is stored with the run. Writing into a finished run (the window, or `crew continue`) wakes it again: in a lead run the lead gets your message, otherwise everyone does, and each CLI resumes the conversation it already had.
 
 **Plan, then work.** A run in `plan` mode is a council: peers propose tasks and argue about them, but nobody claims, closes or edits. Flip it to `work` (the Plan toggle in the window, or `crew mode work`) and the same peers, in the same conversations, start building.
 
@@ -155,9 +170,13 @@ Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an ag
     { "name": "gemini", "provider": "agy", "role": "tests and docs", "effort": "low" },
     { "name": "local", "provider": "ollama", "model": "qwen3:4b", "role": "small refactors" }
   ],
+  "flow": "lead",
+  "lead": "claude",
   "limits": { "maxTurns": 4, "timeoutSeconds": 900, "maxUsd": 5 }
 }
 ```
+
+`flow` is `peers` (the default), `lead` or `relay`; `lead` defaults to the first member. `--lead` and `--relay` on `crew up`, and the flow button in the window, override it per run.
 
 | Provider | CLI | Notes |
 |---|---|---|
@@ -210,6 +229,7 @@ Use the same provider twice with different roles for two seats on one subscripti
 ## Limits
 
 - Mail is read at the start of a member's next turn, never mid-turn.
+- A lead hands work out at the end of its turn and reads the results on its next one: it cannot call a teammate in the middle of a turn.
 - Rounds are synchronous: a fast peer waits for the slow one.
 - With worktrees on, peers do not see each other's edits while they work.
 - The budget prices a call with that member's last one, so a call that suddenly costs more can cross it by the difference.

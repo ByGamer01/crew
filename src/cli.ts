@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
 import { allProviders, describeUsage, getProvider, installed, which } from './providers.ts';
 import { authStatus, authStatuses, signOut, type ProviderAuth } from './auth.ts';
-import { loadConfig, type Config } from './config.ts';
+import { loadConfig, resolveFlow, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
@@ -23,7 +23,7 @@ const VERSION = (() => {
   }
 })();
 
-const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shared board, mailbox, no captain
+const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shared board and mailbox; as peers, under a lead, or as a relay
 
 ${bold('Usage')}
   crew init [--force]            write crew.json from the agents installed here
@@ -36,6 +36,7 @@ ${bold('Usage')}
   crew log <run-id> [member]     print the stored turns
   crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
+  crew continue "<text>"         take a finished run up again: same board, same agent sessions
   crew mode <plan|work> [run-id] switch a run between planning and working
   crew mcp                       serve the board and mailbox over MCP (stdio)
   crew ui [folder]               open the app: one chat with the whole crew (native window)
@@ -46,6 +47,9 @@ ${bold('up options')}
   --timeout <s>     seconds per agent call (default 900)
   --budget <usd>    stop the run when the agents have spent this much (default: no cap)
   --mode <m>        start the run in plan (propose and debate) or work (claim and execute) mode (default work)
+  --lead <member>   one member plans, hands the work out and reviews what comes back
+  --relay [a,b,c]   the members work one after the other, each handing over to the next
+                    (default order: crew.json)
   --dry-run         print the prompts and exit, calling nothing
   --yes             skip the confirmation
   --worktrees       give every member its own worktree and branch
@@ -55,6 +59,9 @@ ${bold('Examples')}
   crew up "Add rate limiting to the API and a test for it"
   crew up "Fix the failing tests" --turns 2 --yes
   crew up "Rebuild the auth flow" --mode plan
+  crew up "Add rate limiting" --lead claude
+  crew up "Ship the export" --relay claude,gemini,codex
+  crew continue "Also log every retry"
   crew mode work
   crew status
 
@@ -62,7 +69,7 @@ The team works in the current directory. Everything is stored in .crew/.
 `;
 
 /** Flags that take the next token as their value; every other flag is boolean. */
-const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget', 'mode']);
+const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget', 'mode', 'lead', 'relay', 'to']);
 
 function args(argv: string[]) {
   const rest: string[] = [];
@@ -128,7 +135,7 @@ function cmdDoctor() {
     return;
   }
   const config = loadConfig(repo);
-  line(`  ${config.members.length} peers, no leader`);
+  line(`  ${config.members.length} members${config.flow === 'lead' ? `, lead: ${config.lead ?? config.members[0].name}` : config.flow === 'relay' ? ', as a relay' : ', as peers'}`);
   for (const member of config.members) {
     const mark = installed(member.provider) ? green('✓') : cyan('?');
     line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.effort ? ` · effort ${member.effort}` : ''}${member.role ? ` · ${member.role}` : ''}`);
@@ -190,12 +197,31 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     fail('a goal is required: crew up "<goal>"');
     process.exit(1);
   }
-  const config = loadConfig(repo);
+  let config = loadConfig(repo);
   const dry = flags['dry-run'] === true;
   const mode = parseMode(flags.mode, 'work');
+  const lead = typeof flags.lead === 'string' ? flags.lead : undefined;
+  const flow = lead ? 'lead' : flags.relay !== undefined ? 'relay' : undefined;
+  if (typeof flags.relay === 'string') {
+    // The relay runs in the order given; anyone left out sits this run out.
+    const order = flags.relay.split(',').map((name) => name.trim()).filter(Boolean);
+    const unknown = order.filter((name) => !config.members.some((m) => m.name === name));
+    if (unknown.length) {
+      fail(`not in crew.json: ${unknown.join(', ')}`);
+      process.exit(1);
+    }
+    config = { ...config, members: order.map((name) => config.members.find((m) => m.name === name)!) };
+  }
+  let resolved: ReturnType<typeof resolveFlow>;
+  try {
+    resolved = resolveFlow(config, flow, lead);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 
   if (dry) {
-    const prompts = dryRunPrompts({ repo, goal, config, mode });
+    const prompts = dryRunPrompts({ repo, goal, config, mode, flow: resolved.flow, lead: resolved.lead ?? undefined });
     const out = [['first round', prompts.kickoff], ['a working round', prompts.round]]
       .map(([title, body]) => `# ${title}\n\n~~~text\n${body}\n~~~\n`)
       .join('\n');
@@ -218,7 +244,15 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     heading('Team');
     line(`  goal: ${goal}`);
     for (const m of config.members) line(`  · ${m.name} — ${m.provider}${m.model ? ` (${m.model})` : ''}${m.permission ? ` · ${m.permission}` : ''}`);
-    line(dim('  all peers: nobody assigns work, they claim it from the board'));
+    line(
+      dim(
+        resolved.flow === 'lead'
+          ? `  ${resolved.lead} leads: it hands the work out and reviews what comes back`
+          : resolved.flow === 'relay'
+            ? `  relay: ${config.members.map((m) => m.name).join(' → ')}`
+            : '  all peers: nobody assigns work, they claim it from the board',
+      ),
+    );
     line(dim('\nThis runs real agents in this folder and spends real quota.'));
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await rl.question('Continue? [y/N] ');
@@ -238,8 +272,47 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     worktrees: flags.worktrees === true ? true : undefined,
     maxUsd: number(flags.budget),
     mode,
+    flow: resolved.flow,
+    lead: resolved.lead ?? undefined,
   });
+  summarize(result);
+}
 
+/** A finished run taken up again with one more message from you. */
+async function cmdContinue(text: string, flags: Record<string, string | boolean>) {
+  if (!text) {
+    fail('usage: crew continue "<message>" [--run <id>] [--to <member>]');
+    process.exit(1);
+  }
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = resolveRun(store, flags.run ? String(flags.run) : undefined);
+  if (!run) process.exit(1);
+  const members = store.listMembers(run.id).map((m) => m.name);
+  store.close();
+  if (run.status === 'running') {
+    fail(`run ${run.id} is still going: use crew say to write into it`);
+    process.exit(1);
+  }
+  const to = typeof flags.to === 'string' ? flags.to : undefined;
+  if (to && !members.includes(to)) {
+    fail(`"${to}" is not in run ${run.id}`);
+    process.exit(1);
+  }
+  const config = loadConfig(repo);
+  const result = await runTeam({
+    repo,
+    goal: run.goal,
+    config: { ...config, members: config.members.filter((m) => members.includes(m.name)) },
+    maxTurns: number(flags.turns),
+    timeoutSeconds: number(flags.timeout),
+    maxUsd: number(flags.budget),
+    resume: { runId: run.id, message: text, to },
+  });
+  summarize(result);
+}
+
+function summarize(result: Awaited<ReturnType<typeof runTeam>>) {
   heading('Run finished');
   line(`  run:    ${result.runId}`);
   line(`  report: ${result.reportPath}`);
@@ -321,7 +394,7 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
   store.say(run.id, who, text);
   store.close();
   ok(`message for ${who} queued in ${run.id}`);
-  if (run.status !== 'running') warn('that run is closed, so nobody will read it');
+  if (run.status !== 'running') warn('that run is closed, so nobody will read it: crew continue takes it up again');
 }
 
 function cmdLand(runId: string | undefined, flags: Record<string, string | boolean>) {
@@ -375,6 +448,8 @@ function cmdStatus(id?: string) {
   heading(`Run ${run.id}`);
   line(`  ${run.goal}`);
   line(`  status: ${run.status} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`);
+  if (run.flow === 'lead') line(`  flow:   ${run.lead} leads`);
+  else if (run.flow === 'relay') line(`  flow:   relay, ${store.listMembers(run.id).map((m) => m.name).join(' → ')}`);
 
   heading('Members');
   const spendByMember = new Map(store.spendByMember(run.id).map((row) => [row.member, row]));
@@ -503,6 +578,9 @@ async function main() {
       return;
     case 'land':
       cmdLand(positional[0], flags);
+      return;
+    case 'continue':
+      await cmdContinue(positional.join(' '), flags);
       return;
     case 'say':
       cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);

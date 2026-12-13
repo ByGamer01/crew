@@ -8,7 +8,7 @@ test('parses the whole peer vocabulary in one block', () => {
   const output = `Did the work.\n\n${F}crew\ntask add: cover the 402 path\nrandom prose that must not glue to the title\ntask claim 3\ntask done 3: added the guard and one test\nmsg bruno #3: the guard lives in src/pay.ts\nmsg claude: docs are still free\ndone: took the retry guard\n${F}`;
   const directives = parseDirectives(output);
 
-  assert.deepEqual(directives[0], { kind: 'task-add', title: 'cover the 402 path', unowned: false });
+  assert.deepEqual(directives[0], { kind: 'task-add', title: 'cover the 402 path', unowned: false, for: null });
   assert.deepEqual(directives[1], { kind: 'task-claim', id: 3 });
   assert.deepEqual(directives[2], { kind: 'task-done', id: 3, result: 'added the guard and one test' });
   assert.deepEqual(directives[3], { kind: 'msg', to: 'bruno', taskId: 3, body: 'the guard lives in src/pay.ts' });
@@ -18,12 +18,19 @@ test('parses the whole peer vocabulary in one block', () => {
 
 test('accepts task add without a colon', () => {
   const [directive] = parseDirectives(`${F}crew\ntask add write the changelog\n${F}`);
-  assert.deepEqual(directive, { kind: 'task-add', title: 'write the changelog', unowned: false });
+  assert.deepEqual(directive, { kind: 'task-add', title: 'write the changelog', unowned: false, for: null });
 });
 
 test('a task can be left unowned for whoever wants it', () => {
   const [directive] = parseDirectives(`${F}crew\ntask add unowned: docs for divide\n${F}`);
-  assert.deepEqual(directive, { kind: 'task-add', title: 'docs for divide', unowned: true });
+  assert.deepEqual(directive, { kind: 'task-add', title: 'docs for divide', unowned: true, for: null });
+});
+
+test('a task can be handed to a teammate by name', () => {
+  const directives = parseDirectives(`${F}crew\ntask add for Gemini: document the guard\ntask add @codex: test it\ntask add for the docs: stays mine\n${F}`);
+  assert.deepEqual(directives[0], { kind: 'task-add', title: 'document the guard', unowned: false, for: 'gemini' });
+  assert.deepEqual(directives[1], { kind: 'task-add', title: 'test it', unowned: false, for: 'codex' });
+  assert.deepEqual(directives[2], { kind: 'task-add', title: 'for the docs: stays mine', unowned: false, for: null });
 });
 
 test('keeps wrapped message lines in the body', () => {

@@ -7,29 +7,33 @@ produces: [../objects/runs/run.md, ../objects/board/task.md]
 
 # run-round
 
-One execution of the team on a goal: all peers in parallel per round, applying each reply's directives, until the board's open work is gone or the turn budget is. The run's mode (`plan` or `work`) picks the instructions peers get, and it is re-read from the store every round so the human can switch it mid-run (`crew mode`, the app) — the next prompt announces the switch in the same conversation.
+One execution of the team on a goal, or one more pass of a finished run you wrote into. The run's **flow** decides who is woken when: `peers` (everyone, in parallel), `lead` (one member hands the work out and reviews what comes back) or `relay` (the members in order, each handing over). Each round applies every reply's directives, until the board's open work is gone or the turn budget is. The mode (`plan` or `work`) picks the instructions and is re-read every round, so the human can switch it mid-run.
 
 ## Input → Movement → Output
 
-Input is a repo, a goal and a [crew.json](../objects/config/crew-json.md). The loop runs every member concurrently each round, saving [turns](../objects/board/turn.md) and applying each reply's [directives](../objects/protocol/directive.md) to the [store](../objects/board/store.md); it repeats while open tasks exist. Output is a [run](../objects/runs/run.md): db rows, a folder with transcript/report/run.json, and a `RunResult`.
+Input is a repo, a goal and a [crew.json](../objects/config/crew-json.md), plus an optional flow and lead, or a `resume` (a finished run id and your message). The loop saves [turns](../objects/board/turn.md), applies [directives](../objects/protocol/directive.md) to the [store](../objects/board/store.md) and stores each member's CLI session so the next turn, or a later follow-up, resumes the same conversation. Output is a [run](../objects/runs/run.md): db rows, a folder with transcript/report/run.json, and a `RunResult`.
 
 ## Why this shape
 
-The program is only the scrum master — it never decides what the work is, and it stops on the *board*, not on the mail: two peers politely answering each other forever would otherwise never stop (`src/run.ts:152`). A member that ignores the protocol is muted for the rest of the run rather than retried (`src/run.ts:93`).
+The program is only the scrum master: it never decides what the work is, and it stops on the *board*, not on the mail — two peers politely answering each other forever would otherwise never stop. The exceptions are a lead with results to review and the first round after your follow-up (`src/run.ts:380`). A member that ignores the protocol is muted for the rest of the run (`src/run.ts:286`).
 
 ## Steps
 
-1. Resolve limits: `maxTurns` (default 4), `timeoutSeconds` (default 900) — `src/run.ts:31`.
-2. Create the run id, `.crew/runs/<id>/turns/` and the [store](../objects/board/store.md); register members — `src/run.ts:36`.
-3. Round 0, all members in parallel: prompt with an empty board; apply directives — `src/run.ts:125`. If the board is still empty, the goal becomes one unowned task — `src/run.ts:144`.
-4. Rounds 1..maxTurns: stop if no open tasks (`src/run.ts:152`); pick active members (not muted, has unread mail, own open tasks, or open work exists — `src/run.ts:158`); run them in parallel, each with board + inbox + own tasks; mark mail read; apply directives — `src/run.ts:166`.
-5. Write `report.md` and `run.json`; finish the run `failed` only if *every* member failed, else `done` — `src/run.ts:187`, `src/run.ts:195`.
+1. Resolve limits, the flow and the lead (`resolveFlow`, `src/config.ts:63`); a resumed run keeps its own flow, goal and stored sessions — `src/run.ts:74`, `src/run.ts:94`.
+2. Turns already taken set the numbering offset, so a follow-up continues after them — `src/run.ts:127`.
+3. Start — `src/run.ts:353`:
+   - resume: your message goes to the member you named, else the lead in a lead run, else everyone;
+   - relay: each member takes one turn in order, reading what the one before handed over (`src/run.ts:357`);
+   - otherwise round 0: the lead alone, or everyone, reads the repo and writes the board; an empty board falls back to the goal as one task (`src/run.ts:363`).
+4. Rounds: stop when no open tasks, unless a lead has results to review or you just wrote in; wake members with unread mail or their own open work, plus whoever may take unclaimed work (in a lead run, only the lead) — `src/run.ts:371`, `src/run.ts:389`. A turn marks its mail read only if the call succeeded — `src/run.ts:337`.
+5. Closing a task someone else wrote sends its author `closed #id: result` — how a lead hears back — `src/run.ts:313`.
+6. Write `report.md` and `run.json`; finish `failed` only if *every* member failed — `src/run.ts:428`.
 
-Citations: `src/run.ts:29`, `src/run.ts:125`, `src/run.ts:149`
+Citations: `src/run.ts:52`, `src/run.ts:353`, `src/run.ts:371`
 
 ## If you change this
 
-- **Hits:** [claim-and-close](claim-and-close.md) and [mail-delivery](mail-delivery.md) (both live inside the loop), the report, the CLI's `crew up` flow, `test/run.test.ts`, README's sample output.
+- **Hits:** the window's flow button and `/api/say` (a finished run is resumed through it), `crew up --lead/--relay` and `crew continue`, `test/flows.test.ts`, [claim-and-close](claim-and-close.md) and [mail-delivery](mail-delivery.md) (both live inside the loop), the report, the CLI's `crew up` flow, `test/run.test.ts`, README's sample output.
 - **Does not hit:** the protocol grammar itself, providers' flag tables, the db schema, the web page.
 
 ## Surfaces

@@ -111,7 +111,7 @@ test('runs start in work mode and the mode can be switched', () => {
   s.close();
 });
 
-test('a database from before the mode column is migrated, not thrown away', () => {
+test('a database from before the mode, flow and author columns is migrated, not thrown away', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crew-migrate-'));
   const path = join(dir, 'crew.db');
 
@@ -120,13 +120,18 @@ test('a database from before the mode column is migrated, not thrown away', () =
   before.createRun('r1', 'old run');
   before.close();
   const raw = new DatabaseSync(path);
-  raw.exec('alter table runs drop column mode');
+  for (const [table, column] of [['runs', 'mode'], ['runs', 'flow'], ['runs', 'lead'], ['tasks', 'author'], ['members', 'session']]) {
+    raw.exec(`alter table ${table} drop column ${column}`);
+  }
   raw.exec('pragma user_version = 4');
   raw.close();
 
   const after = new Store(path);
   assert.equal(after.getRun('r1')?.goal, 'old run', 'the history survives the migration');
   assert.equal(after.getRun('r1')?.mode, 'work', 'the new column lands with its default');
+  assert.equal(after.getRun('r1')?.flow, 'peers');
+  after.addTask('r1', 'still works', null, 'ana');
+  assert.equal(after.listTasks('r1')[0].author, 'ana');
   after.close();
 });
 
