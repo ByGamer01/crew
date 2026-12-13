@@ -6,7 +6,7 @@ import { Store, type RunMode } from './db.ts';
 import { loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, loginCommand, logoutCommand, signOut } from './auth.ts';
-import { which } from './providers.ts';
+import { PROVIDERS, which } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
 export type UiOptions = {
@@ -62,6 +62,17 @@ function repoDiff(repo: string) {
   }
 }
 
+function branch(repo: string) {
+  try {
+    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** The effort levels each provider's CLI accepts, for the window's crew picker. */
+const EFFORTS = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.efforts ?? []]));
+
 function dbPath(repo: string) {
   return join(repo, '.crew', 'crew.db');
 }
@@ -94,7 +105,17 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
   } catch {
     config = null;
   }
-  const base = { repo, config, login: loginState(login), active, runs: [] as unknown[], run: null as unknown, diff: null as unknown };
+  const base = {
+    repo,
+    branch: branch(repo),
+    config,
+    efforts: EFFORTS,
+    login: loginState(login),
+    active,
+    runs: [] as unknown[],
+    run: null as unknown,
+    diff: null as unknown,
+  };
   if (!existsSync(dbPath(repo))) return base;
 
   const store = new Store(dbPath(repo));
@@ -298,7 +319,14 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 409, { error: 'a run is already going' });
           return;
         }
-        const body = JSON.parse((await readBody(req)) || '{}') as { goal?: string; maxTurns?: number; maxUsd?: number; mode?: string };
+        const body = JSON.parse((await readBody(req)) || '{}') as {
+          goal?: string;
+          mode?: string;
+          /** Who joins this run; default everyone in crew.json. */
+          members?: string[];
+          /** Per-member effort for this run, over crew.json's. */
+          effort?: Record<string, string>;
+        };
         const goal = (body.goal ?? '').trim();
         if (!goal) {
           json(res, 400, { error: 'a goal is required' });
@@ -316,11 +344,21 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
 
+        if (body.members) {
+          const picked = config.members.filter((m) => body.members?.includes(m.name));
+          if (!picked.length) {
+            json(res, 400, { error: 'pick at least one member of crew.json' });
+            return;
+          }
+          config = { ...config, members: picked };
+        }
+        config = { ...config, members: config.members.map((m) => ({ ...m, effort: body.effort?.[m.name] ?? m.effort })) };
+
         active = { goal, startedAt: new Date().toISOString() };
         lastError = null;
         step('app', dim(`run started: ${goal}`));
 
-        runTeam({ repo, goal, config, maxTurns: body.maxTurns, maxUsd: body.maxUsd, mode: body.mode as RunMode | undefined })
+        runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined })
           .then((result) => ok(`run ${result.runId} finished`))
           .catch((error: unknown) => {
             lastError = error instanceof Error ? error.message : String(error);

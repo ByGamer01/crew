@@ -16,7 +16,7 @@ The server is the single reader of state and the only thing that spawns agents, 
 
 ## Shape
 
-- Routes: `GET /api/state` (repo, config, run list, the run's members, tasks, messages, turns with their summaries, spend, mode — `statePayload`, `src/server.ts:95`), `GET /api/report`, `GET /api/providers`, `POST /api/runs` (start a run; goal + config, optional `mode`), `POST /api/say` (a message from you; `to: "all"` reaches every member of the run — `src/server.ts:315`), `POST /api/mode`, and the sign-in routes `/api/login`, `/api/login/input`, `/api/logout`.
+- Routes: `GET /api/state` (repo, git branch, config, effort levels per provider, run list, the run's members, tasks, messages, turns with their summaries, spend, mode, the last run error and a sign-in in progress — `statePayload`, `src/server.ts:101`), `GET /api/providers`, `POST /api/runs` (start a run: goal, optional `mode`, `members` to take part of crew.json and `effort` per member — `src/server.ts:317`), `POST /api/say` (a message from you; `to: "all"` reaches every member of the run — `src/server.ts:261`), `POST /api/mode`, and the sign-in routes `/api/login`, `/api/login/input`, `/api/logout`.
 - One active run at a time per server (`active: ActiveRun | null` — `src/server.ts:181`).
 - `startUi` listens on the given port (`0` = any free one) and prints one JSON line with the URL: the window's contract (`src/server.ts:428`).
 - Body limit 1 MB (`readBody`, `src/server.ts:25`); binds `127.0.0.1` only.
@@ -32,7 +32,7 @@ Citations: `src/server.ts:95`, `src/server.ts:315`, `src/server.ts:428`
 
 ## If you change this
 
-- **Hits:** the desktop shell (it parses the JSON line and every payload field it renders — `parse_state` in `desktop/src/main.rs`), `test/server.test.ts`, `test/auth.test.ts`.
+- **Hits:** the desktop shell (it parses the JSON line and every payload field it renders — `parse_state` in `desktop/src/state.rs`), `test/server.test.ts`, `test/auth.test.ts`.
 - **Does not hit:** the round loop, the protocol, the db schema.
 
 ## Surfaces

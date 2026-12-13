@@ -1,14 +1,101 @@
 # crew
 
-**A crew of local coding agents. No captain.**
+**Your coding agents, in one group chat. No captain.**
 
-Every member reads the same repository, writes its own work on a shared board, claims what is free, closes only what it owns and messages whoever holds the part it needs. The program keeps the board and the mail, so nobody hands out work and nobody grades their own.
+![A run: three agents split the work, message each other, and one asks you a question](docs/chat.png)
 
-`crew` does not call any model API. It drives the agent CLIs you already have installed and signed in — Claude Code, Antigravity, Codex, Ollama — so it spends **your** subscriptions, not tokens bought through a reseller.
+crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, Ollama) in one chat on one repository. You write the goal. They read the code, write the work on a shared board, claim what they can do, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`.
+
+crew never calls a model API. It runs the CLIs on your machine, signed in as you, so it spends **your** subscriptions, not tokens bought through a reseller.
+
+## Why
+
+Most multi-agent tools pick one of three shapes:
+
+| Shape | Examples | Who decides the work |
+|---|---|---|
+| Parallel sessions | T3 Code, Vibe Kanban, claude-squad | You, by hand, per session |
+| Leader and employees | AionUi, Paperclip | One model delegates to the rest |
+| Councils | llm-council, claude-council | Nobody: they all answer the same question |
+| **crew** | | The peers, on a shared board |
+
+A real dev team works the fourth way. Nobody hands out tickets. Everyone looks at the problem, says what they will take, does it, and tells the person whose code they touched. crew is that team:
+
+- **Peers, not a boss.** Every member can add work, claim it and close only what it owns. A `role` is a speciality, never an authority.
+- **The program is only the scrum master.** It keeps the board and the mail, decides when the rounds stop, and writes the report. No model summarises the run, so nobody grades their own work.
+- **You stay in charge.** You set the goal, switch between planning and working, answer questions, and read the diff before anything lands.
+- **Local and yours.** Your CLIs, your accounts, your machine. The only thing that listens is a server on `127.0.0.1`, for the window.
+
+## The app
+
+![A new chat: pick which AIs work on it and how hard each one thinks](docs/new-chat.png)
+
+A native desktop window (Rust and [GPUI](https://github.com/zed-industries/zed), no webview), laid out like [T3 Code](https://github.com/pingdotgg/t3code):
+
+- **The chat.** Your goal on the right. Every AI on the left under its own name and icon: what it did each round, what it tells a teammate (`claude → codex #2`) and, highlighted, what it asks you.
+- **The crew button.** Under the box, where T3 Code picks a model. Tick which AIs join the run (all by default) and set each one's effort. **Plan** starts the run as a debate instead of straight into work.
+- **While they work**, the box talks to them. Plain text goes to everyone, `@gemini ...` to one of them.
+- **The side panel.** The board (unclaimed, in progress, done) and the working-tree diff.
+- **Under the box:** the folder, the git branch, and what the crew may do (*Edits only* or *Full access*).
+- **Settings** (the gear) lists each AI CLI: installed or not, signed in as whom, on which plan. **Sign in** runs the CLI's own login (`claude auth login`, `agy login`, `codex login`). The window shows its output, opens the link in your browser and has a box for the code it waits for.
+
+![The crew at work: a task done, one in progress, one free to claim](docs/working.png)
+
+The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the window while it happens, and the other way round. Closing the window stops its server and every agent that server started.
+
+## Install
+
+You need Node 24 or newer (crew uses its built-in SQLite and TypeScript support, so there is nothing to `npm install`) and Rust for the window.
+
+```bash
+git clone https://github.com/ByGamer01/crew
+cd crew
+npm link                                                  # puts `crew` on your PATH
+cargo build --release --manifest-path desktop/Cargo.toml  # the window
+```
+
+<details>
+<summary>What each system needs to build the window</summary>
+
+**macOS**: Xcode with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). `npm run desktop:bundle` wraps the binary as `desktop/app/Crew.app`.
+
+**Windows**: MSVC build tools and Rust (`rustup` follows `desktop/rust-toolchain.toml`).
+
+**Linux** (Wayland or X11):
+
+```bash
+sudo apt-get install -y build-essential clang cmake pkg-config libssl-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+  libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libxcb-composite0-dev libxcursor-dev libxrandr-dev libxi-dev libx11-dev \
+  libfontconfig1-dev libasound2-dev libvulkan-dev libgbm-dev libzstd-dev
+scripts/install-linux-desktop.sh      # binary, menu entry and icon
+```
+
+On Fedora: `libxkbcommon-devel wayland-devel libxcb-devel xcb-util-cursor-devel libXcursor-devel libXrandr-devel libXi-devel fontconfig-devel alsa-lib-devel vulkan-loader-devel mesa-libgbm-devel libzstd-devel openssl-devel clang cmake`.
+
+CI builds and starts the window on all three systems ([`.github/workflows/desktop.yml`](.github/workflows/desktop.yml)).
+</details>
+
+## Use it
+
+```bash
+cd your-project
+crew doctor    # which agent CLIs are installed here, and who they are signed in as
+crew init      # writes crew.json from what it found
+crew ui        # opens the window on this folder
+```
+
+Or stay in the terminal:
+
+```bash
+crew up "Make the tests pass and document divide()"
+crew status                   # board, members and mailbox
+crew say claude "keep add() in m.js"
+crew log <run-id>             # every prompt and every reply
+```
 
 ```
-$ crew up "Make the tests pass and document divide()"
-
 claude      round 0…   task add: fix add() in calc.js
 agy         round 0…   task add: bring divide() in line with the test
 claude      round 1…   claimed #1
@@ -17,243 +104,45 @@ agy         → claude #1: I touched calc.js too, rebase your edit
 claude      round 2…   closed #1
 agy         round 2…   closed #2
 
-run:    2026-12-13_05-02-11
-report: .crew/runs/2026-12-13_05-02-11/report.md
 tasks:  2/2 closed · 2 round(s)
-mail:   3 messages
 spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
 ```
 
-## Why
-
-There is no leader here. Every member reads the repository, writes work on the shared board, claims what it can do, closes it when it is done, and messages whoever owns the part it needs. The program itself is only the scrum master: it keeps the board, carries the mail, decides when the rounds stop and writes the report — so nobody grades their own work.
-
-That is different from the other shapes in the market:
-
-| Shape | Examples | Who decides the work |
-|---|---|---|
-| Parallel sessions | T3 Code, Vibe Kanban, claude-squad | You, by hand, per session |
-| Leader and employees | AionUi, Paperclip | One model delegates to the rest |
-| Councils | llm-council, claude-council | Nobody: they all answer the same question |
-| **crew** | — | The peers, on a shared board |
-
-## Install
-
-Requires Node 24 or newer (it uses the built-in SQLite and TypeScript support, so there are no dependencies to install).
-
-```bash
-git clone https://github.com/ByGamer01/crew
-cd crew
-npm link          # puts `crew` on your PATH
-```
-
-Or run it without installing:
-
-```bash
-node /path/to/crew/src/cli.ts --help
-```
-
-## Sign in with your AIs
-
-crew never holds a credential and never sees a token: each agent CLI keeps its own session, and crew only asks it who it is.
-
-```bash
-$ crew login
-Your AIs
-  ✓ claude     signed in you@example.com · max · expires 2027-01-01
-  ✓ agy        signed in you@example.com
-  · codex      not installed
-  · ollama     local models, no account
-
-$ crew login claude     # runs `claude auth login` in this terminal
-$ crew logout claude    # and this one signs it out
-```
-
-In the app the same thing lives in the sidebar under **Your AIs**: a green dot means the CLI is signed in, an amber one means it is installed but not signed in, and clicking that row starts the sign-in. The CLI prints a URL and waits for the code, so the app shows its output and a box to paste it — the whole flow without opening a terminal.
-
-Each probe is the CLI's own status command (`claude auth status`, `agy login --status`, `codex login status`), cached for a minute because the app polls once a second. A CLI that cannot answer is reported as *cannot tell*, never guessed.
-
-## Quickstart
-
-```bash
-cd your-project
-crew doctor                      # which agents can run here, and who they are signed in as
-crew init                        # writes crew.json from what it found
-crew up "Fix the failing tests"  # runs the team
-crew status                      # board, members and mailbox
-```
-
-`crew up --dry-run` writes the exact prompts to `.crew/prompts.md` and calls nothing, so you can check what the agents would be told before spending quota.
+`crew up --dry-run` writes the exact prompts to `.crew/prompts.md` and calls nothing. `crew login` and `crew logout <cli>` do from the terminal what Settings does in the window.
 
 ## How it works
 
-1. `crew` opens a run under `.crew/runs/<id>/` and a SQLite database at `.crew/crew.db`.
-2. **Round 0, the board**: every member reads the repository and writes the work it is taking, with `task add:`. What a peer writes belongs to that peer; `task add unowned:` leaves work for whoever wants it. Nobody is told what to do first: the plan is what the team wrote.
-3. **Working rounds**: every member with something to do or mail to read gets one turn, all in parallel. A turn is one CLI call (`claude -p …`, `agy --print …`) whose prompt carries the board, its own tasks and its inbox; the next turn of the same member *continues the same conversation* (`--resume`, `--conversation`), so it does not re-read the repository from scratch.
-4. Members cannot call back into the program, so replies end with a protocol block:
+1. **First look.** Every member reads the repository and writes the work it is taking (`task add:`), or leaves work for anyone (`task add unowned:`). The plan is what the team wrote.
+2. **Rounds.** Every member with something to do or mail to read gets one turn, all in parallel. A turn is one CLI call whose prompt carries the board, its own tasks, its inbox and one line per teammate saying what they did last. The next turn continues the same CLI conversation (`--resume`), so nobody re-reads the repo from scratch.
+3. **The protocol.** A CLI cannot call back into crew, so each reply ends with a block crew parses:
 
    ````text
    ```crew
    task claim 3
    task done 3: added the guard in src/pay.ts and covered it
    msg bruno #3: reuse the guard, do not write a second one
+   msg human: should reduced VAT rates be set per product?
    done: took the retry guard, docs still free
    ```
    ````
 
-   `crew` parses it, applies the claims, closes tasks, files messages under their task and marks read mail.
-5. **The end** is not a speech: the program writes `report.md` with the board, every message and the `git status`/`git diff --stat` of the working tree. Nothing is summarised by a model that could flatter itself.
-6. `crew log <run-id>` prints every prompt and every reply, and `crew status` shows the board and the mailbox at any time.
+4. **The end.** When the board is empty, the rounds run out or the budget would be crossed, crew writes `report.md`: the board, every message and the `git diff --stat`.
 
-### Modes: plan, then work
+**Plan, then work.** A run in `plan` mode is a council: peers propose tasks and argue about them, but nobody claims, closes or edits. Flip it to `work` (the Plan toggle in the window, or `crew mode work`) and the same peers, in the same conversations, start building.
 
-A run has a mode, and the human owns the switch. The goal is not a command the peers obey blindly — it is a brief they can be asked to think about first.
+**Worktrees.** With `"worktrees": true` every peer gets its own branch and checkout. `crew land` merges them one by one, and a conflict in one never blocks the others.
 
-- **`plan`** — the council: peers read the repository, propose the work as `task add unowned:` and debate each other's takes in the mailbox: their own approach, the risks, what the others are getting wrong. Nobody claims, nobody closes, nobody edits a file.
-- **`work`** — the crew: peers claim the board, execute and close. This is the default and the shape described above.
+**From your own assistant.** `crew mcp` serves the board and mailbox over the [Model Context Protocol](https://modelcontextprotocol.io), so the assistant you already use can read the team and leave a note: `claude mcp add crew -- node /path/to/crew/src/cli.ts mcp`.
 
-Switching is live and keeps the session: the same peers, the same conversations, the next round just asks for the other thing.
+## What a run costs
 
-```bash
-crew up "Rebuild the auth flow" --mode plan     # start in planning
-crew mode work                                 # switch the latest run
-crew mode plan <run-id>                        # or name the run
-```
+- **Sessions are reused**, so the repo and the rules are read once per member, not once per round.
+- **Only what changed is repeated.** Closed tasks fold to the last eight, and the teammates' recap only carries what is new.
+- **Every call is priced.** Claude reports its cost and the others report tokens. Both are stored per call and shown in the header, `crew status` and the report.
+- **Effort per member.** Cheap seats on `low`, the hard task on `high`, from the crew button or `"effort"` in `crew.json`.
+- **A budget stops the run** before a call that would cross it: `limits.maxUsd`, or `--budget <usd>`.
 
-The app has the same switch: a mode chip in the top bar (click to flip the selected run) and a Plan/Work selector next to the composer.
-
-### Worktrees
-
-By default every peer works in your checkout, so they see each other's files as they go. When the work is risky, give each one a copy:
-
-```json
-{ "worktrees": true }
-```
-
-or `crew up "..." --worktrees`. Each member gets `.crew/worktrees/<run>/<member>` and a branch `crew/<run>/<member>` cut from the current commit. At the end of the run the program commits whatever they left and the report lists every branch with its diff. Merge them with:
-
-```
-$ crew land            # one merge per branch, conflicts reported, tree left usable
-$ crew land --clean    # and remove the worktrees that landed
-```
-
-Landing is one branch at a time: if a conflict stops one, the others still go in and you can retry after fixing.
-
-### What a run costs
-
-Agents are billed per token, so `crew` treats tokens as a first-class number:
-
-- **Sessions are reused.** `claude` and `agy` hand back a conversation id and `crew` passes it on the next turn. Re-reading the repo and the rules from zero every round is the most expensive thing a multi-agent loop can do.
-- **The rules ride once.** The protocol block and its rules go in the first prompt of a member; a resumed session already has them, so later prompts are just what changed.
-- **Only what changed is repeated.** The recap of "what the others did" carries only the peers whose summary changed since that member last read it.
-- **Every call is priced.** `claude` reports its own cost, `agy` reports tokens, and the run stores both per call, per member. `crew status`, the report and the app show the total.
-- **The board does not grow forever.** Open tasks are always in the prompt; closed ones fold to the last eight, with the ids of the rest on one line.
-- **Effort is a per-member dial.** `"effort": "low"` for the seat doing small edits, `"high"` for the one on the hard task: claude takes `low…max`, agy `none…max`.
-- **A cap stops the run.** `limits.maxUsd` in `crew.json`, or `--budget <usd>` on the command line. The check happens *before* each call, priced with what that member's last call cost, so a $5 cap does not end at $6.50; the first call of a member has no history and always runs. The report says when a run stopped on the budget instead of on an empty board.
-
-```
-$ crew up "Fix the failing tests" --budget 2
-claude     round 0…
-claude     $0.99 · 514.3k in (439.6k cached) / 946 out
-! budget of $2.00 reached; no new calls
-```
-
-`maxTurns` is the other half of the same idea: a team that answers itself forever is a team that spends forever, so rounds exist to move the board, not to talk. A peer that ignores the protocol is not called again.
-
-Providers that do not price their calls (`agy`, `codex`, `ollama`) still report tokens; the dollar figure is then the sum of the calls that did, so treat it as a floor.
-
-What crew does **not** do is shrink what the agent reads inside its own loop: logs, diffs, tool output. That belongs to whatever sits between the CLI and the provider, and [caveman](https://github.com/JuliusBrussee/caveman) does exactly that (Apache-2.0, a local proxy with a skill per agent). Install it and crew's calls get those savings for free — `crew doctor` says so when it finds the binary. No code was copied; the two ideas taken from it are the folded board and the reusable script under `.crew/blocks/`.
-
-### What everyone sees
-
-Before each turn a peer gets, besides the board and its inbox, one line per teammate saying what that teammate did on its last turn. That is the difference between a pile of parallel sessions and a crew: nobody needs to ask "what are you doing", it is already in the prompt.
-
-### Asking you
-
-Peers can address the human with `msg human: <question>`. Those messages do not wake anybody; they surface as **Needs you** in the app and in `crew status`, and you answer with `crew say <member> "..."` or from the app. Your answer lands in that peer's mailbox and it reads it on its next turn, like any other message:
-
-```
-$ crew say ana "keep add() in m.js"
-✓ message for ana queued in 2026-12-13_05-31-51
-```
-
-
-Claims are first-come, first-served: two peers racing for the same task is normal, and the one that loses sees the new owner on the next round's board.
-
-## From your own assistant
-
-`crew mcp` serves the same board and mailbox over the [Model Context Protocol](https://modelcontextprotocol.io) on stdin/stdout, so the assistant you already use can look at the team and leave a note for a peer:
-
-```bash
-cd ~/your-project
-claude mcp add crew -- node /path/to/crew/src/cli.ts mcp
-```
-
-Six tools: `crew_members` (who is in `crew.json`), `crew_status`, `crew_board`, `crew_mail`, `crew_say` and `crew_report`. Asking for one of them costs no model quota: it reads `.crew/crew.db`. It is one file and the standard library, the same shape [Strata](https://github.com/Niko1221/Strata) gives its own MCP server.
-
-## The app
-
-```bash
-crew ui [folder]   # the app: a native window (crew desktop is the same)
-```
-
-One chat with the whole crew. You write the goal at the bottom, as in [T3 Code](https://github.com/pingdotgg/t3code); from then on every AI in `crew.json` speaks in the same thread under its own name and icon: what it did each round, what it tells a teammate (`claude → gemini #2`) and, highlighted, what it asks you. While the crew is working the box at the bottom talks to them: plain text goes to everyone, `@gemini …` to one of them (or click a name under the box). Runs are the threads on the left, **+ New** starts another, and **Board** opens the pane with the tasks, the report and the working-tree diff. The roster at the foot of the sidebar is your crew, with each member's CLI.
-
-The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the app while it happens, and a run started in the app appears in `crew status`.
-
-There is no web version. The window is a small Rust binary (`desktop/`, built on [GPUI](https://github.com/zed-industries/zed), Zed's GPU-accelerated UI framework) that draws the app itself — no webview, no HTML, no Chromium. It starts the CLI's internal `crew serve` on a free `127.0.0.1` port, reads state from it and sends your messages back; closing the window kills that server and every agent it started. Nothing listens beyond this machine.
-
-### One window, three systems
-
-The same `desktop/src/main.rs` is the app on **macOS** (Metal), **Windows** (DirectX) and **Linux** (wgpu over Wayland or X11). CI builds and starts it on all three — [`.github/workflows/desktop.yml`](.github/workflows/desktop.yml) — and keeps each binary as an artifact, so a build that breaks one of them is caught without a machine for it.
-
-**Linux**, the system most people run:
-
-```bash
-sudo apt-get install -y build-essential clang cmake pkg-config libssl-dev \
-  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
-  libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-  libxcb-composite0-dev libxcursor-dev libxrandr-dev libxi-dev libx11-dev \
-  libfontconfig1-dev libasound2-dev libvulkan-dev libgbm-dev libzstd-dev
-cargo build --release --manifest-path desktop/Cargo.toml
-scripts/install-linux-desktop.sh      # binary, menu entry and icon
-```
-
-On Fedora the same packages are `libxkbcommon-devel wayland-devel libxcb-devel
-xcb-util-cursor-devel libXcursor-devel libXrandr-devel libXi-devel
-fontconfig-devel alsa-lib-devel vulkan-loader-devel mesa-libgbm-devel
-libzstd-devel openssl-devel clang cmake`. Then `crew desktop /path/to/repo`, or
-from the applications menu. Wayland and X11 both work; GPUI picks whichever the
-session offers.
-
-**Windows**: MSVC build tools and Rust (`rustup` follows `desktop/rust-toolchain.toml`), then
-
-```powershell
-cargo build --release --manifest-path desktop/Cargo.toml
-node src/cli.ts desktop C:\path\to\repo
-```
-
-The binary is `desktop\target\release\crew-desktop.exe`. Windows keeps its own
-title bar, so the app does not draw one.
-
-**macOS**: Xcode with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`, about 840 MB), then
-
-```bash
-cargo build --release --manifest-path desktop/Cargo.toml
-crew desktop /path/to/repo
-npm run desktop:bundle    # wraps it as desktop/app/Crew.app
-```
-
-The window is created hidden and shown without AppKit's zoom-in animation, which
-otherwise stalls half-way when the app opens in the background.
-`CREW_REPO=/path/to/repo` names the project when argv is empty (Finder, `open -n`).
-
-## Checks
-
-```bash
-npm test                                              # 67 tests: protocol, store, run loop, auth, MCP, server, worktrees
-cargo test --manifest-path desktop/Cargo.toml         # the chat: who said what, in order, and @mentions
-```
+Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an agent reads inside its own loop. crew's calls get those savings for free when it is installed.
 
 ## Configuration
 
@@ -263,68 +152,56 @@ cargo test --manifest-path desktop/Cargo.toml         # the chat: who said what,
 {
   "members": [
     { "name": "claude", "provider": "claude", "role": "implementation", "permission": "full" },
-    { "name": "agy", "provider": "agy", "model": "gemini-4-hydrogen-medium", "role": "tests and docs" },
+    { "name": "gemini", "provider": "agy", "role": "tests and docs", "effort": "low" },
     { "name": "local", "provider": "ollama", "model": "qwen3:4b", "role": "small refactors" }
   ],
   "limits": { "maxTurns": 4, "timeoutSeconds": 900, "maxUsd": 5 }
 }
 ```
 
-| Provider | Binary | Notes |
+| Provider | CLI | Notes |
 |---|---|---|
-| `claude` | `claude` | `permission: "edits"` uses `--permission-mode acceptEdits` (writes files, cannot run commands); `"full"` adds `--dangerously-skip-permissions` |
-| `agy` | `agy` | Antigravity; `model` takes the ids from `agy models` |
-| `codex` | `codex` | Experimental: flag set not verified against every Codex version |
-| `ollama` | `ollama` | Local model, no subscription |
-| `custom` | — | Escape hatch: `"command": "my-agent --prompt {prompt}"` |
+| `claude` | `claude` | effort `low` … `max` |
+| `agy` | `agy` | Antigravity (Gemini); `model` takes the ids from `agy models`; effort `none` … `max` |
+| `codex` | `codex` | Experimental: flags not checked against every Codex version |
+| `ollama` | `ollama` | Local model, no account |
+| `custom` | any | `"command": "my-agent --prompt {prompt}"` |
 
-Members are just names: use the same provider twice with different roles if you want two seats on one subscription. `role` is a speciality, never an authority. `effort` is optional and lowers the bill on easy seats: claude accepts `low, medium, high, xhigh, max`, agy also `none`; anything else is refused before a call is made.
+- **`permission`**: `edits` (the default) reads and writes files. `full` may also run commands, so it can run the tests itself.
+- **`env`**: extra environment for one member. Point a CLI at a model on your own machine with `"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"` (for example [Strata](https://github.com/Niko1221/Strata) or llama.cpp's server) and that seat costs nothing.
+- **`maxTurns`** is a safety limit, not a knob: rounds exist to move the board, so a run usually ends long before it.
 
-`env` gives one member its own environment, merged over yours. That is all it takes to point a CLI at a model running on this machine:
-
-```json
-{ "name": "local", "provider": "claude", "role": "small refactors", "effort": "low",
-  "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080", "ANTHROPIC_AUTH_TOKEN": "local" } }
-```
-
-Any server that speaks the CLI's protocol works. [Strata](https://github.com/Niko1221/Strata) (MIT) serves Anthropic Messages and OpenAI on `127.0.0.1:8080` from a local model, so that seat runs on your own graphics card and costs nothing; llama.cpp's server does the same for the OpenAI side. The CLI keeps doing the talking, so sessions, retries and parsing do not change.
-
-`permission` decides what a member can do:
-
-| Value | What it allows | When to use it |
-|---|---|---|
-| `edits` (default) | Read the repo, write files | Cheap members, or when you review every diff anyway |
-| `full` | Also run commands, so it can run the tests and verify its own work | Anyone whose task is "make the suite pass" |
+Use the same provider twice with different roles for two seats on one subscription.
 
 ## Safety
 
-- Agents run in your working tree with file-edit permission. Two members editing the same file at the same time will fight, which is why they are told to split by file and to say so when they overlap — but they are models, so read the diff.
-- With `"permission": "full"` an agent can run any command in your shell. Use it on projects you would let a script touch, and read `.crew/runs/<id>/turns/` afterwards.
-- The prompts forbid history-rewriting git commands and pushes. That is a request, not a sandbox.
-- `crew up` asks for confirmation before spending quota; `--yes` skips it.
-- `.crew/` holds prompts and replies; add it to `.gitignore`.
+- Agents work in your checkout with file-edit permission. Two of them on the same file will fight, which is why they are told to split by file and say when they overlap. Read the diff.
+- With `"permission": "full"` an agent can run any command in your shell. Read `.crew/runs/<id>/turns/` afterwards.
+- The prompts forbid pushes and history rewrites. That is a request, not a sandbox.
+- The local server only answers the window: requests from a browser page or another host are refused.
+- `.crew/` holds prompts and replies. `crew init` adds it to `.gitignore`.
 
-## Limits of the current version
+## Limits
 
-- The mailbox is a prompt protocol: `msg` (and `crew mcp`'s `crew_say`) is read at the start of the next turn, never mid-turn.
-- Rounds are synchronous: a fast peer waits for the slow one before the next round.
-- With worktrees on, peers cannot see each other's edits while they work; the recap tells them what changed, not how it looks.
-- Only `claude` prices its own calls; for the rest you get tokens, not dollars.
-- The budget prices a call with the member's last one, so a member whose cost jumps (a bigger task, a longer context) can still cross it by the difference.
-- The board is flat: no epics, no dependencies between tasks.
+- Mail is read at the start of a member's next turn, never mid-turn.
+- Rounds are synchronous: a fast peer waits for the slow one.
+- With worktrees on, peers do not see each other's edits while they work.
+- The budget prices a call with that member's last one, so a call that suddenly costs more can cross it by the difference.
+- The board is flat: no task dependencies yet.
 
-## Roadmap
+## Development
 
-- `crew watch`: a live terminal board.
-- Task dependencies (`task add after #2`).
-- Per-member budgets, and a stop when a provider errors twice.
-- Cache-aware prompt ordering (stable text first) so repeated providers get cache hits too.
-- MCP server mode so peers can read mail mid-turn.
-- `crew council`: the same seats, one question, anonymous peer review.
+```bash
+npm test                                         # protocol, store, run loop, auth, MCP, local API, worktrees
+cargo test --manifest-path desktop/Cargo.toml    # the chat thread and @mentions
+npm run desktop:smoke                            # the window's server starts and answers
+```
+
+[`AGENTS.md`](AGENTS.md) routes contributors and agents through the code, and [`map/`](map/) explains each part with links to the lines.
 
 ## Credits
 
-Four ideas come from [Orca](https://github.com/stablyai/orca) (MIT): *needs you* attention for a peer blocked on a human, reviewing the diff inside the app, worktrees per worker, and showing each agent what the others are doing. No code was copied.
+Four ideas come from [Orca](https://github.com/stablyai/orca) (MIT): *needs you* for a peer blocked on a human, the diff inside the app, a worktree per worker, and showing each agent what the others are doing. The layout follows [T3 Code](https://github.com/pingdotgg/t3code). Icons are [Lucide](https://lucide.dev) (ISC). No code was copied.
 
 ## License
 

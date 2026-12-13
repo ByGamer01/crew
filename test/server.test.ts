@@ -39,7 +39,7 @@ test('the window API drives a run to the end', async () => {
     const started = await fetch(ui.url + '/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ goal: 'add the retry guard', maxTurns: 2 }),
+      body: JSON.stringify({ goal: 'add the retry guard' }),
     });
     assert.equal(started.status, 202);
 
@@ -131,7 +131,7 @@ test('runs expose their mode and it can be switched live', async () => {
     const started = await fetch(ui.url + '/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ goal: 'plan the guard', maxTurns: 1, mode: 'plan' }),
+      body: JSON.stringify({ goal: 'plan the guard', mode: 'plan' }),
     });
     assert.equal(started.status, 202);
 
@@ -160,6 +160,25 @@ test('runs expose their mode and it can be switched live', async () => {
       body: JSON.stringify({ mode: 'vibes' }),
     });
     assert.equal(bad.status, 400);
+  } finally {
+    await ui.close();
+  }
+});
+
+test('a run can take part of the crew, and refuses an empty pick', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-pick-'));
+  const member = (name: string) => ({ name, provider: 'custom', command: PEER });
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [member('ana'), member('bruno')], limits: { maxTurns: 1, timeoutSeconds: 30 } }));
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (body: unknown) =>
+    fetch(ui.url + '/api/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ goal: 'x', members: ['nobody'] })).status, 400);
+    assert.equal((await post({ goal: 'add the guard', members: ['ana'] })).status, 202);
+    const done = await until(async () => ((await (await fetch(ui.url + '/api/state')).json()) as any).run?.status === 'done');
+    assert.ok(done, 'the run should finish');
+    const state = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.deepEqual(state.run.members.map((m: any) => m.name), ['ana']);
   } finally {
     await ui.close();
   }
