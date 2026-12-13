@@ -18,6 +18,8 @@ export type BuildContext = {
   permission: Permission;
   /** Provider-side conversation to continue, so the agent keeps its context. */
   session?: string;
+  /** How hard the agent should think; lower is cheaper. */
+  effort?: string;
 };
 
 export type Usage = {
@@ -47,6 +49,8 @@ export type Provider = {
    * token bill in the other providers.
    */
   resumable?: boolean;
+  /** Effort levels the CLI accepts, cheapest first. Empty when it has none. */
+  efforts?: string[];
   build(prompt: string, ctx: BuildContext): Invocation;
   /** Reads the provider's machine-readable output. See `parseOutput`. */
   parse?(stdout: string): ParsedOutput;
@@ -58,9 +62,10 @@ export const PROVIDERS: Provider[] = [
     label: 'Claude Code',
     bin: 'claude',
     resumable: true,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     // edits: the agent writes files without a prompt but cannot run commands,
     // so it verifies by reading. full: it can also run the tests.
-    build: (prompt, { model, permission, session }) => ({
+    build: (prompt, { model, permission, session, effort }) => ({
       cmd: 'claude',
       args: [
         // --resume replays the conversation instead of paying for a fresh
@@ -70,6 +75,7 @@ export const PROVIDERS: Provider[] = [
         prompt,
         ...(permission === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
         ...(model ? ['--model', model] : []),
+        ...(effort ? ['--effort', effort] : []),
         '--output-format',
         'json',
       ],
@@ -80,7 +86,8 @@ export const PROVIDERS: Provider[] = [
     label: 'Antigravity (agy)',
     bin: 'agy',
     resumable: true,
-    build: (prompt, { model, permission, session }) => ({
+    efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    build: (prompt, { model, permission, session, effort }) => ({
       cmd: 'agy',
       args: [
         '--print',
@@ -88,6 +95,7 @@ export const PROVIDERS: Provider[] = [
         ...(permission === 'full' ? ['--mode', 'auto', '--dangerously-skip-permissions'] : ['--mode', 'accept-edits']),
         ...(model ? ['--model', model] : []),
         ...(session ? ['--conversation', session] : []),
+        ...(effort ? ['--effort', effort] : []),
         '--output-format',
         'json',
       ],

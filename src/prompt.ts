@@ -25,15 +25,25 @@ const PROTOCOL_RULES = [
   '- Never invent ids: use the ids on the board.',
 ].join('\n');
 
-export function renderBoard(store: Store, runId: string) {
+/**
+ * The board goes into every prompt, so it must not grow forever: open work is
+ * always shown, closed work is folded to the last few lines. A peer that needs
+ * an old result can ask for it; nobody should pay to re-read a finished week.
+ */
+export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   const tasks = store.listTasks(runId);
   if (!tasks.length) return '(nothing on the board yet)';
-  return tasks
-    .map((t) => {
-      const who = t.status === 'done' ? 'done' : t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
-      return `- #${t.id} [${who}] ${t.title}${t.result ? ` — ${t.result}` : ''}`;
-    })
-    .join('\n');
+  const done = tasks.filter((t) => t.status === 'done');
+  const hidden = Math.max(0, done.length - doneLimit);
+  const shown = tasks.filter((t) => t.status !== 'done' || done.indexOf(t) >= hidden);
+  const line = (t: (typeof tasks)[number]) => {
+    const who = t.status === 'done' ? 'done' : t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
+    return `- #${t.id} [${who}] ${t.title}${t.result ? ` — ${t.result}` : ''}`;
+  };
+  return [
+    ...(hidden ? [`(${hidden} older closed task(s) folded away: ids ${done.slice(0, hidden).map((t) => `#${t.id}`).join(' ')})`] : []),
+    ...shown.map(line),
+  ].join('\n');
 }
 
 export function renderInbox(messages: MessageRow[]) {
@@ -99,7 +109,12 @@ export function peerPrompt(args: {
       '- You are allowed to disagree. If a task on the board is wrong or duplicated, say so in a message and explain why.',
       "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
       '- Do not wait for permission: if the work is clear and small, do it this round.',
-      '- Keep it short: a couple of lines and the block. Every word you write is paid for by whoever runs the crew.',
+      ...(member.permission === 'full'
+        ? [
+            '- When a command prints a wall of output, keep the script that prints only the lines that matter in `.crew/blocks/` and run it again next round instead of re-reading everything.',
+          ]
+        : []),
+      '- Keep it short: a couple of lines and the block. Every word you write is paid for by whoever runs the crew. Code, commands and paths stay exact.',
     ].join('\n'),
     'Reply with a short account of your round for the humans reading later, then exactly one protocol block:',
     block([
