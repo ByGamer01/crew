@@ -1,0 +1,48 @@
+---
+type: object
+cluster: board
+universe: live
+status: verified (2026-12-13, commit 1b61128)
+entity: src/config.ts
+---
+
+# Member
+
+One peer of the team. Two homes, one noun: the `crew.json` entry (`MemberConfig`, `src/config.ts:5`) and the `members` table row (`src/db.ts:41`).
+
+## Why this shape
+
+There is no captain, so a member is only: a name the others see, the provider that runs it, an optional model and role for the prompt, and a turn counter for the report. Roles are flavour text in the prompt (`src/prompt.ts:64`), never dispatch logic — nothing assigns work.
+
+## Shape
+
+- `MemberConfig`: `name`, `provider`, optional `model`, `role`, `command` (custom provider only), `permission` (`edits` default | `full`) — `src/config.ts:5`.
+- `members` table: `run_id`, `name`, `provider`, `model`, `role`, `turns` (bumped per turn — `src/db.ts:151`); primary key `(run_id, name)` — `src/db.ts:41`.
+- `loadConfig` refuses a `crew.json` with zero members and warns on the leftover `leader` field — `src/config.ts:40`.
+- The child process gets the member identity in its environment: `CREW_MEMBER`, `CREW_PROVIDER` (`src/invoke.ts:33`).
+
+Citations: `src/config.ts:5`, `src/db.ts:41`, `src/invoke.ts:33`
+
+## Connected to
+
+- **owns:** its claimed [tasks](task.md).
+- **owned-by:** a [crew.json](../config/crew-json.md) config; a [run](../runs/run.md) row set.
+- **joins:** [messages](../mail/message.md) by `from_name`/`to_name`; [turns](turn.md) by name.
+- **looks-like-but-is-not:** "provider" is how it is run, not who it is; two members can share one provider.
+
+## If you change this
+
+- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderTeam`, role sentence); [provider](../providers/provider.md) lookup in `src/invoke.ts`; `crew doctor` and `crew init` output (`src/cli.ts`); the run loop's member iteration and muted set (`src/run.ts:44`, `src/run.ts:93`); the report header.
+- **Does not hit:** the [directive](../protocol/directive.md) grammar (names appear in `msg` lines but parsing does not know members), the db schema for tasks/messages.
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| person | writes crew.json (`crew init` drafts it) |
+| member agents | see the team in the prompt; never the config |
+| the CLI / web UI | read for status and the report |
+
+## See
+
+- Source: `src/config.ts`, `src/db.ts`
