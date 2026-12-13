@@ -128,7 +128,7 @@ export function peerPrompt(args: {
     ...(check ? [check] : []),
     "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
     '- You are allowed to disagree. If a task is wrong or duplicated, say so in a message and explain why.',
-    "- If you cannot go on without a teammate's answer, `ask <member>: <question>`: they answer this round and you continue with it. A plain `msg` is read on their next turn.",
+    "- If you cannot go on without a teammate's answer, `ask <member>: <question>`: they answer this round and you continue with it. Do not decide what depends on the answer in the same block: ask, end with `done:`, and act once you have it. A plain `msg` is read on their next turn.",
     '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',
   ];
   const steps: string[] =
@@ -211,7 +211,7 @@ export function peerPrompt(args: {
         : '- If you find something nobody wrote down (a test, a doc line, a broken edge case), add it.',
       planning
         ? '- Do NOT claim tasks, close tasks or edit files in planning mode: this phase is analysis and debate only.'
-        : "- Answer whoever wrote to you. If you need a decision or a hand, message the person who owns that part, quoting the task id; if you cannot go on without the answer, `ask <member>: <question>` and they answer this round.",
+        : "- Answer whoever wrote to you. If you need a decision or a hand, message the person who owns that part, quoting the task id; if you cannot go on without the answer, `ask <member>: <question>` and they answer this round; act on what depends on it only once you have it.",
       planning
         ? "- If a decision is the human's (scope, taste, budget), ask with `msg human: <question>`."
         : '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',
