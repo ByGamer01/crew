@@ -11,6 +11,7 @@ import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
+import { serveMcp } from './mcp.ts';
 import { landBranches, removeWorktrees } from './worktrees.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
@@ -37,6 +38,7 @@ ${bold('Usage')}
   crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew mode <plan|work> [run-id] switch a run between planning and working
+  crew mcp                       serve the board and mailbox over MCP (stdio)
   crew ui [options]              open the app on this folder
   crew desktop [folder]          same app in a native desktop window (build with cargo, see README)
 
@@ -516,6 +518,9 @@ async function main() {
       return;
     case 'mode':
       cmdMode(positional[0], flags.run ? String(flags.run) : undefined);
+      return;
+    case 'mcp':
+      serveMcp(repo);
       return;
     case 'ui':
       await startUi({

@@ -180,6 +180,17 @@ $ crew say ana "keep add() in m.js"
 
 Claims are first-come, first-served: two peers racing for the same task is normal, and the one that loses sees the new owner on the next round's board.
 
+## From your own assistant
+
+`crew mcp` serves the same board and mailbox over the [Model Context Protocol](https://modelcontextprotocol.io) on stdin/stdout, so the assistant you already use can look at the team and leave a note for a peer:
+
+```bash
+cd ~/your-project
+claude mcp add crew -- node /path/to/crew/src/cli.ts mcp
+```
+
+Six tools: `crew_members` (who is in `crew.json`), `crew_status`, `crew_board`, `crew_mail`, `crew_say` and `crew_report`. Asking for one of them costs no model quota: it reads `.crew/crew.db`. It is one file and the standard library, the same shape [Strata](https://github.com/Niko1221/Strata) gives its own MCP server.
+
 ## The app
 
 ```bash
@@ -209,6 +220,15 @@ Opening the window from Finder or from a shell that never activates the app can 
 
 It builds on Linux (Vulkan + Wayland/X11) and on macOS (Metal) alike — GPUI picks the backend per platform. On a Mac you need Xcode (the Metal shader toolchain) and Rust 1.100 (`rustup` follows `desktop/rust-toolchain.toml`); on Linux the usual Vulkan/mesa stack. The `wayland`/`x11` cargo features are inert on macOS, and vice versa.
 
+## Checks
+
+```bash
+npm test           # 67 tests: protocol, store, run loop, auth, MCP, server, worktrees
+npm run ui:audit   # contrast and motion budgets of the web app; no browser needed
+```
+
+`ui:audit` measures the pairs the stylesheet actually paints — text colour against the background of the same rule, `var(--token)` resolved first — and fails under WCAG AA, which is how the muted grey on a dark input gets caught. It also fails a transition over 600 ms, an animation over 3 s, or a loop with nothing honouring `prefers-reduced-motion`.
+
 ## Configuration
 
 `crew.json` in the project root:
@@ -234,6 +254,15 @@ It builds on Linux (Vulkan + Wayland/X11) and on macOS (Metal) alike — GPUI pi
 
 Members are just names: use the same provider twice with different roles if you want two seats on one subscription. `role` is a speciality, never an authority. `effort` is optional and lowers the bill on easy seats: claude accepts `low, medium, high, xhigh, max`, agy also `none`; anything else is refused before a call is made.
 
+`env` gives one member its own environment, merged over yours. That is all it takes to point a CLI at a model running on this machine:
+
+```json
+{ "name": "local", "provider": "claude", "role": "small refactors", "effort": "low",
+  "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080", "ANTHROPIC_AUTH_TOKEN": "local" } }
+```
+
+Any server that speaks the CLI's protocol works. [Strata](https://github.com/Niko1221/Strata) (MIT) serves Anthropic Messages and OpenAI on `127.0.0.1:8080` from a local model, so that seat runs on your own graphics card and costs nothing; llama.cpp's server does the same for the OpenAI side. The CLI keeps doing the talking, so sessions, retries and parsing do not change.
+
 `permission` decides what a member can do:
 
 | Value | What it allows | When to use it |
@@ -251,7 +280,7 @@ Members are just names: use the same provider twice with different roles if you 
 
 ## Limits of the current version
 
-- No MCP: the mailbox is a prompt protocol, so `msg` is read at the start of the next turn, never mid-turn.
+- The mailbox is a prompt protocol: `msg` (and `crew mcp`'s `crew_say`) is read at the start of the next turn, never mid-turn.
 - Rounds are synchronous: a fast peer waits for the slow one before the next round.
 - With worktrees on, peers cannot see each other's edits while they work; the recap tells them what changed, not how it looks.
 - Only `claude` prices its own calls; for the rest you get tokens, not dollars.

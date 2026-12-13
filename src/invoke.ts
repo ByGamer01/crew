@@ -45,7 +45,13 @@ export function invoke(args: {
     const child = spawn(inv.cmd, inv.args, {
       cwd: args.repo,
       shell: inv.shell ?? false,
-      env: { ...process.env, CREW_MEMBER: args.member.name, CREW_PROVIDER: args.member.provider },
+      env: {
+        ...process.env,
+        CREW_MEMBER: args.member.name,
+        CREW_PROVIDER: args.member.provider,
+        // A member may point its CLI at a local model; the member wins.
+        ...(args.member.env ?? {}),
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
