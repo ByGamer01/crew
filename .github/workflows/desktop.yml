@@ -1,0 +1,60 @@
+name: desktop
+
+# The window is native on all three systems: GPUI ships a macOS, a Windows and
+# a Linux backend. This builds and starts it on each, so "it works on Linux" is
+# a run and not a claim.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Linux window libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake pkg-config libssl-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxcb-composite0-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libx11-dev libfontconfig1-dev \
+            libasound2-dev libvulkan-dev libgbm-dev libzstd-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Build the window
+        run: cargo build --manifest-path desktop/Cargo.toml
+
+      - name: Start it against a demo repo
+        shell: bash
+        run: |
+          mkdir -p demo
+          printf '{"members":[{"name":"claude","provider":"claude"}]}' > demo/crew.json
+          out=$(cargo run --quiet --manifest-path desktop/Cargo.toml -- demo --smoke)
+          echo "$out"
+          grep -q SMOKE_OK <<<"$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crew-desktop-${{ matrix.os }}
+          path: |
+            desktop/target/debug/crew-desktop
+            desktop/target/debug/crew-desktop.exe
+          if-no-files-found: error
