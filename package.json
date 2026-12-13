@@ -1,7 +1,7 @@
 {
   "name": "crew",
-  "version": "0.3.0",
-  "description": "A crew of local coding agents: a shared board, a mailbox, no captain.",
+  "version": "0.4.0",
+  "description": "A crew of local coding agents: a shared board, a mailbox, and an app you can watch.",
   "type": "module",
   "bin": {
     "crew": "./src/cli.ts"

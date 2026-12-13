@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { Store } from './db.ts';
 import { describe, PROVIDERS, which } from './providers.ts';
 import { dryRunPrompts, loadConfig, runTeam, type Config } from './run.ts';
+import { startUi } from './server.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
 const VERSION = (() => {
@@ -25,6 +26,11 @@ ${bold('Usage')}
   crew status [run-id]           board, members and mail of a run
   crew report [run-id]           print the final report
   crew log <run-id> [member]     print the stored turns
+  crew ui [options]              open the app on this folder
+
+ui options
+  --port <n>        port to listen on (default 4321)
+  --no-open         do not open the browser
 
 ${bold('up options')}
   --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
@@ -41,6 +47,9 @@ ${bold('Examples')}
 The team works in the current directory. Everything is stored in .crew/.
 `;
 
+/** Flags that take the next token as their value; every other flag is boolean. */
+const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run']);
+
 function args(argv: string[]) {
   const rest: string[] = [];
   const flags: Record<string, string | boolean> = {};
@@ -49,7 +58,7 @@ function args(argv: string[]) {
     if (arg.startsWith('--')) {
       const [key, inline] = arg.slice(2).split('=');
       if (inline !== undefined) flags[key] = inline;
-      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['turns', 'timeout'].includes(key)) flags[key] = argv[++i];
+      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && VALUE_FLAGS.has(key)) flags[key] = argv[++i];
       else flags[key] = true;
     } else {
       rest.push(arg);
@@ -285,6 +294,13 @@ async function main() {
       return;
     case 'log':
       cmdLog(positional[0], positional[1]);
+      return;
+    case 'ui':
+      await startUi({
+        repo,
+        port: flags.port ? Number(flags.port) : 4321,
+        open: flags['no-open'] !== true,
+      });
       return;
     default:
       fail(`unknown command "${command}"`);

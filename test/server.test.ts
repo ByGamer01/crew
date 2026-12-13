@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createUiServer } from '../src/server.ts';
+
+const PEER = [
+  "printf '%s' {prompt} | grep -q 'first round'",
+  "&& printf '%s\\n' '```crew' 'task add: write the guard' 'done: board written' '```'",
+  "|| printf '%s\\n' '```crew' 'task claim 1' 'task done 1: guard written' 'msg ana #1: in src/pay.ts' 'done: closed it' '```'",
+].join(' ');
+
+async function until(fn: () => Promise<boolean>, timeoutMs = 15000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await fn()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+test('the app serves its page and drives a run to the report', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
+  writeFileSync(
+    join(repo, 'crew.json'),
+    JSON.stringify({
+      members: [{ name: 'ana', provider: 'custom', command: PEER }],
+      limits: { maxTurns: 2, timeoutSeconds: 30 },
+    }),
+  );
+
+  const ui = await createUiServer({ repo, port: 0, open: false });
+  try {
+    const page = await fetch(ui.url + '/');
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /crew/);
+
+    const empty = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.equal(empty.run, null);
+    assert.equal(empty.config.members.length, 1);
+
+    const started = await fetch(ui.url + '/api/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ goal: 'add the retry guard', maxTurns: 2 }),
+    });
+    assert.equal(started.status, 202);
+
+    const done = await until(async () => {
+      const state = (await (await fetch(ui.url + '/api/state')).json()) as any;
+      return state.run?.status === 'done';
+    });
+    assert.ok(done, 'the run should finish');
+
+    const state = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.equal(state.run.tasks.length, 1);
+    assert.equal(state.run.tasks[0].status, 'done');
+    assert.equal(state.run.messages.length, 1);
+    assert.equal(state.run.messages[0].task_id, 1);
+    assert.match(state.report, /## Board/);
+
+    const report = await fetch(ui.url + '/api/report?run=' + state.run.id);
+    assert.equal(report.status, 200);
+    assert.match(await report.text(), /add the retry guard/);
+  } finally {
+    await ui.close();
+  }
+});
+
+test('the app refuses to start a run without a goal or config', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-empty-'));
+  const ui = await createUiServer({ repo, port: 0, open: false });
+  try {
+    const noGoal = await fetch(ui.url + '/api/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ goal: '  ' }),
+    });
+    assert.equal(noGoal.status, 400);
+
+    const noConfig = await fetch(ui.url + '/api/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ goal: 'do something' }),
+    });
+    assert.equal(noConfig.status, 400);
+    assert.match(((await noConfig.json()) as any).error, /crew\.json/);
+  } finally {
+    await ui.close();
+  }
+});

@@ -124,6 +124,12 @@ export class Store {
       | undefined;
   }
 
+  listRuns(limit = 30) {
+    return this.db
+      .prepare('select id, goal, status, started_at, ended_at from runs order by started_at desc limit ?')
+      .all(limit) as Array<{ id: string; goal: string; status: string; started_at: string; ended_at: string | null }>;
+  }
+
   latestRun() {
     return this.db.prepare('select * from runs order by started_at desc limit 1').get() as
       | { id: string; goal: string; status: string; started_at: string }

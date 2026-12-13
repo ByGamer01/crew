@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>crew</title>
+<style>
+  :root {
+    --bg: #0c0d10;
+    --panel: #14161b;
+    --panel-2: #191c22;
+    --line: #242932;
+    --text: #e6e8ec;
+    --muted: #8b93a1;
+    --accent: #8fb8ff;
+    --green: #7ee0a8;
+    --amber: #f2c46d;
+    --red: #ff8f8f;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: radial-gradient(120% 90% at 50% -10%, #171a21 0%, var(--bg) 55%);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 14px 20px; border-bottom: 1px solid var(--line);
+    background: rgba(12,13,16,.7); backdrop-filter: blur(8px);
+    position: sticky; top: 0; z-index: 5;
+  }
+  .mark { font: 600 17px/1 var(--mono); letter-spacing: .04em; }
+  .mark span { color: var(--accent); }
+  .tag { color: var(--muted); font-size: 12px; }
+  .repo { font: 12px var(--mono); color: var(--muted); margin-left: auto; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    font: 11px var(--mono); padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  }
+  .chip b { color: var(--text); font-weight: 500; }
+  main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr); gap: 16px; padding: 16px 20px 96px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  section h2 {
+    margin: 0; padding: 10px 14px; font-size: 12px; font-weight: 600;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+    border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline;
+  }
+  section h2 em { font-style: normal; color: var(--text); font-family: var(--mono); }
+  .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+  @media (max-width: 1150px) { .board { grid-template-columns: 1fr; } }
+  .col-title { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .card {
+    border: 1px solid var(--line); background: var(--panel-2); border-radius: 10px;
+    padding: 10px; margin-bottom: 8px;
+  }
+  .card.done { opacity: .72; }
+  .card .top { display: flex; gap: 8px; align-items: baseline; }
+  .id { font: 11px var(--mono); color: var(--accent); }
+  .who { font: 11px var(--mono); color: var(--muted); margin-left: auto; }
+  .title { margin: 6px 0 0; font-size: 13px; }
+  .result { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 12px; padding: 8px 4px; }
+  .mail { max-height: 44vh; overflow: auto; padding: 6px 0; }
+  .msg { padding: 8px 14px; border-bottom: 1px solid rgba(36,41,50,.6); }
+  .msg:last-child { border-bottom: 0; }
+  .msg .meta { font: 11px var(--mono); color: var(--muted); display: flex; gap: 8px; }
+  .msg .meta b { color: var(--text); font-weight: 500; }
+  .badge { font: 10px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--accent); }
+  .msg p { margin: 4px 0 0; font-size: 13px; white-space: pre-wrap; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    flex: 1; background: none; border: 0; color: var(--muted); padding: 10px;
+    font: 12px var(--mono); cursor: pointer; border-bottom: 2px solid transparent;
+  }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .report { padding: 14px; max-height: 60vh; overflow: auto; font-size: 13px; }
+  .report h1 { font-size: 17px; margin: 0 0 10px; }
+  .report h2 { all: unset; display: block; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 16px 0 6px; }
+  .report li { margin-left: 16px; }
+  .report pre { background: #0f1115; border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow: auto; font: 12px var(--mono); }
+  .report code { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 20px;
+    background: rgba(12,13,16,.92); border-top: 1px solid var(--line); backdrop-filter: blur(8px);
+    display: flex; gap: 10px; align-items: flex-end;
+  }
+  textarea, select, input {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 9px 10px; font: 13px inherit; outline: none;
+  }
+  textarea { flex: 1; resize: none; height: 42px; }
+  textarea:focus, select:focus { border-color: #33445e; }
+  button.go {
+    background: var(--accent); color: #08101f; border: 0; border-radius: 8px;
+    padding: 10px 16px; font: 600 13px inherit; cursor: pointer;
+  }
+  button.go:disabled { opacity: .45; cursor: not-allowed; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font: 11px var(--mono); color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .dot.running { background: var(--amber); animation: pulse 1.4s infinite; }
+  .dot.done { background: var(--green); }
+  .dot.failed { background: var(--red); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="mark">cr<span>e</span>w</div>
+  <div class="tag">shared board · mailbox · no captain</div>
+  <div class="chips" id="chips"></div>
+  <div class="repo" id="repo"></div>
+</header>
+
+<main>
+  <section>
+    <h2>
+      <span>Board</span>
+      <em id="board-run"></em>
+      <span class="status" id="status" style="margin-left:auto"></span>
+    </h2>
+    <div class="board">
+      <div>
+        <div class="col-title"><span>Unclaimed</span><span id="n-open"></span></div>
+        <div id="col-open"></div>
+      </div>
+      <div>
+        <div class="col-title"><span>In progress</span><span id="n-progress"></span></div>
+        <div id="col-progress"></div>
+      </div>
+      <div>
+        <div class="col-title"><span>Done</span><span id="n-done"></span></div>
+        <div id="col-done"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="tabs">
+      <button id="tab-mail" class="on">Mailbox</button>
+      <button id="tab-report">Report</button>
+    </div>
+    <div id="mail" class="mail"></div>
+    <div id="report" class="report hidden"></div>
+  </section>
+</main>
+
+<footer>
+  <select id="runs" title="run"></select>
+  <textarea id="goal" placeholder="What should the crew do? e.g. Make the tests pass and document divide()"></textarea>
+  <select id="turns" title="rounds">
+    <option value="2">2 rounds</option>
+    <option value="4" selected>4 rounds</option>
+    <option value="6">6 rounds</option>
+  </select>
+  <button class="go" id="start">Start run</button>
+</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let selected = new URLSearchParams(location.search).get('run') || null;
+let lastBoard = '';
+
+function md(src) {
+  const blocks = [];
+  let text = esc(src).replace(/```([\s\S]*?)```/g, (_, code) => {
+    blocks.push('<pre>' + code.replace(/^\w*\n/, '') + '</pre>');
+    return '\u0000' + (blocks.length - 1) + '\u0000';
+  });
+  text = text
+    .replace(/^# (.*)$/gm, '<h1>$1</h1>')
+    .replace(/^## (.*)$/gm, '<h2>$1</h2>')
+    .replace(/^\s*- (.*)$/gm, '<li>$1</li>')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+  text = text.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>');
+  return text.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[Number(i)]);
+}
+
+function card(task) {
+  return `<div class="card ${task.status === 'done' ? 'done' : ''}">
+    <div class="top"><span class="id">#${task.id}</span><span class="who">${esc(task.assignee || 'nobody')}</span></div>
+    <p class="title">${esc(task.title)}</p>
+    ${task.result ? `<p class="result">${esc(task.result)}</p>` : ''}
+  </div>`;
+}
+
+function render(s) {
+  $('repo').textContent = s.repo || '';
+  $('chips').innerHTML = (s.config?.members || [])
+    .map((m) => `<span class="chip"><b>${esc(m.name)}</b> ${esc(m.provider)}</span>`)
+    .join('');
+
+  const runs = s.runs || [];
+  const current = s.run?.id || selected || '';
+  $('runs').innerHTML = runs.length
+    ? runs.map((r) => `<option value="${esc(r.id)}" ${r.id === current ? 'selected' : ''}>${esc(r.id)} · ${esc(r.status)}</option>`).join('')
+    : '<option>no runs</option>';
+
+  const run = s.run;
+  $('board-run').textContent = run ? run.goal : (s.hint || 'no runs yet');
+  const status = s.active ? 'running' : (run?.status || 'idle');
+  $('status').innerHTML = `<span class="dot ${status}"></span>${status}`;
+
+  const tasks = run?.tasks || [];
+  const open = tasks.filter((t) => t.status !== 'done' && !t.assignee);
+  const progress = tasks.filter((t) => t.status !== 'done' && t.assignee);
+  const done = tasks.filter((t) => t.status === 'done');
+  $('col-open').innerHTML = open.map(card).join('') || '<div class="empty">nothing unclaimed</div>';
+  $('col-progress').innerHTML = progress.map(card).join('') || '<div class="empty">nobody working</div>';
+  $('col-done').innerHTML = done.map(card).join('') || '<div class="empty">nothing closed yet</div>';
+  $('n-open').textContent = open.length;
+  $('n-progress').textContent = progress.length;
+  $('n-done').textContent = done.length;
+
+  const mail = (run?.messages || []).slice(-40).reverse();
+  $('mail').innerHTML = mail.length
+    ? mail.map((m) => `<div class="msg">
+        <div class="meta"><b>${esc(m.from_name)}</b> → ${esc(m.to_name)}
+        ${m.task_id ? `<span class="badge">#${m.task_id}</span>` : ''}
+        <span style="margin-left:auto">${esc((m.created_at || '').slice(11, 16))}</span></div>
+        <p>${esc(m.body)}</p></div>`).join('')
+    : '<div class="empty" style="padding:14px">the mailbox is empty</div>';
+
+  $('report').innerHTML = run && s.report ? md(s.report) : '<div class="empty">no report yet</div>';
+
+  const busy = Boolean(s.active);
+  $('start').disabled = busy || !(s.config?.members || []).length;
+  $('start').textContent = busy ? 'Running…' : 'Start run';
+  if (s.config?.members?.length === 0) $('goal').placeholder = 'add members to crew.json first';
+}
+
+async function tick() {
+  try {
+    const qs = selected ? '?run=' + encodeURIComponent(selected) : '';
+    const res = await fetch('/api/state' + qs);
+    render(await res.json());
+  } catch {
+    $('status').innerHTML = '<span class="dot failed"></span>offline';
+  }
+}
+
+$('runs').addEventListener('change', (e) => {
+  selected = e.target.value;
+  history.replaceState(null, '', '?run=' + encodeURIComponent(selected));
+  tick();
+});
+
+$('start').addEventListener('click', async () => {
+  const goal = $('goal').value.trim();
+  if (!goal) return;
+  $('start').disabled = true;
+  const res = await fetch('/api/runs', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ goal, maxTurns: Number($('turns').value) }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'failed' }));
+    alert(err.error || 'could not start the run');
+    $('start').disabled = false;
+    return;
+  }
+  $('goal').value = '';
+  selected = null;
+  tick();
+});
+
+$('tab-mail').addEventListener('click', () => {
+  $('tab-mail').classList.add('on');
+  $('tab-report').classList.remove('on');
+  $('mail').classList.remove('hidden');
+  $('report').classList.add('hidden');
+});
+$('tab-report').addEventListener('click', () => {
+  $('tab-report').classList.add('on');
+  $('tab-mail').classList.remove('on');
+  $('report').classList.remove('hidden');
+  $('mail').classList.add('hidden');
+});
+
+tick();
+setInterval(() => { if (!document.hidden) tick(); }, 1200);
+</script>
+</body>
+</html>
