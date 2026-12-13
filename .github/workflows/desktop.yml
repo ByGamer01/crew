@@ -35,6 +35,11 @@ jobs:
             libxrandr-dev libxi-dev libx11-dev libfontconfig1-dev \
             libasound2-dev libvulkan-dev libgbm-dev libzstd-dev
 
+      - name: Xvfb and a software Vulkan (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers x11-utils
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
@@ -45,7 +50,10 @@ jobs:
       - name: Open a window under Xvfb (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers x11-utils
+          which node || echo "no node on PATH: $PATH"
+          node --version
+          mkdir -p demo
+          printf '{"members":[{"name":"claude","provider":"claude"}]}' > demo/crew.json
           Xvfb :99 -screen 0 1400x1000x24 &
           export DISPLAY=:99
           ./desktop/target/debug/crew-desktop demo &
