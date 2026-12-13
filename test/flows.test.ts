@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -140,6 +141,20 @@ test('a run remembers who handed what, and each member\'s effort', async () => {
   assert.equal(members.find((m) => m.name === 'bruno')?.effort, 'low');
   // Every task here was handed out by the lead.
   assert.ok(tasks.length > 0 && tasks.every((t) => t.given === 1));
+});
+
+test('with worktrees, the check passes only if it passes in every checkout', async () => {
+  const dir = repo();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  git('init', '-q');
+  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  // Fails only in bruno's checkout, as a test broken by bruno's change would.
+  const config = { ...crew('ana', 'bruno', 'cara'), worktrees: true, check: 'test "$(basename "$PWD")" != bruno' };
+  config.limits = { maxTurns: 1, timeoutSeconds: 30 };
+  // cara closes last, so a check that only kept the last checkout's result would say "passed".
+  config.members[2].env = { FAKE_SLOW: '1' };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  assert.equal(result.check?.passed, false);
 });
 
 test('a lead that is not in the crew is refused before anything runs', async () => {

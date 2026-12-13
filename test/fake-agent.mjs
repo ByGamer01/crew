@@ -5,6 +5,8 @@ const prompt = process.argv[2] ?? '';
 const me = /You are ([a-z0-9_-]+)/.exec(prompt)?.[1] ?? 'nobody';
 const mine = [...(prompt.split('Your open tasks:')[1] ?? '').matchAll(/^- #(\d+) /gm)].map((m) => m[1]);
 const lines = [];
+// A member a test wants to finish last.
+if (process.env.FAKE_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
 
 // Asked by a teammate: a plain answer, no block.
 if (prompt.includes('is waiting for your answer')) {

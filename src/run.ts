@@ -426,11 +426,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       const command = config.check;
       if (!command || !closedNow.length) return;
       const closed = closedNow.splice(0);
+      // With worktrees the check runs once per checkout; it passed only if it passed in every one.
+      lastCheck = { command, passed: true, after: closed.map((c) => `#${c.id}`).join(', ') };
       for (const cwd of new Set(closed.map((c) => cwdFor(c.by)))) {
         const here = closed.filter((c) => cwdFor(c.by) === cwd);
         const ids = here.map((c) => `#${c.id}`).join(', ');
         const failed = await check(cwd);
-        lastCheck = { command, passed: !failed, after: ids };
+        if (failed) lastCheck.passed = false;
         step('check', failed ? `\`${command}\` failed after ${ids}` : dim(`\`${command}\` passed after ${ids}`));
         for (const c of here) {
           const reopen = failed !== null && (reopens.get(c.id) ?? 0) < MAX_REOPENS;
