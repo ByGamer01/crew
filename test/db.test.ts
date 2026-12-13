@@ -5,33 +5,59 @@ import { Store } from '../src/db.ts';
 function store() {
   const s = new Store(':memory:');
   s.createRun('r1', 'ship it');
-  s.addMember('r1', { name: 'ana', provider: 'claude', model: null, role: 'leader' });
+  s.addMember('r1', { name: 'ana', provider: 'claude', model: null, role: null });
   s.addMember('r1', { name: 'bruno', provider: 'agy', model: null, role: null });
   return s;
 }
 
-test('tasks start open and close with a result', () => {
+test('tasks are born unclaimed and the first claim wins', () => {
   const s = store();
-  s.addTask('r1', 'guard the endpoint', 'bruno');
-  const [task] = s.openTasksFor('r1', 'bruno');
-  assert.equal(task.title, 'guard the endpoint');
+  const id = s.addTask('r1', 'guard the endpoint', null);
 
-  s.completeTask('r1', task.id, 'done in src/pay.ts');
+  assert.equal(s.unclaimedTasks('r1').length, 1);
+  assert.equal(s.claimTask('r1', id, 'ana'), true);
+  assert.equal(s.claimTask('r1', id, 'bruno'), false, 'second claim must lose');
+
+  assert.equal(s.unclaimedTasks('r1').length, 0);
+  assert.equal(s.openTasksFor('r1', 'ana').length, 1);
   assert.equal(s.openTasksFor('r1', 'bruno').length, 0);
-  assert.equal(s.listTasks('r1')[0].result, 'done in src/pay.ts');
   s.close();
 });
 
-test('mail is unread once and only for its recipient', () => {
+test('only the owner closes a task, and a closed task is closed for good', () => {
   const s = store();
-  s.send('r1', 'ana', 'bruno', 'the endpoint already returns 402');
+  const id = s.addTask('r1', 'write the test', 'ana');
+
+  assert.equal(s.claimTask('r1', id, 'ana'), true, 'claiming your own task is a no-op');
+  assert.equal(s.claimTask('r1', id, 'bruno'), false, 'somebody else owns it');
+  assert.equal(s.completeTask('r1', id, 'not mine', 'bruno'), false, 'a stranger cannot close it');
+
+  assert.equal(s.completeTask('r1', id, 'done in test/pay.test.ts', 'ana'), true);
+  assert.equal(s.completeTask('r1', id, 'again', 'ana'), false);
+  assert.equal(s.claimTask('r1', id, 'ana'), false);
+  assert.equal(s.listTasks('r1')[0].result, 'done in test/pay.test.ts');
+  s.close();
+});
+
+test('an unowned task can be closed by whoever takes it', () => {
+  const s = store();
+  const id = s.addTask('r1', 'docs', null);
+  assert.equal(s.completeTask('r1', id, 'wrote it', 'bruno'), true);
+  s.close();
+});
+
+test('mail is unread once, only for its recipient, and can hang off a task', () => {
+  const s = store();
+  s.send('r1', 'ana', 'bruno', 'reuse the guard', 4);
+
   const unread = s.unreadFor('r1', 'bruno');
   assert.equal(unread.length, 1);
+  assert.equal(unread[0].task_id, 4);
   assert.equal(s.unreadFor('r1', 'ana').length, 0);
 
   s.markRead(unread.map((m) => m.id));
   assert.equal(s.unreadFor('r1', 'bruno').length, 0);
-  assert.equal(s.messages('r1').length, 1);
+  assert.equal(s.messages('r1')[0].task_id, 4);
   s.close();
 });
 

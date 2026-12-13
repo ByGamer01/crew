@@ -7,10 +7,16 @@ import { describe, PROVIDERS, which } from './providers.ts';
 import { dryRunPrompts, loadConfig, runTeam, type Config } from './run.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
-const VERSION = '0.1.0';
+const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
+  } catch {
+    return '0.0.0';
+  }
+})();
 const F = '```';
 
-const HELP = `${bold('buzon')} ${VERSION} — a team of local coding agents that talk through a mailbox
+const HELP = `${bold('buzon')} ${VERSION} — a team of local coding agents that work as equals and talk through a mailbox
 
 ${bold('Usage')}
   buzon init [--force]            write buzon.json from the agents installed here
@@ -21,7 +27,7 @@ ${bold('Usage')}
   buzon log <run-id> [member]     print the stored turns
 
 ${bold('up options')}
-  --turns <n>       rounds before the leader closes (default 3, or limits.maxTurns)
+  --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
   --timeout <s>     seconds per agent call (default 900)
   --dry-run         print the prompts and exit, calling nothing
   --yes             skip the confirmation
@@ -67,9 +73,8 @@ async function cmdInit(force: boolean) {
   }
   const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
   const config: Config = {
-    leader: members[0].name,
     members,
-    limits: { maxTurns: 3, timeoutSeconds: 900 },
+    limits: { maxTurns: 4, timeoutSeconds: 900 },
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
   ok(`buzon.json written with ${members.map((m) => m.name).join(', ')}`);
@@ -91,7 +96,7 @@ function cmdDoctor() {
     return;
   }
   const config = loadConfig(repo);
-  line(`  leader: ${config.leader}`);
+  line(`  ${config.members.length} peers, no leader`);
   for (const member of config.members) {
     const info = describe(member.provider);
     const mark = info.ok ? green('✓') : cyan('?');
@@ -109,7 +114,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
 
   if (dry) {
     const prompts = dryRunPrompts({ repo, goal, config });
-    const out = [['leader plan prompt', prompts.plan], ['teammate prompt', prompts.teammate], ['leader final prompt', prompts.final]]
+    const out = [['first round', prompts.kickoff], ['a working round', prompts.round]]
       .map(([title, body]) => `# ${title}\n\n~~~text\n${body}\n~~~\n`)
       .join('\n');
     const dir = join(repo, '.buzon');
@@ -130,7 +135,8 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
   if (flags.yes !== true) {
     heading('Team');
     line(`  goal: ${goal}`);
-    for (const m of config.members) line(`  ${m.name === config.leader ? '*' : ' '} ${m.name} — ${m.provider}${m.model ? ` (${m.model})` : ''}`);
+    for (const m of config.members) line(`  · ${m.name} — ${m.provider}${m.model ? ` (${m.model})` : ''}${m.permission ? ` · ${m.permission}` : ''}`);
+    line(dim('  all peers: nobody assigns work, they claim it from the board'));
     line(dim('\nThis runs real agents in this folder and spends real quota.'));
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await rl.question('Continue? [y/N] ');
@@ -153,7 +159,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
   line(`  run:    ${result.runId}`);
   line(`  report: ${result.reportPath}`);
   const done = result.tasks.filter((t) => t.status === 'done').length;
-  line(`  tasks:  ${done}/${result.tasks.length} done`);
+  line(`  tasks:  ${done}/${result.tasks.length} closed · ${result.rounds} round(s)`);
   line(`  mail:   ${result.messages.length} messages`);
   if (result.failures.length) {
     warn(`${result.failures.length} failed call(s)`);
@@ -197,14 +203,16 @@ function cmdStatus(id?: string) {
   if (!tasks.length) line(dim('  (empty)'));
   for (const task of tasks) {
     const mark = task.status === 'done' ? green('✓') : dim('·');
-    line(`  ${mark} #${task.id} ${task.assignee}: ${task.title}${task.result ? dim(` — ${task.result}`) : ''}`);
+    const who = task.assignee ?? 'unclaimed';
+    line(`  ${mark} #${task.id} ${who.padEnd(10)} ${task.title}${task.result ? dim(` — ${task.result}`) : ''}`);
   }
 
   heading('Mailbox');
   const messages = store.messages(run.id);
   if (!messages.length) line(dim('  (empty)'));
   for (const message of messages.slice(-10)) {
-    line(`  ${cyan(message.from_name)} → ${message.to_name}: ${message.body.replace(/\n/g, ' ').slice(0, 160)}`);
+    const about = message.task_id ? dim(` #${message.task_id}`) : '';
+    line(`  ${cyan(message.from_name)} → ${message.to_name}${about}: ${message.body.replace(/\n/g, ' ').slice(0, 160)}`);
   }
   store.close();
 }

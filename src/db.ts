@@ -12,7 +12,7 @@ export type MemberRow = {
 export type TaskRow = {
   id: number;
   title: string;
-  assignee: string;
+  assignee: string | null;
   status: 'open' | 'done';
   result: string | null;
 };
@@ -21,10 +21,13 @@ export type MessageRow = {
   id: number;
   from_name: string;
   to_name: string;
+  task_id: number | null;
   body: string;
   read: number;
   created_at: string;
 };
+
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 create table if not exists runs (
@@ -48,7 +51,7 @@ create table if not exists tasks (
   id integer primary key autoincrement,
   run_id text not null,
   title text not null,
-  assignee text not null,
+  assignee text,
   status text not null default 'open',
   result text,
   created_at text not null
@@ -58,6 +61,7 @@ create table if not exists messages (
   run_id text not null,
   from_name text not null,
   to_name text not null,
+  task_id integer,
   body text not null,
   read integer not null default 0,
   created_at text not null
@@ -82,7 +86,22 @@ export class Store {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
+
+    const hasTasks = this.db
+      .prepare("select name from sqlite_master where type = 'table' and name = 'tasks'")
+      .get();
+    if (hasTasks) {
+      const version = (this.db.prepare('pragma user_version').get() as { user_version?: number })?.user_version ?? 0;
+      if (version < SCHEMA_VERSION) {
+        this.db.close();
+        throw new Error(
+          `.buzon/buzon.db was written by buzon 0.1 (leader and employees). Delete .buzon/buzon.db and run the team again.`,
+        );
+      }
+    }
+
     this.db.exec(SCHEMA);
+    this.db.exec(`pragma user_version = ${SCHEMA_VERSION}`);
   }
 
   close() {
@@ -127,10 +146,11 @@ export class Store {
     this.db.prepare('update members set turns = turns + 1 where run_id = ? and name = ?').run(runId, name);
   }
 
-  addTask(runId: string, title: string, assignee: string) {
-    this.db
+  addTask(runId: string, title: string, assignee: string | null) {
+    const info = this.db
       .prepare('insert into tasks(run_id, title, assignee, created_at) values (?, ?, ?, ?)')
       .run(runId, title, assignee, now());
+    return Number(info.lastInsertRowid);
   }
 
   listTasks(runId: string) {
@@ -141,25 +161,56 @@ export class Store {
 
   openTasksFor(runId: string, assignee: string) {
     return this.db
-      .prepare("select id, title, assignee, status, result from tasks where run_id = ? and assignee = ? and status = 'open' order by id")
+      .prepare(
+        "select id, title, assignee, status, result from tasks where run_id = ? and assignee = ? and status = 'open' order by id",
+      )
       .all(runId, assignee) as TaskRow[];
   }
 
-  completeTask(runId: string, id: number, result: string) {
-    this.db
-      .prepare("update tasks set status = 'done', result = ? where run_id = ? and id = ?")
-      .run(result, runId, id);
+  unclaimedTasks(runId: string) {
+    return this.db
+      .prepare("select id, title, assignee, status, result from tasks where run_id = ? and assignee is null and status = 'open' order by id")
+      .all(runId) as TaskRow[];
   }
 
-  send(runId: string, from: string, to: string, body: string) {
+  /** First writer wins; claiming your own task again is a no-op that succeeds. */
+  claimTask(runId: string, id: number, assignee: string) {
+    const task = this.getTask(runId, id);
+    if (!task || task.status !== 'open') return false;
+    if (task.assignee) return task.assignee === assignee;
+    const info = this.db
+      .prepare("update tasks set assignee = ? where run_id = ? and id = ? and assignee is null and status = 'open'")
+      .run(assignee, runId, id);
+    return Number(info.changes) > 0;
+  }
+
+  /** Only the owner closes a task; an unowned task can be closed by anyone. */
+  completeTask(runId: string, id: number, result: string, by: string) {
+    const info = this.db
+      .prepare(
+        "update tasks set status = 'done', result = ? where run_id = ? and id = ? and status = 'open' and (assignee is null or assignee = ?)",
+      )
+      .run(result, runId, id, by);
+    return Number(info.changes) > 0;
+  }
+
+  getTask(runId: string, id: number) {
+    return this.db.prepare('select id, title, assignee, status, result from tasks where run_id = ? and id = ?').get(runId, id) as
+      | TaskRow
+      | undefined;
+  }
+
+  send(runId: string, from: string, to: string, body: string, taskId: number | null = null) {
     this.db
-      .prepare('insert into messages(run_id, from_name, to_name, body, created_at) values (?, ?, ?, ?, ?)')
-      .run(runId, from, to, body, now());
+      .prepare('insert into messages(run_id, from_name, to_name, task_id, body, created_at) values (?, ?, ?, ?, ?, ?)')
+      .run(runId, from, to, taskId, body, now());
   }
 
   unreadFor(runId: string, name: string) {
     return this.db
-      .prepare('select id, from_name, to_name, body, read, created_at from messages where run_id = ? and to_name = ? and read = 0 order by id')
+      .prepare(
+        'select id, from_name, to_name, task_id, body, read, created_at from messages where run_id = ? and to_name = ? and read = 0 order by id',
+      )
       .all(runId, name) as MessageRow[];
   }
 
@@ -168,9 +219,9 @@ export class Store {
     for (const id of ids) stmt.run(id);
   }
 
-  messages(runId: string, limit = 200) {
+  messages(runId: string, limit = 500) {
     return this.db
-      .prepare('select id, from_name, to_name, body, read, created_at from messages where run_id = ? order by id limit ?')
+      .prepare('select id, from_name, to_name, task_id, body, read, created_at from messages where run_id = ? order by id limit ?')
       .all(runId, limit) as MessageRow[];
   }
 

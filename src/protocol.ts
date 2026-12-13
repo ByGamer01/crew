@@ -5,25 +5,33 @@
  * Instead each reply ends with a fenced block the orchestrator parses:
  *
  *   ```buzon
- *   msg bruno: the endpoint already returns 402, see src/api/pay.ts
- *   task 2 done: added the retry guard and a test
- *   done: nothing left on my side
+ *   task add cover the 402 path with a test
+ *   task claim 3
+ *   task done 3: added the guard and one test in test/pay.test.ts
+ *   msg bruno #3: the guard lives in src/pay.ts, reuse it
+ *   msg claude: I left the docs alone, they need a different voice
+ *   done: took the retry guard, left the docs to someone else
  *   ```
  *
- * Everything outside the block is treated as prose for the transcript.
+ * Nobody is special: every member can add, claim and close tasks and write to
+ * anybody else. Everything outside the block is prose for the transcript.
  */
 
 export type Directive =
-  | { kind: 'msg'; to: string; body: string }
-  | { kind: 'plan'; assignee: string; title: string }
+  | { kind: 'msg'; to: string; taskId: number | null; body: string }
+  | { kind: 'task-add'; title: string; unowned: boolean }
+  | { kind: 'task-claim'; id: number }
   | { kind: 'task-done'; id: number; result: string }
   | { kind: 'done'; summary: string };
 
 const FENCE = /```buzon[ \t]*\r?\n([\s\S]*?)```/gi;
 
-const MSG = /^msg\s+([a-z0-9_-]+)\s*:\s*(.*)$/i;
-const PLAN = /^plan\s+([a-z0-9_-]+)\s*:\s*(.*)$/i;
-const TASK = /^task\s+(\d+)\s+done\s*:\s*(.*)$/i;
+const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
+// `task add: x` is yours; `task add unowned: x` leaves it on the board for
+// whoever wants it.
+const ADD = /^task\s+add\s*(?:\(?(unowned|open)\)?)?\s*:?\s+(.+)$/i;
+const CLAIM = /^task\s+claim\s+#?(\d+)\s*$/i;
+const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\s*:\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
 
 /** Pull the protocol blocks out of an agent reply and parse them in order. */
@@ -45,27 +53,34 @@ function parseBlock(body: string): Directive[] {
     const trimmed = line.trim();
 
     if (!trimmed) {
-      if (current && 'body' in current) current.body += '\n';
+      if (current?.kind === 'msg') current.body += '\n';
       continue;
     }
 
     const msg = MSG.exec(trimmed);
     if (msg) {
-      current = { kind: 'msg', to: msg[1].toLowerCase(), body: msg[2].trim() };
+      current = { kind: 'msg', to: msg[1].toLowerCase(), taskId: msg[2] ? Number(msg[2]) : null, body: msg[3].trim() };
       out.push(current);
       continue;
     }
 
-    const plan = PLAN.exec(trimmed);
-    if (plan) {
-      current = { kind: 'plan', assignee: plan[1].toLowerCase(), title: plan[2].trim() };
+    const claim = CLAIM.exec(trimmed);
+    if (claim) {
+      current = { kind: 'task-claim', id: Number(claim[1]) };
       out.push(current);
       continue;
     }
 
-    const task = TASK.exec(trimmed);
-    if (task) {
-      current = { kind: 'task-done', id: Number(task[1]), result: task[2].trim() };
+    const add = ADD.exec(trimmed);
+    if (add) {
+      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]) };
+      out.push(current);
+      continue;
+    }
+
+    const doneTask = DONE_TASK.exec(trimmed);
+    if (doneTask) {
+      current = { kind: 'task-done', id: Number(doneTask[1] ?? doneTask[2]), result: doneTask[3].trim() };
       out.push(current);
       continue;
     }
@@ -77,19 +92,29 @@ function parseBlock(body: string): Directive[] {
       continue;
     }
 
-    // A plain line continues whatever came before it.
+    // A plain line continues the directives that wrap: messages and results.
+    // A stray line after a claim or a new task is ignored rather than glued to
+    // the title, which is what happens when an agent adds prose in the block.
     if (current) {
-      if ('body' in current) current.body += (current.body ? '\n' : '') + trimmed;
+      if (current.kind === 'msg') current.body += (current.body ? '\n' : '') + trimmed;
       else if (current.kind === 'done') current.summary += ' ' + trimmed;
       else if (current.kind === 'task-done') current.result += ' ' + trimmed;
     }
   }
 
   return out.filter((d) => {
-    if (d.kind === 'msg') return d.body.trim().length > 0;
-    if (d.kind === 'plan') return d.title.length > 0;
-    if (d.kind === 'task-done') return Number.isFinite(d.id);
-    return d.summary.trim().length > 0;
+    switch (d.kind) {
+      case 'msg':
+        return d.body.trim().length > 0;
+      case 'task-add':
+        return d.title.length > 0;
+      case 'task-done':
+        return Number.isFinite(d.id);
+      case 'task-claim':
+        return Number.isFinite(d.id);
+      case 'done':
+        return d.summary.trim().length > 0;
+    }
   });
 }
 

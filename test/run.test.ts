@@ -7,50 +7,81 @@ import { Store } from '../src/db.ts';
 import { runTeam, type Config } from '../src/run.ts';
 
 // The custom provider runs a shell command, so the whole loop can be exercised
-// without calling a real agent.
-const SPEAKS = "printf '%s\\n' '```buzon' 'msg ana: hola' 'done: ok' '```'";
+// without calling a real agent. It answers differently on the first round.
+const PEER = [
+  "printf '%s' {prompt} | grep -q 'first round'",
+  "&& printf '%s\\n' '```buzon' 'task add: write the guard' 'done: board written' '```'",
+  "|| printf '%s\\n' '```buzon' 'task claim 1' 'task done 1: guard written' 'msg ana #1: the guard is in src/pay.ts' 'done: closed it' '```'",
+].join(' ');
 
-const config: Config = {
-  leader: 'ana',
+const peers: Config = {
   members: [
-    { name: 'ana', provider: 'custom', command: SPEAKS },
-    { name: 'bruno', provider: 'custom', command: SPEAKS },
+    { name: 'ana', provider: 'custom', command: PEER },
+    { name: 'bruno', provider: 'custom', command: PEER },
   ],
   limits: { maxTurns: 2, timeoutSeconds: 30 },
 };
 
-test('runs a team end to end and leaves the leader with no unread mail', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'buzon-run-'));
-  const result = await runTeam({ repo, goal: 'say hi', config });
+test('two peers write the board together and each owns what it wrote', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'buzon-peers-'));
+  const result = await runTeam({ repo, goal: 'add the retry guard', config: peers });
 
-  assert.ok(result.runId);
-  assert.ok(existsSync(result.reportPath), 'report should exist');
   assert.equal(result.failures.length, 0);
+  assert.ok(existsSync(result.reportPath));
 
-  // The leader planned nothing, so the fallback created one task per teammate.
-  assert.equal(result.tasks.length, 1);
+  // Nobody was told what to do: both peers wrote a task in the first round,
+  // and what each wrote belongs to them.
+  assert.equal(result.tasks.length, 2);
+  assert.deepEqual(result.tasks.map((t) => t.assignee).sort(), ['ana', 'bruno']);
+
+  const closed = result.tasks.filter((t) => t.status === 'done');
+  assert.equal(closed.length, 1, 'the fake only closes #1, so the other task stays open');
+  assert.equal(closed[0].id, 1);
+  assert.equal(closed[0].assignee, result.tasks.find((t) => t.id === 1)?.assignee, 'whoever wrote it closes it');
+
+  const about = result.messages.filter((m) => m.task_id !== null);
+  assert.ok(about.length > 0, 'messages should be able to hang off a task');
+
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.match(report, /## Board/);
+  assert.match(report, /## Conversation/);
+  assert.match(report, /write the guard/);
+  assert.match(report, /peers/);
 
   const turns = readdirSync(join(repo, '.buzon', 'runs', result.runId, 'turns'));
   assert.ok(turns.some((f) => f.startsWith('ana-')));
   assert.ok(turns.some((f) => f.startsWith('bruno-')));
 
-  const report = readFileSync(result.reportPath, 'utf8');
-  assert.match(report, /say hi/);
-  assert.match(report, /bruno → ana|ana → ana/, 'mailbox should be in the report');
-
   const store = new Store(join(repo, '.buzon', 'buzon.db'));
-  assert.equal(store.unreadFor(result.runId, 'ana').length, 0);
   assert.equal(store.getRun(result.runId)?.status, 'done');
   store.close();
 });
 
-test('a member that ignores the protocol is not called again', async () => {
+test('the run stops when the board is empty, even with rounds left', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'buzon-idle-'));
+  const result = await runTeam({
+    repo,
+    goal: 'one small thing',
+    config: {
+      members: [{ name: 'ana', provider: 'custom', command: PEER }],
+      limits: { maxTurns: 5, timeoutSeconds: 30 },
+    },
+  });
+
+  const store = new Store(join(repo, '.buzon', 'buzon.db'));
+  const ana = store.listMembers(result.runId).find((m) => m.name === 'ana');
+  assert.equal(ana?.turns, 2, 'one turn to write the board, one to close the task');
+  assert.equal(result.rounds, 1);
+  assert.equal(result.tasks[0].status, 'done');
+  store.close();
+});
+
+test('a peer that ignores the protocol is not called again', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'buzon-mute-'));
   const result = await runTeam({
     repo,
     goal: 'say nothing',
     config: {
-      leader: 'ana',
       members: [
         { name: 'ana', provider: 'custom', command: 'echo silent' },
         { name: 'bruno', provider: 'custom', command: 'echo silent' },
@@ -60,7 +91,11 @@ test('a member that ignores the protocol is not called again', async () => {
   });
 
   const store = new Store(join(repo, '.buzon', 'buzon.db'));
-  const bruno = store.listMembers(result.runId).find((m) => m.name === 'bruno');
-  assert.equal(bruno?.turns, 1, 'silent member runs once, not once per round');
+  for (const member of store.listMembers(result.runId)) {
+    assert.equal(member.turns, 1, `${member.name} should run once, not once per round`);
+  }
+  // Nobody wrote a task, so the goal itself lands on the board, unclaimed.
+  assert.equal(result.tasks.length, 1);
+  assert.equal(result.tasks[0].assignee, null);
   store.close();
 });

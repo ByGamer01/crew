@@ -1,7 +1,7 @@
 {
   "name": "buzon",
-  "version": "0.1.0",
-  "description": "A team of local AI coding agents that work in parallel and talk to each other through a mailbox.",
+  "version": "0.2.0",
+  "description": "Peer team of local AI coding agents: a shared board, a mailbox, no leader.",
   "type": "module",
   "bin": {
     "buzon": "./src/cli.ts"

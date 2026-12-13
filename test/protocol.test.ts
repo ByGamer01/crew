@@ -4,28 +4,37 @@ import { doneSummary, parseDirectives, stripProtocol } from '../src/protocol.ts'
 
 const F = '```';
 
-test('parses messages, task updates and done in one block', () => {
-  const output = `Did the work.\n\n${F}buzon\nmsg ana: the endpoint already returns 402, see src/pay.ts\ntask 2 done: added the retry guard\ndone: nothing left on my side\n${F}`;
+test('parses the whole peer vocabulary in one block', () => {
+  const output = `Did the work.\n\n${F}buzon\ntask add: cover the 402 path\nrandom prose that must not glue to the title\ntask claim 3\ntask done 3: added the guard and one test\nmsg bruno #3: the guard lives in src/pay.ts\nmsg claude: docs are still free\ndone: took the retry guard\n${F}`;
   const directives = parseDirectives(output);
 
-  assert.equal(directives.length, 3);
-  assert.deepEqual(directives[0], { kind: 'msg', to: 'ana', body: 'the endpoint already returns 402, see src/pay.ts' });
-  assert.deepEqual(directives[1], { kind: 'task-done', id: 2, result: 'added the retry guard' });
-  assert.deepEqual(directives[2], { kind: 'done', summary: 'nothing left on my side' });
+  assert.deepEqual(directives[0], { kind: 'task-add', title: 'cover the 402 path', unowned: false });
+  assert.deepEqual(directives[1], { kind: 'task-claim', id: 3 });
+  assert.deepEqual(directives[2], { kind: 'task-done', id: 3, result: 'added the guard and one test' });
+  assert.deepEqual(directives[3], { kind: 'msg', to: 'bruno', taskId: 3, body: 'the guard lives in src/pay.ts' });
+  assert.deepEqual(directives[4], { kind: 'msg', to: 'claude', taskId: null, body: 'docs are still free' });
+  assert.deepEqual(directives[5], { kind: 'done', summary: 'took the retry guard' });
+});
+
+test('accepts task add without a colon', () => {
+  const [directive] = parseDirectives(`${F}buzon\ntask add write the changelog\n${F}`);
+  assert.deepEqual(directive, { kind: 'task-add', title: 'write the changelog', unowned: false });
+});
+
+test('a task can be left unowned for whoever wants it', () => {
+  const [directive] = parseDirectives(`${F}buzon\ntask add unowned: docs for divide\n${F}`);
+  assert.deepEqual(directive, { kind: 'task-add', title: 'docs for divide', unowned: true });
 });
 
 test('keeps wrapped message lines in the body', () => {
-  const output = `${F}buzon\nmsg bruno: first line\n  second line\ndone: ok\n${F}`;
-  const [message] = parseDirectives(output);
+  const [message] = parseDirectives(`${F}buzon\nmsg bruno: first line\n  second line\ndone: ok\n${F}`);
   assert.equal(message.kind, 'msg');
   assert.equal(message.kind === 'msg' && message.body, 'first line\nsecond line');
 });
 
-test('reads a plan block from the leader', () => {
-  const output = `${F}buzon\nplan bruno: add the retry guard in src/pay.ts\nplan carla: cover it with a test\ndone: plan ready\n${F}`;
-  const directives = parseDirectives(output);
-  assert.deepEqual(directives[0], { kind: 'plan', assignee: 'bruno', title: 'add the retry guard in src/pay.ts' });
-  assert.deepEqual(directives[1], { kind: 'plan', assignee: 'carla', title: 'cover it with a test' });
+test('does not treat a claim with extra words as a claim', () => {
+  const directives = parseDirectives(`${F}buzon\ntask claim 3 please\n${F}`);
+  assert.equal(directives.length, 0);
 });
 
 test('ignores empty messages and survives a reply with no protocol', () => {
@@ -39,7 +48,6 @@ test('strips the protocol block from the prose', () => {
 });
 
 test('doneSummary reads the last done line', () => {
-  const output = `${F}buzon\ndone: first\n${F}\nmore prose`;
-  assert.equal(doneSummary(output), 'first');
+  assert.equal(doneSummary(`${F}buzon\ndone: first\n${F}\nmore prose`), 'first');
   assert.equal(doneSummary('nothing'), undefined);
 });
