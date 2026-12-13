@@ -2214,6 +2214,10 @@ fn main() {
                 }),
                 // Three panes: below this the sidebar and the pane fight.
                 window_min_size: Some(size(px(900.), px(640.))),
+                // Linux groups the window under this name, which is what the
+                // .desktop entry matches; on macOS we drag it ourselves.
+                app_id: Some("crew".to_string()),
+                app_owns_titlebar_drag: cfg!(target_os = "macos"),
                 ..Default::default()
             },
             move |_, cx| {

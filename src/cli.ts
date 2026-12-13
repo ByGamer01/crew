@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
 import { describe, describeUsage, PROVIDERS, which } from './providers.ts';
@@ -273,8 +273,9 @@ async function cmdDesktop(folder?: string) {
   const target = folder ? resolve(folder) : process.cwd();
   // The native GPUI shell: a Rust binary that spawns this same CLI's `ui`
   // command as a child and renders it in a window with no webview.
-  const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'target', 'release', 'crew-desktop');
-  const debugBin = bin.replace('target/release/', 'target/debug/');
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'target', 'release', `crew-desktop${exe}`);
+  const debugBin = bin.replace(`target${sep}release${sep}`, `target${sep}debug${sep}`);
   const shell = [bin, debugBin].find((p) => existsSync(p));
   if (!shell) {
     fail([
