@@ -211,9 +211,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       };
     };
 
-    const saveTurn = (member: string, round: number, prompt: string, call: Call) => {
+    const saveTurn = (member: string, round: number, prompt: string, call: Call, part = '') => {
       writeFileSync(
-        join(turnsDir, `${member}-${String(round).padStart(2, '0')}.md`),
+        join(turnsDir, `${member}-${String(round).padStart(2, '0')}${part}.md`),
         [
           `# ${member} · round ${round}`,
           '',
@@ -239,6 +239,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       round: number,
       prompt: string,
       others: Array<{ name: string; text: string }> = [],
+      /** A second call in the same round: an answer to a teammate, or going on after one. */
+      part: '' | '-answer' | '-after' = '',
+      fallbackSummary: string | null = null,
     ) => {
       const startedAt = new Date().toISOString();
       step(member.name, dim(`round ${round}…`));
@@ -263,9 +266,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         step(member.name, dim(describeUsage(call.usage)));
       }
       if (overBudget()) noteBudgetHit();
-      saveTurn(member.name, round, prompt, call);
+      saveTurn(member.name, round, prompt, call, part);
       const said = parseDirectives(call.text);
-      const summary = [...said].reverse().find((d) => d.kind === 'done');
+      const summary = [...said].reverse().find((d) => d.kind === 'done') ?? (fallbackSummary ? { kind: 'done' as const, summary: fallbackSummary } : undefined);
       store.recordTurn(
         runId,
         member.name,
@@ -283,12 +286,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       return call;
     };
 
+    /** Applies a reply's directives and returns the questions it asks teammates. */
     const apply = (member: MemberConfig, text: string) => {
       const directives = parseDirectives(text);
+      const asks: Array<{ to: string; question: string }> = [];
       if (!directives.length) {
         muted.add(member.name);
         warn(`${member.name} ignored the protocol; not calling it again`);
-        return;
+        return asks;
       }
       for (const d of directives) {
         switch (d.kind) {
@@ -328,10 +333,52 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             step(member.name, dim(`→ ${d.to}${d.taskId ? ` #${d.taskId}` : ''}`));
             break;
           }
+          case 'ask':
+            if (d.to === member.name || !config.members.some((m) => m.name === d.to) || muted.has(d.to)) {
+              step(member.name, dim(`cannot ask "${d.to}", dropped`));
+            } else asks.push({ to: d.to, question: d.question });
+            break;
           case 'done':
             break;
         }
       }
+      return asks;
+    };
+
+    /**
+     * "Claude asks Gemini": the teammates asked answer now, each in its own
+     * conversation, and the asker goes on in the same round with the answers.
+     * Only once per turn, so two members cannot keep asking each other.
+     */
+    const consult = async (asker: MemberConfig, round: number, asks: Array<{ to: string; question: string }>, prompt: string) => {
+      const answers = await Promise.all(
+        asks.map(async ({ to, question }) => {
+          const peer = config.members.find((m) => m.name === to) as MemberConfig;
+          if (overBudget() || wouldOverspend(peer)) return { to, text: '(not asked: the budget is spent)' };
+          store.markRead([store.send(runId, asker.name, to, question)]);
+          const call = await takeTurn(
+            peer,
+            round,
+            [
+              `You are ${peer.name}, in a crew working on this repository. Goal: ${goal}`,
+              `${asker.name} asks you, and is waiting for your answer before going on:\n\n${question}`,
+              `Answer in a few lines. You may read the repository; do not edit files and do not write a crew block: your whole reply goes back to ${asker.name}.`,
+            ].join('\n\n'),
+            [],
+            '-answer',
+            `answered ${asker.name}`,
+          );
+          const text = call.error ? `(no answer: ${call.error})` : call.text.replace(/```crew[\s\S]*?```/gi, '').trim() || '(an empty answer)';
+          store.markRead([store.send(runId, to, asker.name, text)]);
+          return { to, text };
+        }),
+      );
+      if (overBudget() || wouldOverspend(asker)) return;
+      const replies = `Answers to what you asked:\n${answers.map((a) => `- ${a.to}: ${a.text}`).join('\n')}\n\nGo on with your turn using them, then end with exactly one crew block. You cannot ask again this round.`;
+      // A CLI that cannot resume does not remember its first call, so it gets that prompt again.
+      const resumes = sessions.has(asker.name) && getProvider(asker.provider)?.resumable === true;
+      const call = await takeTurn(asker, round, resumes ? replies : `${prompt}\n\n${replies}`, [], '-after');
+      if (!call.error) apply(asker, call.text);
     };
 
     const turn = async (member: MemberConfig, round: number, stage?: number) => {
@@ -342,7 +389,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       // A failed call is not a protocol breach, and its mail stays unread for the next one.
       if (call.error) return;
       store.markRead(built.unread.map((m) => m.id));
-      apply(member, call.text);
+      const asks = apply(member, call.text);
+      if (asks.length) await consult(member, round, asks, built.prompt);
     };
     const parallel = (members: MemberConfig[], round: number) =>
       Promise.allSettled(members.map((m) => turn(m, round))).then(reportRejected);

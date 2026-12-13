@@ -13,6 +13,8 @@ export type MemberConfig = {
   permission?: 'edits' | 'full';
   /** How hard the agent thinks (claude: low…max, agy: none…max). Lower is cheaper. */
   effort?: string;
+  /** Claude Code only: keep your own MCP servers in this member's calls (off by default: they cost input). */
+  mcp?: boolean;
   /**
    * Extra environment for this member's CLI, merged over the parent's. This is
    * how a seat is pointed at a local model: an OpenAI- or Anthropic-compatible

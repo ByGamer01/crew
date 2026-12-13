@@ -12,17 +12,17 @@ The team definition, one file in the *target* repo (not this one): members, the 
 
 ## Why this shape
 
-Per-repo plain JSON because the factory is configured once and read at every run: `crew up`, the web UI's start button and the doctor all load the same file, so there is exactly one place a team is defined. A crew 0.1 `leader` field still works: it becomes a lead run with that member as lead (`src/config.ts:95`).
+Per-repo plain JSON because the factory is configured once and read at every run: `crew up`, the web UI's start button and the doctor all load the same file, so there is exactly one place a team is defined. A crew 0.1 `leader` field still works: it becomes a lead run with that member as lead (`src/config.ts:97`).
 
 ## Shape
 
 - `Config`: `members: MemberConfig[]`, optional `flow` (`peers`, `lead`, `relay`) and `lead`, optional `limits { maxTurns, timeoutSeconds, maxUsd }` — `src/config.ts:24`; defaults applied in the loop: 4 turns, 900 s per call.
-- `resolveFlow` picks the run's flow and lead (a run's `--lead`/`--relay` or the window's choice over crew.json) and refuses a lead outside the crew — `src/config.ts:63`.
-- `loadConfig` throws if the file is missing, has no members or names a lead that is not one — `src/config.ts:89`.
+- `resolveFlow` picks the run's flow and lead (a run's `--lead`/`--relay` or the window's choice over crew.json) and refuses a lead outside the crew — `src/config.ts:65`.
+- `loadConfig` throws if the file is missing, has no members or names a lead that is not one — `src/config.ts:91`.
 - Read by: the CLI (`crew up`, `doctor`), the web server (`statePayload` tries and shows null — `src/server.ts:51`), the loop.
 - Example: `crew.example.json` at the repo root.
 
-Citations: `src/config.ts:24`, `src/config.ts:63`, `src/config.ts:89`
+Citations: `src/config.ts:24`, `src/config.ts:65`, `src/config.ts:91`
 
 ## Connected to
 

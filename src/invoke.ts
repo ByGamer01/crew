@@ -39,6 +39,7 @@ export function invoke(args: {
     permission: args.member.permission ?? 'edits',
     session: args.session ?? undefined,
     effort: args.member.effort,
+    mcp: args.member.mcp,
   });
 
   return new Promise((resolve) => {
@@ -82,7 +83,10 @@ export function invoke(args: {
       const result = parsed();
       finish({
         ...result,
-        error: code === 0 ? null : err.trim().slice(-600) || `exited with code ${code}`,
+        error:
+          code !== 0
+            ? err.trim().slice(-600) || `exited with code ${code}`
+            : (result.error ?? (result.text.trim() ? null : 'replied with nothing')),
         exitCode: code,
       });
     });

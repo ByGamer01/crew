@@ -26,6 +26,8 @@ export type BuildContext = {
   session?: string;
   /** How hard the agent should think; lower is cheaper. */
   effort?: string;
+  /** Keep the user's own MCP servers; off by default, they are most of a call's input. */
+  mcp?: boolean;
 };
 
 export type Usage = {
@@ -41,6 +43,8 @@ export type ParsedOutput = {
   text: string;
   session: string | null;
   usage: Usage | null;
+  /** Why a call that exited cleanly still produced nothing, when the CLI says. */
+  error?: string;
 };
 
 export type Provider = {
@@ -79,7 +83,7 @@ export const PROVIDERS: Provider[] = [
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     // edits: the agent writes files without a prompt but cannot run commands,
     // so it verifies by reading. full: it can also run the tests.
-    build: (prompt, { model, permission, session, effort }) => ({
+    build: (prompt, { model, permission, session, effort, mcp }) => ({
       cmd: 'claude',
       args: [
         // --resume replays the conversation instead of paying for a fresh
@@ -87,6 +91,9 @@ export const PROVIDERS: Provider[] = [
         ...(session ? ['--resume', session] : []),
         '-p',
         prompt,
+        // Every MCP server the user installed rides along on each call: measured
+        // at more than half the input of a short call, for tools a crew turn rarely needs.
+        ...(mcp ? [] : ['--strict-mcp-config']),
         ...(permission === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
         ...(model ? ['--model', model] : []),
         ...(effort ? ['--effort', effort] : []),
@@ -417,7 +424,12 @@ export function parseOutput(providerId: string, stdout: string): ParsedOutput {
     return { text: json.result, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost) };
   }
   if (providerId === 'agy' && typeof json.response === 'string') {
-    return { text: json.response, session: nonEmpty(json.conversation_id), usage: usageFrom(json.usage, cost) };
+    // Headless agy cannot ask for a permission, so a blocked tool ends the turn with nothing said.
+    const denied = Array.isArray(json.denied_actions)
+      ? (json.denied_actions as { display_name?: unknown }[]).map((d) => String(d.display_name ?? 'a tool'))
+      : [];
+    const error = !json.response.trim() && denied.length ? `needed ${denied.join(', ')}, which this seat may not use (permission "edits")` : undefined;
+    return { text: json.response, session: nonEmpty(json.conversation_id), usage: usageFrom(json.usage, cost), error };
   }
   if (providerId === 'gemini' && typeof json.response === 'string') {
     return { text: json.response, session: null, usage: null };

@@ -305,3 +305,15 @@ test('a plan-mode run proposes without owning anything', async () => {
   assert.ok(result.tasks.every((t) => t.status === 'open'), 'nothing is closed in plan mode');
   assert.ok(result.messages.some((m) => m.body.includes('retry idea') || m.body.includes('agreed')), 'peers debate in plan mode');
 });
+
+test('an empty reply is a failed call, so the member is tried again instead of muted', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-empty-'));
+  const result = await runTeam({
+    repo,
+    goal: 'one small thing',
+    config: { members: [{ name: 'ana', provider: 'custom', command: 'true' }], limits: { maxTurns: 2, timeoutSeconds: 30 } },
+  });
+  assert.ok(result.failures.every((f) => f.error === 'replied with nothing'));
+  // Round 0, then both rounds: the unclaimed goal keeps it called, never muted.
+  assert.equal(result.failures.length, 3);
+});

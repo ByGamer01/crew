@@ -77,6 +77,8 @@ test('resuming passes the session back to the CLI', () => {
   assert.ok(agy.args.includes('c1'));
 
   const fresh = getProvider('claude')!.build('hello', { repo: '.', permission: 'edits' });
+  assert.ok(fresh.args.includes('--strict-mcp-config'), "the user's MCP servers stay out of a crew call");
+  assert.ok(!getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', mcp: true }).args.includes('--strict-mcp-config'));
   assert.ok(!fresh.args.includes('--resume'));
 });
 
@@ -109,4 +111,12 @@ test('an effort the CLI does not know is refused before anything runs', async ()
     }),
     /effort "turbo" is not one of low, medium, high, xhigh, max/,
   );
+});
+
+test('an agy turn blocked on a permission is a failure with its reason, not silence', () => {
+  const out = JSON.stringify({ conversation_id: 'c1', response: '', usage: { input_tokens: 10, output_tokens: 2 }, denied_actions: [{ action: 'command', display_name: 'Bash' }] });
+  const parsed = parseOutput('agy', out);
+  assert.equal(parsed.text, '');
+  assert.match(parsed.error ?? '', /needed Bash/);
+  assert.equal(parseOutput('agy', JSON.stringify({ response: 'done', denied_actions: [{ display_name: 'Bash' }] })).error, undefined);
 });

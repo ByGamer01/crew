@@ -5,6 +5,22 @@ const me = /You are ([a-z0-9_-]+)/.exec(prompt)?.[1] ?? 'nobody';
 const mine = [...(prompt.split('Your open tasks:')[1] ?? '').matchAll(/^- #(\d+) /gm)].map((m) => m[1]);
 const lines = [];
 
+// Asked by a teammate: a plain answer, no block.
+if (prompt.includes('is waiting for your answer')) {
+  console.log(`${me} says the guard lives in src/pay.ts`);
+  process.exit(0);
+}
+// Asked first, then going on with the answer in the same round.
+if (prompt.includes('ask before you hand out') && prompt.includes('first round') && !prompt.includes('Answers to what you asked')) {
+  console.log(['```crew', 'ask bruno: where does the guard live?', `done: ${me} asked first`, '```'].join('\n'));
+  process.exit(0);
+}
+if (prompt.includes('Answers to what you asked')) {
+  const answer = /- bruno: (.*)/.exec(prompt)?.[1] ?? 'no answer';
+  console.log(['```crew', `task add for bruno: extend the guard (${answer})`, `done: ${me} used the answer`, '```'].join('\n'));
+  process.exit(0);
+}
+
 if (prompt.includes('the lead of a crew')) {
   if (prompt.includes('first round')) {
     lines.push('task add for bruno: write the guard', 'task add for cara: test the guard');

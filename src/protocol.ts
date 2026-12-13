@@ -11,6 +11,7 @@
  *   task done 3: added the guard and one test in test/pay.test.ts
  *   msg bruno #3: the guard lives in src/pay.ts, reuse it
  *   msg claude: I left the docs alone, they need a different voice
+ *   ask gemini: does the README already describe the retry rule?
  *   done: took the retry guard, left the docs to someone else
  *   ```
  *
@@ -25,7 +26,9 @@ export type Directive =
   | { kind: 'task-add'; title: string; unowned: boolean; for: string | null }
   | { kind: 'task-claim'; id: number }
   | { kind: 'task-done'; id: number; result: string }
-  | { kind: 'done'; summary: string };
+  | { kind: 'done'; summary: string }
+  /** A question for a teammate, answered in the same round before the asker goes on. */
+  | { kind: 'ask'; to: string; question: string };
 
 const FENCE = /```crew[ \t]*\r?\n([\s\S]*?)```/gi;
 
@@ -38,6 +41,7 @@ const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
 const CLAIM = /^task\s+claim\s+#?(\d+)\s*$/i;
 const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\s*:\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
+const ASK = /^ask\s+([a-z0-9_-]+)\s*:\s*(.+)$/i;
 
 /** Pull the protocol blocks out of an agent reply and parse them in order. */
 export function parseDirectives(output: string): Directive[] {
@@ -65,6 +69,13 @@ function parseBlock(body: string): Directive[] {
     const msg = MSG.exec(trimmed);
     if (msg) {
       current = { kind: 'msg', to: msg[1].toLowerCase(), taskId: msg[2] ? Number(msg[2]) : null, body: msg[3].trim() };
+      out.push(current);
+      continue;
+    }
+
+    const ask = ASK.exec(trimmed);
+    if (ask) {
+      current = { kind: 'ask', to: ask[1].toLowerCase(), question: ask[2].trim() };
       out.push(current);
       continue;
     }
@@ -109,6 +120,7 @@ function parseBlock(body: string): Directive[] {
     // the title, which is what happens when an agent adds prose in the block.
     if (current) {
       if (current.kind === 'msg') current.body += (current.body ? '\n' : '') + trimmed;
+      else if (current.kind === 'ask') current.question += ' ' + trimmed;
       else if (current.kind === 'done') current.summary += ' ' + trimmed;
       else if (current.kind === 'task-done') current.result += ' ' + trimmed;
     }
@@ -126,6 +138,8 @@ function parseBlock(body: string): Directive[] {
         return Number.isFinite(d.id);
       case 'done':
         return d.summary.trim().length > 0;
+      case 'ask':
+        return d.question.length > 0;
     }
   });
 }

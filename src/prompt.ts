@@ -30,6 +30,7 @@ const PROTOCOL_RULES = [
   '  msg <member>: <message>',
   '  msg <member> #<id>: <message about that task>',
   '  msg human: <question for the person running the crew>',
+  '  ask <member>: <a question you need answered now: they answer this round and you go on with the answer>',
   '  done: <one line summary of your round>',
   '- Never invent ids: use the ids on the board.',
 ].join('\n');
@@ -64,7 +65,8 @@ export function renderInbox(messages: MessageRow[]) {
 
 export function renderTeam(config: Config, self: string) {
   return config.members
-    .map((m) => `${m.name} (${m.provider}${m.role ? `, ${m.role}` : ''})${m.name === self ? ' — you' : ''}`)
+    // Who may run commands decides who can be handed "run the tests".
+    .map((m) => `${m.name} (${m.provider}${m.role ? `, ${m.role}` : ''}, ${m.permission === 'full' ? 'edits files and runs commands' : 'edits files, cannot run commands'})${m.name === self ? ' — you' : ''}`)
     .join(', ');
 }
 
@@ -121,6 +123,7 @@ export function peerPrompt(args: {
   const shared = [
     "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
     '- You are allowed to disagree. If a task is wrong or duplicated, say so in a message and explain why.',
+    "- If you cannot go on without a teammate's answer, `ask <member>: <question>`: they answer this round and you continue with it. A plain `msg` is read on their next turn.",
     '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',
   ];
   const steps: string[] =
@@ -203,7 +206,7 @@ export function peerPrompt(args: {
         : '- If you find something nobody wrote down (a test, a doc line, a broken edge case), add it.',
       planning
         ? '- Do NOT claim tasks, close tasks or edit files in planning mode: this phase is analysis and debate only.'
-        : '- Answer whoever wrote to you. If you need a decision or a hand, message the person who owns that part, quoting the task id.',
+        : "- Answer whoever wrote to you. If you need a decision or a hand, message the person who owns that part, quoting the task id; if you cannot go on without the answer, `ask <member>: <question>` and they answer this round.",
       planning
         ? "- If a decision is the human's (scope, taste, budget), ask with `msg human: <question>`."
         : '- Stay inside the files your tasks involve: the others are editing other files at the same time. Do not run git commands that rewrite history and do not push.',

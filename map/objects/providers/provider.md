@@ -16,6 +16,8 @@ Each agent CLI has its own print-mode, permission, model and effort flags, so th
 
 ## Shape
 
+- Claude Code calls start with `--strict-mcp-config` unless the member sets `"mcp": true`: the user's own MCP servers were more than half the input of a short call — `src/providers.ts:94`.
+
 - `PROVIDERS` (`src/providers.ts:70`): `claude`, `agy`, `codex`, `ollama`, then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:153`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
 - An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:52`).
 - `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:409`).
@@ -29,7 +31,7 @@ Citations: `src/providers.ts:70`, `src/providers.ts:548`, `src/auth.ts:72`
 ## Connected to
 
 - **owned-by:** a [member](../board/member.md) config names one by `id`.
-- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:86`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:90`).
+- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:86`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:91`).
 - **looks-like-but-is-not:** OpenRouter is not a CLI: its entry is Claude Code with a different endpoint.
 
 ## If you change this

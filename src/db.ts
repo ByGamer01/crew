@@ -322,9 +322,10 @@ export class Store {
   }
 
   send(runId: string, from: string, to: string, body: string, taskId: number | null = null) {
-    this.db
+    const info = this.db
       .prepare('insert into messages(run_id, from_name, to_name, task_id, body, created_at) values (?, ?, ?, ?, ?, ?)')
       .run(runId, from, to, taskId, body, now());
+    return Number(info.lastInsertRowid);
   }
 
   unreadFor(runId: string, name: string) {

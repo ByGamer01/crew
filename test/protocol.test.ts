@@ -33,6 +33,11 @@ test('a task can be handed to a teammate by name', () => {
   assert.deepEqual(directives[2], { kind: 'task-add', title: 'for the docs: stays mine', unowned: false, for: null });
 });
 
+test('a member can ask a teammate a question, wrapped over lines', () => {
+  const [ask] = parseDirectives(`${F}crew\nask Gemini: does the README\n  describe the retry rule?\ndone: asked\n${F}`);
+  assert.deepEqual(ask, { kind: 'ask', to: 'gemini', question: 'does the README describe the retry rule?' });
+});
+
 test('keeps wrapped message lines in the body', () => {
   const [message] = parseDirectives(`${F}crew\nmsg bruno: first line\n  second line\ndone: ok\n${F}`);
   assert.equal(message.kind, 'msg');

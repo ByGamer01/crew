@@ -126,10 +126,13 @@ spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
    task done 3: added the guard in src/pay.ts and covered it
    task add for codex: cover the 402 path with a test
    msg agy #3: reuse the guard, do not write a second one
+   ask codex: which test covers the 402 path today?
    msg human: should reduced VAT rates be set per product?
    done: took the retry guard, docs still free
    ```
    ````
+
+   `ask` is the one call that does not wait a round: crew puts the question to that teammate at once, in its own conversation, and hands the answer back so the asker goes on in the same round. Once per turn, so two members cannot keep asking each other.
 
 4. **The end.** When the board is empty, the rounds run out or the budget would be crossed, crew writes `report.md`: the board, every message and the `git diff --stat`.
 
@@ -213,6 +216,7 @@ The flags for OpenCode and everything below it come from each CLI's documentatio
 `{prompt}` becomes the prompt (without it, the prompt goes on stdin). `status` exits 0 when signed in and prints the account on its first line.
 
 - **`permission`**: `edits` (the default) reads and writes files. `full` may also run commands, so it can run the tests itself.
+- **`mcp`** (Claude Code): crew starts each call without your own MCP servers, which were more than half the input of a short call when measured. `"mcp": true` keeps them for that member.
 - **`env`**: extra environment for one member. Point a CLI at a model on your own machine with `"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"` (for example [Strata](https://github.com/Niko1221/Strata) or llama.cpp's server) and that seat costs nothing.
 - **`maxTurns`** is a safety limit, not a knob: rounds exist to move the board, so a run usually ends long before it.
 
@@ -229,7 +233,7 @@ Use the same provider twice with different roles for two seats on one subscripti
 ## Limits
 
 - Mail is read at the start of a member's next turn, never mid-turn.
-- A lead hands work out at the end of its turn and reads the results on its next one: it cannot call a teammate in the middle of a turn.
+- A lead hands work out at the end of its turn and reads the results on its next one. `ask` gets an answer within the round, but only between two calls of the asker, not in the middle of one.
 - Rounds are synchronous: a fast peer waits for the slow one.
 - With worktrees on, peers do not see each other's edits while they work.
 - The budget prices a call with that member's last one, so a call that suddenly costs more can cross it by the difference.

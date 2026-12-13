@@ -80,6 +80,20 @@ test('a follow-up continues the same run, board and sessions', async () => {
   assert.ok(again.messages.some((m) => m.from_name === 'ana' && m.to_name === 'human' && m.body.includes('follow-up')));
 });
 
+test('a member asks a teammate and goes on with the answer in the same round', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'ask before you hand out the guard work', config: crew('ana', 'bruno'), flow: 'lead', lead: 'ana' });
+
+  const { turns } = turnsOf(dir, result.runId);
+  // ana asks, bruno answers, ana goes on: three calls, all in round 0.
+  assert.deepEqual(turns.slice(0, 3), ['ana@0', 'bruno@0', 'ana@0']);
+  assert.equal(result.tasks[0].title, 'extend the guard (bruno says the guard lives in src/pay.ts)');
+  assert.equal(result.tasks[0].assignee, 'bruno');
+  // The question and the answer are in the thread, already read.
+  assert.ok(result.messages.some((m) => m.from_name === 'ana' && m.to_name === 'bruno' && m.body === 'where does the guard live?' && m.read === 1));
+  assert.ok(result.messages.some((m) => m.from_name === 'bruno' && m.to_name === 'ana' && m.body.includes('src/pay.ts') && m.read === 1));
+});
+
 test('a lead that is not in the crew is refused before anything runs', async () => {
   await assert.rejects(runTeam({ repo: repo(), goal: 'x', config: crew('ana'), flow: 'lead', lead: 'zoe' }), /not in the crew/);
 });
