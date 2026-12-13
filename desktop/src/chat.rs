@@ -187,7 +187,7 @@ pub fn chat_entries(run: &RunDetail) -> Vec<Entry> {
         i += 1;
     }
     for t in &run.tasks {
-        if let (Some(from), Some(to)) = (&t.author, &t.assignee) {
+        if let (true, Some(from), Some(to)) = (t.given, &t.author, &t.assignee) {
             if from != to {
                 timed.push((t.at.clone(), Entry::Gave { from: from.clone(), to: to.clone(), task: t.id, title: t.title.clone() }));
             }
@@ -364,11 +364,14 @@ mod tests {
             assignee: Some(assignee.into()),
             status: "open".into(),
             author: Some(author.into()),
+            given: author != assignee,
             at: "2026-01-01T00:00:01Z".into(),
         };
-        let run = RunDetail { tasks: vec![task("claude", "agy"), task("agy", "agy")], ..RunDetail::default() };
+        // A task claude wrote unowned and agy claimed: author and assignee differ, but nobody handed it over.
+        let claimed = Task { given: false, ..task("claude", "agy") };
+        let run = RunDetail { tasks: vec![task("claude", "agy"), task("agy", "agy"), claimed], ..RunDetail::default() };
         let e = chat_entries(&run);
-        assert_eq!(e.len(), 1, "a task its writer kept is not a handoff");
+        assert_eq!(e.len(), 1, "a kept or claimed task is not a handoff");
         assert!(matches!(&e[0], Entry::Gave { from, to, .. } if from == "claude" && to == "agy"));
     }
 }

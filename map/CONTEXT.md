@@ -14,7 +14,7 @@ The subject tree (`src/`, `desktop/`, `test/`) is live code; this map is its ind
 | **leftover** | Still present, not the main path. Touch only if that path is in scope. |
 | **ghost** | Named or filed, not wired. Do not implement against it. |
 
-Known placements: the `leader` field in old `crew.json` files becomes a lead run (`src/config.ts:100`); the v0.1 database shape is ghost (refused at open — `src/db.ts:178`).
+Known placements: the `leader` field in old `crew.json` files becomes a lead run (`src/config.ts:100`); the v0.1 database shape is ghost (refused at open — `src/db.ts:186`).
 
 ## Reading order
 

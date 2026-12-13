@@ -125,6 +125,20 @@ test('a follow-up for a member who left crew.json is refused, not swallowed', as
   );
 });
 
+test('a run remembers who handed what, and each member\'s effort', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  config.members[1].effort = 'low';
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  const store = new Store(join(dir, '.crew', 'crew.db'));
+  const members = store.listMembers(result.runId);
+  const tasks = store.listTasks(result.runId);
+  store.close();
+  assert.equal(members.find((m) => m.name === 'bruno')?.effort, 'low');
+  // Every task here was handed out by the lead.
+  assert.ok(tasks.length > 0 && tasks.every((t) => t.given === 1));
+});
+
 test('a lead that is not in the crew is refused before anything runs', async () => {
   await assert.rejects(runTeam({ repo: repo(), goal: 'x', config: crew('ana'), flow: 'lead', lead: 'zoe' }), /not in the crew/);
 });

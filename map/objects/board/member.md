@@ -8,7 +8,7 @@ entity: src/config.ts
 
 # Member
 
-One peer of the team. Two homes, one noun: the `crew.json` entry (`MemberConfig`, `src/config.ts:6`) and the `members` table row (`src/db.ts:41`).
+One peer of the team. Two homes, one noun: the `crew.json` entry (`MemberConfig`, `src/config.ts:6`) and the `members` table row (`src/db.ts:45`).
 
 ## Why this shape
 
@@ -17,11 +17,11 @@ A member is only: a name the others see, the provider that runs it, an optional 
 ## Shape
 
 - `MemberConfig`: `name`, `provider`, optional `model`, `role`, `command` (custom provider only), `permission` (`edits` default | `full`) — `src/config.ts:6`.
-- `members` table: `run_id`, `name`, `provider`, `model`, `role`, `turns` (bumped per turn — `src/db.ts:151`); primary key `(run_id, name)` — `src/db.ts:41`.
+- `members` table: `run_id`, `name`, `provider`, `model`, `role`, `turns` (bumped per turn — `src/db.ts:159`); primary key `(run_id, name)` — `src/db.ts:45`.
 - `loadConfig` refuses a `crew.json` with zero members or a lead outside the crew; a crew 0.1 `leader` becomes a lead run — `src/config.ts:94`.
 - The child process gets the member identity in its environment: `CREW_MEMBER`, `CREW_PROVIDER` (`src/invoke.ts:51`).
 
-Citations: `src/config.ts:6`, `src/db.ts:41`, `src/invoke.ts:51`
+Citations: `src/config.ts:6`, `src/db.ts:45`, `src/invoke.ts:51`
 
 ## Connected to
 

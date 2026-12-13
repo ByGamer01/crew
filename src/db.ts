@@ -8,6 +8,8 @@ export type MemberRow = {
   provider: string;
   model: string | null;
   role: string | null;
+  /** The effort this run used for the member, so a continued run keeps it. */
+  effort?: string | null;
 };
 
 /**
@@ -34,6 +36,8 @@ export type TaskRow = {
   author: string | null;
   /** Only `listTasks` reads it: the window places a handed-out task in the chat by it. */
   created_at?: string;
+  /** 1 when its author handed it to someone else (`task add for`), not when it was claimed. */
+  given?: number;
 };
 
 export type MessageRow = {
@@ -46,7 +50,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /** Columns added after version 4, with defaults, so older databases keep their history. */
 const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
@@ -55,6 +59,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['runs', 'lead', 'lead text'],
   ['tasks', 'author', 'author text'],
   ['members', 'session', 'session text'],
+  ['members', 'effort', 'effort text'],
+  ['tasks', 'given', 'given integer not null default 0'],
 ];
 
 const SCHEMA = `
@@ -77,6 +83,7 @@ create table if not exists members (
   role text,
   turns integer not null default 0,
   session text,
+  effort text,
   primary key (run_id, name)
 );
 create table if not exists tasks (
@@ -87,6 +94,7 @@ create table if not exists tasks (
   status text not null default 'open',
   result text,
   author text,
+  given integer not null default 0,
   created_at text not null
 );
 create table if not exists messages (
@@ -241,8 +249,8 @@ export class Store {
 
   addMember(runId: string, m: MemberRow) {
     this.db
-      .prepare('insert or replace into members(run_id, name, provider, model, role) values (?, ?, ?, ?, ?)')
-      .run(runId, m.name, m.provider, m.model, m.role);
+      .prepare('insert or replace into members(run_id, name, provider, model, role, effort) values (?, ?, ?, ?, ?, ?)')
+      .run(runId, m.name, m.provider, m.model, m.role, m.effort ?? null);
   }
 
   listMembers(runId: string) {
@@ -255,16 +263,16 @@ export class Store {
     this.db.prepare('update members set turns = turns + 1 where run_id = ? and name = ?').run(runId, name);
   }
 
-  addTask(runId: string, title: string, assignee: string | null, author: string | null = null) {
+  addTask(runId: string, title: string, assignee: string | null, author: string | null = null, given = false) {
     const info = this.db
-      .prepare('insert into tasks(run_id, title, assignee, author, created_at) values (?, ?, ?, ?, ?)')
-      .run(runId, title, assignee, author, now());
+      .prepare('insert into tasks(run_id, title, assignee, author, given, created_at) values (?, ?, ?, ?, ?, ?)')
+      .run(runId, title, assignee, author, given ? 1 : 0, now());
     return Number(info.lastInsertRowid);
   }
 
   listTasks(runId: string) {
     return this.db
-      .prepare('select id, title, assignee, status, result, author, created_at from tasks where run_id = ? order by id')
+      .prepare('select id, title, assignee, status, result, author, given, created_at from tasks where run_id = ? order by id')
       .all(runId) as TaskRow[];
   }
 

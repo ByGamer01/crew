@@ -290,7 +290,10 @@ async function cmdContinue(text: string, flags: Record<string, string | boolean>
   if (!store) process.exit(1);
   const run = resolveRun(store, flags.run ? String(flags.run) : undefined);
   if (!run) process.exit(1);
-  const members = store.listMembers(run.id).map((m) => m.name);
+  const rows = store.listMembers(run.id);
+  const members = rows.map((m) => m.name);
+  // The effort the run was started with, which may differ from crew.json's.
+  const efforts = new Map(rows.flatMap((m) => (m.effort ? [[m.name, m.effort] as const] : [])));
   store.close();
   if (run.status === 'running') {
     fail(`run ${run.id} is still going: use crew say to write into it`);
@@ -306,7 +309,7 @@ async function cmdContinue(text: string, flags: Record<string, string | boolean>
     repo,
     goal: run.goal,
     // The run's own order, which is a relay's order, not crew.json's.
-    config: { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name)) },
+    config: { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name).map((m) => ({ ...m, effort: efforts.get(name) ?? m.effort }))) },
     maxTurns: number(flags.turns),
     timeoutSeconds: number(flags.timeout),
     maxUsd: number(flags.budget),

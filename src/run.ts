@@ -105,7 +105,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       for (const m of store.listMembers(runId)) if (m.session) sessions.set(m.name, m.session);
     } else {
       for (const m of config.members) {
-        store.addMember(runId, { name: m.name, provider: m.provider, model: m.model ?? null, role: m.role ?? null });
+        store.addMember(runId, { name: m.name, provider: m.provider, model: m.model ?? null, role: m.role ?? null, effort: m.effort ?? null });
         step(m.name, dim(`${m.provider}${m.role ? ` · ${m.role}` : ''}`));
       }
     }
@@ -321,7 +321,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
               if (config.members.some((m) => m.name === d.for)) owner = d.for;
               else step(member.name, dim(`"${d.for}" is not in the crew; the task stays with ${member.name}`));
             }
-            store.addTask(runId, d.title, owner, member.name);
+            store.addTask(runId, d.title, owner, member.name, owner !== null && owner !== member.name);
             step(member.name, dim(owner && owner !== member.name ? `→ ${owner}: ${d.title}` : `added task${owner ? '' : ' (unowned)'}: ${d.title}`));
             break;
           }

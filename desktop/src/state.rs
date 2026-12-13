@@ -29,6 +29,8 @@ pub struct Task {
     pub status: String,
     /// Who wrote it; differs from the assignee when it was handed to a teammate.
     pub author: Option<String>,
+    /// Handed to the assignee by its author (`task add for`), not claimed.
+    pub given: bool,
     pub at: String,
 }
 
@@ -218,6 +220,7 @@ fn parse_run(run: &Value) -> RunDetail {
                 assignee: opt_text(t, "assignee"),
                 status: text(t, "status"),
                 author: opt_text(t, "author"),
+                given: field(t, "given").as_i64() == Some(1),
                 at: text(t, "created_at"),
             })
             .collect(),
