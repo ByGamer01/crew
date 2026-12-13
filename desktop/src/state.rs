@@ -93,6 +93,8 @@ pub struct State {
     pub repo: String,
     pub branch: Option<String>,
     pub members: Vec<Member>,
+    /// The command crew runs after rounds that close tasks (crew.json `check`).
+    pub check: Option<String>,
     /// Effort levels per provider id, cheapest first.
     pub efforts: HashMap<String, Vec<String>>,
     pub runs: Vec<RunBrief>,
@@ -157,6 +159,7 @@ pub fn parse_state(v: &Value) -> State {
                 full_access: text(m, "permission") == "full",
             })
             .collect(),
+        check: opt_text(field(v, "config"), "check"),
         efforts: field(v, "efforts")
             .as_object()
             .map(|o| {

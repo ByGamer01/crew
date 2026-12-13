@@ -111,3 +111,16 @@ test('the flow tells each member its part: lead, worker or relay stage', () => {
   assert.match(last, /You are the last stage/);
   assert.match(last, /give it back with `task add for <member>/);
 });
+
+test('with a check in crew.json, members are told crew runs it for them', async () => {
+  const { peerPrompt } = await import('../src/prompt.ts');
+  const config = { members: [{ name: 'claude', provider: 'claude' }, { name: 'agy', provider: 'agy', permission: 'full' as const }], check: 'npm test' };
+  const args = { config, goal: 'g', board: '', inbox: '', mine: '', round: 1, maxTurns: 4, mode: 'work' as const, modeChanged: false };
+  for (const flow of [{ kind: 'peers' as const }, { kind: 'lead' as const, lead: 'claude' }]) {
+    const edits = peerPrompt({ ...args, member: config.members[0], flow });
+    assert.match(edits, /crew runs `npm test`/);
+    assert.match(edits, /You cannot run commands: do not try/);
+    assert.doesNotMatch(peerPrompt({ ...args, member: config.members[1], flow }), /You cannot run commands/);
+  }
+  assert.doesNotMatch(peerPrompt({ ...args, config: { members: config.members }, member: config.members[0] }), /crew runs/);
+});

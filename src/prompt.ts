@@ -120,7 +120,12 @@ export function peerPrompt(args: {
           ? 'This is the first round of the PLANNING phase: the board is empty and nobody has proposed anything yet.'
           : 'This is the first round: the board is still empty.'
         : `Round ${round} of at most ${maxTurns}.`;
+  // Without it an agent that may not run commands burns a turn trying to run the tests.
+  const check = config.check
+    ? `- crew runs \`${config.check}\` after every round in which tasks were closed; a failure reopens the task for whoever closed it, with the output.${member.permission === 'full' ? '' : ' You cannot run commands: do not try, crew runs it for you.'}`
+    : '';
   const shared = [
+    ...(check ? [check] : []),
     "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
     '- You are allowed to disagree. If a task is wrong or duplicated, say so in a message and explain why.',
     "- If you cannot go on without a teammate's answer, `ask <member>: <question>`: they answer this round and you continue with it. A plain `msg` is read on their next turn.",
@@ -222,6 +227,7 @@ export function peerPrompt(args: {
             '- When a command prints a wall of output, keep the script that prints only the lines that matter in `.crew/blocks/` and run it again next round instead of re-reading everything.',
           ]
         : []),
+      planning ? '' : check,
       '- Keep it short: a couple of lines and the block. Every word you write is paid for by whoever runs the crew. Code, commands and paths stay exact.',
     ]
       .filter((line) => line !== '')

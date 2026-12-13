@@ -12,16 +12,16 @@ What every member sees each round, built by `peerPrompt`: identity, the shared g
 
 ## Why this shape
 
-The prompt is the product's social contract in text: who decides the work, stay inside your files, don't push, you may disagree. Because instructions and protocol rules are shipped together (and the rules dropped only for a resumed session that already has them), an agent cannot drift out of compliance over a long run — and `crew up --dry-run` shows exactly what would be sent, for the chosen flow (`dryRunPrompts`, `src/prompt.ts:242`).
+The prompt is the product's social contract in text: who decides the work, stay inside your files, don't push, you may disagree. Because instructions and protocol rules are shipped together (and the rules dropped only for a resumed session that already has them), an agent cannot drift out of compliance over a long run — and `crew up --dry-run` shows exactly what would be sent, for the chosen flow (`dryRunPrompts`, `src/prompt.ts:248`).
 
 ## Shape
 
 - `FlowView`: `{kind:'peers'}`, `{kind:'lead', lead}`, `{kind:'relay', order, stage?}` — `src/prompt.ts:12`.
-- `peerPrompt` args: config, goal, member, board, inbox, mine, round, maxTurns, mode, modeChanged, flow — `src/prompt.ts:73`; the flow's opening line and stage line — `src/prompt.ts:106`; its instructions — `src/prompt.ts:128`.
+- `peerPrompt` args: config, goal, member, board, inbox, mine, round, maxTurns, mode, modeChanged, flow — `src/prompt.ts:73`; the flow's opening line and stage line — `src/prompt.ts:106`; its instructions — `src/prompt.ts:133`.
 - `PROTOCOL_RULES`: the line forms, "exactly one block", "never invent ids" — `src/prompt.ts:21`.
 - Renders: `renderBoard` (`src/prompt.ts:43`), `renderInbox` (`src/prompt.ts:59`), `renderTeam` (`src/prompt.ts:66`).
 
-Citations: `src/prompt.ts:73`, `src/prompt.ts:21`, `src/prompt.ts:242`
+Citations: `src/prompt.ts:73`, `src/prompt.ts:21`, `src/prompt.ts:248`
 
 ## Connected to
 
