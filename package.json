@@ -10,7 +10,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.ts",
     "doctor": "node src/cli.ts doctor",
     "desktop": "electron desktop/main.cjs"
   },
