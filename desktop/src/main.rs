@@ -179,6 +179,29 @@ struct RunDetail {
     worktrees: Vec<Worktree>,
 }
 
+/// One agent CLI, as it answers about its own session.
+#[derive(Clone, Default)]
+struct ProviderRow {
+    id: String,
+    label: String,
+    installed: bool,
+    version: Option<String>,
+    signed_in: Option<bool>,
+    can_sign_in: bool,
+    account: Option<String>,
+    plan: Option<String>,
+    note: Option<String>,
+}
+
+/// A sign-in the server is driving right now, with its output.
+#[derive(Clone, Default)]
+struct LoginRow {
+    provider: String,
+    status: String,
+    output: String,
+    code: Option<i64>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     repo: String,
@@ -189,6 +212,8 @@ struct State {
     run: Option<RunDetail>,
     report: String,
     diff: Option<Diff>,
+    providers: Vec<ProviderRow>,
+    login: Option<LoginRow>,
     offline: bool,
 }
 
@@ -238,6 +263,32 @@ fn parse_state(v: &Value) -> State {
             started_at: text(r, "started_at"),
         })
         .collect();
+    st.providers = array(v, "providers")
+        .iter()
+        .map(|p| ProviderRow {
+            id: text(p, "id"),
+            label: text(p, "label"),
+            installed: field(p, "installed").as_bool().unwrap_or(false),
+            version: opt_text(p, "version"),
+            signed_in: field(p, "signedIn").as_bool(),
+            can_sign_in: field(p, "canSignIn").as_bool().unwrap_or(false),
+            account: opt_text(p, "account"),
+            plan: opt_text(p, "plan"),
+            note: opt_text(p, "note"),
+        })
+        .collect();
+    if let Some(login) = field(v, "login").as_object() {
+        let provider = text(&Value::Object(login.clone()), "provider");
+        if !provider.is_empty() {
+            let login = Value::Object(login.clone());
+            st.login = Some(LoginRow {
+                provider,
+                status: text(&login, "status"),
+                output: text(&login, "output"),
+                code: login.get("code").and_then(|c| c.as_i64()),
+            });
+        }
+    }
     st.active = matches!(field(v, "active"), Value::Object(_));
     if let Some(run) = field(v, "run").as_object() {
         let run = Value::Object(run.clone());
@@ -480,6 +531,28 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
 
 // ── the app ────────────────────────────────────────────────────────────────
 
+/// Where the settings sheet is: the list on its left, the pane on its right.
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Section {
+    General,
+    Providers,
+    Projects,
+    About,
+}
+
+impl Section {
+    const ALL: [Section; 4] = [Section::General, Section::Providers, Section::Projects, Section::About];
+
+    fn label(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Providers => "Providers",
+            Section::Projects => "Projects",
+            Section::About => "About",
+        }
+    }
+}
+
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
     Board,
@@ -497,6 +570,9 @@ struct AppUi {
     state: State,
     selected: Option<String>,
     tab: Tab,
+    /// The settings sheet, when it is open, and which section it shows.
+    settings: Option<Section>,
+    settings_focus: FocusHandle,
     goal: String,
     turns: usize,
     /// The mode a run started from the composer will begin in.
@@ -507,6 +583,9 @@ struct AppUi {
     /// Sidebar search: filters the run list by goal or id.
     search: String,
     search_focus: FocusHandle,
+    /// The code a CLI prints while it signs in, pasted here.
+    code: String,
+    code_focus: FocusHandle,
     /// Sidebar: reveal every settled run instead of the six most recent.
     settled_open: bool,
     /// Timeline: show the peer-to-peer traffic instead of folding it.
@@ -528,6 +607,8 @@ impl AppUi {
             },
             selected: None,
             tab: Tab::Board,
+            settings: None,
+            settings_focus: cx.focus_handle(),
             goal: String::new(),
             turns: 1,
             starts_planning: false,
@@ -536,6 +617,8 @@ impl AppUi {
             composer_focus: cx.focus_handle(),
             search: String::new(),
             search_focus: cx.focus_handle(),
+            code: String::new(),
+            code_focus: cx.focus_handle(),
             settled_open: false,
             thread_open: false,
             sized: false,
@@ -582,6 +665,53 @@ impl AppUi {
         if let Some(run) = self.state.run.as_mut() {
             run.mode = next.to_string();
         }
+        cx.notify();
+    }
+
+
+    /// Start a CLI's own sign-in. The server drives it; the poller shows the output.
+    fn post_login(&mut self, provider: String, cx: &mut Context<Self>) {
+        let payload = json!({ "provider": provider }).to_string();
+        self.post_to("/api/login", payload, cx);
+    }
+
+    /// Hand the code the browser showed to the CLI that is waiting for it.
+    fn post_code(&mut self, cx: &mut Context<Self>) {
+        let Some(login) = self.state.login.clone() else { return };
+        let text = self.code.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let payload = json!({ "provider": login.provider, "text": text }).to_string();
+        self.post_to("/api/login/input", payload, cx);
+        self.code.clear();
+        cx.notify();
+    }
+
+    /// Sign a CLI out here; it clears that CLI's own session, nothing is stored by crew.
+    fn post_logout(&mut self, provider: String, cx: &mut Context<Self>) {
+        let payload = json!({ "provider": provider }).to_string();
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", "/api/logout", Some(&payload)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
+    }
+
+    fn post_to(&mut self, path: &'static str, payload: String, cx: &mut Context<Self>) {
+        let port = self.port;
+        let dirty = self.dirty.clone();
+        cx.spawn(async move |_: gpui::WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = cx
+                .background_spawn(async move { http(port, "POST", path, Some(&payload)) })
+                .await;
+            dirty.store(true, Ordering::Relaxed);
+        })
+        .detach();
         cx.notify();
     }
 
@@ -645,6 +775,30 @@ impl AppUi {
         });
         if let Some(ch) = ch {
             self.search.push_str(&ch);
+            cx.notify();
+        }
+    }
+
+    fn handle_code(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = ev.keystroke.clone();
+        if ks.key == "enter" {
+            self.post_code(cx);
+            return;
+        }
+        if ks.modifiers.platform && ks.key == "v" {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                self.code.push_str(pasted.trim());
+                cx.notify();
+            }
+            return;
+        }
+        if ks.key == "backspace" {
+            self.code.pop();
+            cx.notify();
+            return;
+        }
+        if let Some(ch) = ks.key_char.clone() {
+            self.code.push_str(&ch);
             cx.notify();
         }
     }
@@ -849,6 +1003,10 @@ impl AppUi {
     /// a "Settled N" row at the foot and the icon row.
     fn sidebar(&self, cx: &Context<Self>, _window: &Window) -> impl IntoElement {
         let st = &self.state;
+        let needs_signin = st
+            .providers
+            .iter()
+            .any(|p| p.installed && p.can_sign_in && p.signed_in != Some(true));
         let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
         let repo_name = std::path::Path::new(&st.repo)
             .file_name()
@@ -1061,7 +1219,27 @@ impl AppUi {
                     .flex_shrink_0()
                     .border_t_1()
                     .border_color(BORDER)
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("⚙"))
+                    .child(
+                        div()
+                            .id("open-settings")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, window, cx| {
+                                ui.settings = Some(Section::General);
+                                window.focus(&ui.settings_focus.clone(), cx);
+                                cx.notify();
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_1()
+                            .rounded_md()
+                            .text_size(px(13.))
+                            .text_color(if needs_signin { WARNING } else { MUTED })
+                            .hover(|el| el.bg(RAISED).text_color(TEXT))
+                            .child("⚙")
+                            .when(needs_signin, |el| {
+                                el.child(div().size(px(4.)).rounded_full().bg(WARNING))
+                            }),
+                    )
                     .child(div().text_size(px(13.)).text_color(MUTED).child("⌘"))
                     .child(div().text_size(px(13.)).text_color(MUTED).child("◷"))
                     .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
@@ -1206,6 +1384,489 @@ impl AppUi {
             .flex_1()
             .min_h_0()
             .children(blocks)
+    }
+
+
+    /// "Your AIs": each CLI's own answer about its session, and the sign-in it
+    /// drives. crew never holds a credential; it asks and forwards.
+    fn ais(&self, cx: &Context<Self>, window: &Window) -> impl IntoElement {
+        let st = &self.state;
+        let mut cards: Vec<gpui::AnyElement> = Vec::new();
+
+        for provider in &st.providers {
+            let id = provider.id.clone();
+            let signed = provider.signed_in == Some(true);
+            let meta = match (&provider.account, &provider.plan) {
+                (Some(account), Some(plan)) => format!("{account} · {plan}"),
+                (Some(account), None) => account.clone(),
+                (None, Some(plan)) => plan.clone(),
+                (None, None) => provider
+                    .version
+                    .clone()
+                    .or_else(|| provider.note.clone())
+                    .unwrap_or_else(|| "—".into()),
+            };
+            let button = if !provider.installed {
+                div()
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .child(provider.note.clone().unwrap_or_else(|| "not installed".into()))
+                    .into_any_element()
+            } else if !provider.can_sign_in {
+                div()
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .child(provider.note.clone().unwrap_or_else(|| "no account".into()))
+                    .into_any_element()
+            } else if signed {
+                let id = id.clone();
+                div()
+                    .id(SharedString::from(format!("out-{}", provider.id)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.post_logout(id.clone(), cx);
+                    }))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_size(px(11.))
+                    .text_color(MUTED)
+                    .hover(|el| el.bg(RAISED).text_color(TEXT))
+                    .child("Sign out")
+                    .into_any_element()
+            } else {
+                let id = id.clone();
+                div()
+                    .id(SharedString::from(format!("in-{}", provider.id)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.code.clear();
+                        ui.post_login(id.clone(), cx);
+                    }))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(ACCENT)
+                    .text_size(px(11.))
+                    .text_color(WHITE)
+                    .hover(|el| el.opacity(0.9))
+                    .child("Sign in")
+                    .into_any_element()
+            };
+
+            cards.push(
+                div()
+                    .id(SharedString::from(format!("provider-{}", provider.id)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .mb_2()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(BORDER)
+                    .rounded_xl()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(if !provider.installed {
+                                        rgba(0xffffff, 0.18)
+                                    } else if signed {
+                                        GOOD
+                                    } else {
+                                        WARNING
+                                    }),
+                            )
+                            .child(div().text_size(px(13.)).text_color(TEXT).child(provider.label.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(rgba(0xffffff, 0.3))
+                                    .child(provider.id.clone()),
+                            )
+                            .child(div().flex_1())
+                            .child(button),
+                    )
+                    .child(div().text_size(px(11.)).text_color(MUTED).child(meta))
+                    .into_any_element(),
+            );
+        }
+
+        if cards.is_empty() {
+            cards.push(
+                div()
+                    .p_3()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("no CLI answered yet")
+                    .into_any_element(),
+            );
+        }
+
+        // The sign-in in flight: the CLI's own words, and a place for the code.
+        if let Some(login) = &st.login {
+            let running = login.status == "running";
+            let focused = self.code_focus.is_focused(window);
+            let focus = self.code_focus.clone();
+            let code = self.code.clone();
+            let shown = if code.is_empty() && !focused {
+                "paste the code the browser showed".to_string()
+            } else {
+                code
+            };
+            let color = if shown.starts_with("paste") && !focused { MUTED } else { TEXT };
+            cards.push(
+                div()
+                    .id("signin")
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(if running { BORDER2 } else { BORDER })
+                    .rounded_xl()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_size(px(11.5)).text_color(TEXT).child(format!("Signing in · {}", login.provider)))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(match login.status.as_str() {
+                                        "done" => GOOD,
+                                        "failed" => ERROR,
+                                        _ => WARNING,
+                                    })
+                                    .child(login.status.clone()),
+                            )
+                            .child(div().flex_1())
+                            .when_some(login.code, |el, code| {
+                                el.child(div().text_size(px(11.)).text_color(MUTED).child(format!("exit {code}")))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("signin-out")
+                            .max_h(px(170.))
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p_2()
+                            .bg(INPUT)
+                            .rounded_md()
+                            .font_family("monospace")
+                            .text_size(px(10.5))
+                            .text_color(if login.output.is_empty() { MUTED } else { TEXT })
+                            .child(if login.output.is_empty() {
+                                "waiting for the CLI…".to_string()
+                            } else {
+                                login.output.clone()
+                            }),
+                    )
+                    .when(running, |el| {
+                        el.child(
+                            div()
+                                .id("code")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .py_1()
+                                .bg(INPUT)
+                                .border_1()
+                                .border_color(if focused { FOCUS } else { BORDER2 })
+                                .rounded_md()
+                                .track_focus(&focus)
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
+                                        window.focus(&focus, cx);
+                                    }),
+                                )
+                                .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
+                                    ui.handle_code(ev, cx);
+                                }))
+                                .cursor(gpui::CursorStyle::IBeam)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(12.))
+                                        .text_color(color)
+                                        .child(shown),
+                                )
+                                .child(caret(focused, "caret-code")),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+
+        div().flex().flex_col().children(cards)
+    }
+
+
+    /// T3's settings: a sheet over the window, a list on the left, one section
+    /// on the right. The sign-in lives here, under Providers, not in a tab.
+    fn settings_sheet(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
+        let section = self.settings.unwrap_or(Section::General);
+        let focus = self.settings_focus.clone();
+
+        let nav: Vec<gpui::AnyElement> = Section::ALL
+            .iter()
+            .map(|entry| {
+                let this = *entry;
+                let on = this == section;
+                div()
+                    .id(SharedString::from(format!("section-{:?}", this)))
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.settings = Some(this);
+                        cx.notify();
+                    }))
+                    .mx_1()
+                    .px_2()
+                    .py_2()
+                    .rounded_md()
+                    .text_size(px(12.5))
+                    .text_color(if on { TEXT } else { MUTED })
+                    .when(on, |el| el.bg(SELECTED))
+                    .hover(|el| el.bg(RAISED))
+                    .child(this.label())
+                    .into_any_element()
+            })
+            .collect();
+
+        let body = match section {
+            Section::General => self.settings_general(cx).into_any_element(),
+            Section::Providers => self.ais(cx, window).into_any_element(),
+            Section::Projects => self.settings_projects().into_any_element(),
+            Section::About => settings_about().into_any_element(),
+        };
+
+        div()
+            .id("settings-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000, 0.55))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|ui, _: &gpui::MouseDownEvent, _, cx| {
+                    ui.settings = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("settings")
+                    .w(px(880.))
+                    .h(px(640.))
+                    .flex()
+                    .flex_row()
+                    .bg(CANVAS)
+                    .border_1()
+                    .border_color(BORDER2)
+                    .rounded_xl()
+                    .overflow_hidden()
+                    .track_focus(&focus)
+                    .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
+                        if ev.keystroke.key == "escape" {
+                            ui.settings = None;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        |_: &gpui::MouseDownEvent, _, cx| cx.stop_propagation(),
+                    )
+                    // the list on the left, under the wordmark
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(216.))
+                            .flex_shrink_0()
+                            .py_3()
+                            .bg(SIDEBAR_BG)
+                            .border_r_1()
+                            .border_color(BORDER)
+                            .child(
+                                div()
+                                    .px_3()
+                                    .pb_3()
+                                    .text_size(px(13.))
+                                    .text_color(TEXT)
+                                    .child("Settings"),
+                            )
+                            .children(nav),
+                    )
+                    // one section on the right
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .h(px(52.))
+                                    .px_5()
+                                    .flex_shrink_0()
+                                    .border_b_1()
+                                    .border_color(BORDER)
+                                    .child(div().text_size(px(12.5)).text_color(MUTED).child("Settings"))
+                                    .child(div().text_size(px(12.5)).text_color(rgba(0xffffff, 0.25)).child("/"))
+                                    .child(div().text_size(px(13.)).text_color(TEXT).child(section.label()))
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .id("close-settings")
+                                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                                ui.settings = None;
+                                                cx.notify();
+                                            }))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_size(px(13.))
+                                            .text_color(MUTED)
+                                            .hover(|el| el.bg(RAISED).text_color(TEXT))
+                                            .child("✕"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-body")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .px_5()
+                                    .py_4()
+                                    .child(body),
+                            ),
+                    ),
+            )
+    }
+
+    fn settings_general(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let folded = !self.settled_open;
+        let quiet = !self.thread_open;
+        let toggle = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .w(px(34.))
+                .h(px(20.))
+                .p(px(2.))
+                .rounded_full()
+                .bg(if on { ACCENT } else { rgba(0xffffff, 0.16) })
+                .flex()
+                .items_center()
+                .when(on, |el| el.justify_end())
+                .child(div().size(px(16.)).rounded_full().bg(WHITE))
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(settings_heading("Sidebar"))
+            .child(settings_row(
+                "Fold settled runs",
+                "Keep the six most recent in the list and put the rest behind Settled, as T3 does.",
+                div()
+                    .id("set-fold")
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.settled_open = !ui.settled_open;
+                        cx.notify();
+                    }))
+                    .child(toggle("fold", folded)),
+            ))
+            .child(settings_heading("Conversation"))
+            .child(settings_row(
+                "Quiet crew traffic",
+                "Peer-to-peer messages fold into the Thinking line. Off shows every message inline.",
+                div()
+                    .id("set-quiet")
+                    .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                        ui.thread_open = !ui.thread_open;
+                        cx.notify();
+                    }))
+                    .child(toggle("quiet", quiet)),
+            ))
+            .child(
+                div()
+                    .id("restore")
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.settled_open = false;
+                        ui.thread_open = false;
+                        cx.notify();
+                    }))
+                    .self_start()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(BORDER2)
+                    .text_size(px(11.5))
+                    .text_color(MUTED)
+                    .hover(|el| el.bg(RAISED).text_color(TEXT))
+                    .child("Restore defaults"),
+            )
+    }
+
+    fn settings_projects(&self) -> impl IntoElement {
+        let st = &self.state;
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            settings_heading("Project").into_any_element(),
+            div()
+                .font_family("monospace")
+                .text_size(px(12.))
+                .text_color(MUTED)
+                .child(st.repo.clone())
+                .into_any_element(),
+            settings_heading("Members").into_any_element(),
+        ];
+        if st.members_cfg.is_empty() {
+            rows.push(
+                div()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("no crew.json here yet: crew init writes one from the CLIs installed")
+                    .into_any_element(),
+            );
+        }
+        for member in &st.members_cfg {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_1()
+                    .child(div().text_size(px(12.5)).text_color(TEXT).child(member.name.clone()))
+                    .child(div().text_size(px(11.5)).text_color(MUTED).child(member.provider.clone()))
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .mt_2()
+                .text_size(px(11.))
+                .text_color(rgba(0xffffff, 0.35))
+                .child("crew.json in the project root is the source of truth; the app only reads it.")
+                .into_any_element(),
+        );
+        div().flex().flex_col().children(rows)
     }
 
     /// T3's second pane: the questions that need a human, then the surface tabs.
@@ -1706,6 +2367,62 @@ impl AppUi {
     }
 }
 
+
+fn settings_heading(title: &str) -> impl IntoElement {
+    div().text_size(px(12.)).text_color(TEXT).child(title.to_string())
+}
+
+fn settings_row(title: &str, detail: &str, control: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .px_3()
+        .py_3()
+        .bg(SURFACE)
+        .border_1()
+        .border_color(BORDER)
+        .rounded_xl()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(12.5)).text_color(TEXT).child(title.to_string()))
+                .child(div().text_size(px(11.)).text_color(MUTED).child(detail.to_string())),
+        )
+        .child(control)
+}
+
+fn settings_about() -> impl IntoElement {
+    let version = env!("CARGO_PKG_VERSION");
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(settings_heading("crew"))
+        .child(
+            div()
+                .text_size(px(12.)
+                )
+                .text_color(MUTED)
+                .child(format!("version {version} · MIT")),
+        )
+        .child(settings_row(
+            "No credentials",
+            "Each CLI keeps its own session; crew asks it who it is and forwards the code you paste. Nothing is stored here.",
+            div().text_size(px(11.)).text_color(rgba(0xffffff, 0.35)).child("by design"),
+        ))
+        .child(
+            div()
+                .text_size(px(11.5))
+                .text_color(MUTED)
+                .child("github.com/ByGamer01/crew"),
+        )
+}
+
 impl Render for AppUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // AppKit may restore an old frame and hand us a sliver of a window.
@@ -1722,6 +2439,7 @@ impl Render for AppUi {
         let header = self.header(cx);
         let composer = self.composer(cx, window);
         let right = self.right_panel(cx, window);
+        let sheet = self.settings.map(|_| self.settings_sheet(cx, window));
         let run = self.state.run.clone();
         let has_run = run.is_some();
 
@@ -1813,6 +2531,7 @@ impl Render for AppUi {
 
         div()
             .id("root")
+            .relative()
             .flex()
             .flex_row()
             .size_full()
@@ -1834,6 +2553,7 @@ impl Render for AppUi {
                     .child(body),
             )
             .when(has_run, |el| el.child(right))
+            .when_some(sheet, |el, sheet| el.child(sheet))
             .with_animation(
                 "boot",
                 Animation::new(Duration::from_millis(240)).with_easing(ease_out),
@@ -2290,5 +3010,50 @@ async fn poll_loop(
                 .timer(Duration::from_millis(50))
                 .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The window reads the same /api/state the browser does, so the sign-in
+    // surface depends on this parse: a provider that cannot sign in must not
+    // offer it, and a running login must carry its output through.
+
+    const STATE: &str = r#"{
+        "repo": "/tmp/demo",
+        "providers": [
+            { "id": "claude", "label": "Claude Code", "installed": true, "version": "2.1.332",
+              "signedIn": true, "account": "someone@example.com", "plan": "max",
+              "canSignIn": true, "note": "expires 2027-01-01" },
+            { "id": "ollama", "label": "Ollama", "installed": true, "version": "0.40.21",
+              "signedIn": null, "account": null, "plan": null,
+              "canSignIn": false, "note": "local models, no account" }
+        ],
+        "login": { "provider": "agy", "status": "running", "output": "open this URL", "code": null },
+        "runs": [], "run": null, "report": "", "active": null
+    }"#;
+
+    #[test]
+    fn providers_keep_who_can_sign_in() {
+        let state = parse_state(&serde_json::from_str(STATE).unwrap());
+        assert_eq!(state.providers.len(), 2);
+        assert_eq!(state.providers[0].id, "claude");
+        assert_eq!(state.providers[0].signed_in, Some(true));
+        assert!(state.providers[0].can_sign_in);
+        assert_eq!(state.providers[0].account.as_deref(), Some("someone@example.com"));
+        assert!(!state.providers[1].can_sign_in);
+        assert_eq!(state.providers[1].signed_in, None);
+    }
+
+    #[test]
+    fn a_running_login_carries_its_output() {
+        let state = parse_state(&serde_json::from_str(STATE).unwrap());
+        let login = state.login.expect("login");
+        assert_eq!(login.provider, "agy");
+        assert_eq!(login.status, "running");
+        assert_eq!(login.output, "open this URL");
+        assert_eq!(login.code, None);
     }
 }

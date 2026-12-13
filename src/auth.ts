@@ -19,6 +19,8 @@ export type ProviderAuth = {
   signedIn: boolean | null;
   /** Email or account the CLI reports for itself. */
   account: string | null;
+  /** Whether crew knows how to drive this CLI's own sign-in. */
+  canSignIn: boolean;
   plan: string | null;
   note: string | null;
 };
@@ -56,6 +58,7 @@ export function authStatus(id: string): ProviderAuth {
     version: null,
     signedIn: null,
     account: null,
+    canSignIn: loginCommand(id) !== null,
     plan: null,
     note: null,
   };
