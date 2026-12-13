@@ -338,6 +338,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
   // 3. The leader closes the run with a report it can verify in the repo.
   const allMessages = store.messages(runId);
+  const leaderUnread = store.unreadFor(runId, leader.name);
   const finalCall = await takeTurn(
     leader,
     maxTurns + 1,
@@ -349,6 +350,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       messages: allMessages.map((m) => `${m.from_name} → ${m.to_name}: ${m.body}`).join('\n'),
     }),
   );
+
+  store.markRead(leaderUnread.map((m) => m.id));
 
   const report = stripProtocol(finalCall.text) || '(the leader produced no report)';
   const reportPath = join(dir, 'report.md');
