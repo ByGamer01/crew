@@ -31,7 +31,6 @@ ${bold('Usage')}
   crew status [run-id]           board, members and mail of a run
   crew report [run-id]           print the final report
   crew log <run-id> [member]     print the stored turns
-  crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew ui [options]              open the app on this folder
   crew desktop [folder]          same app in a desktop window (needs electron installed)
 
@@ -94,12 +93,6 @@ async function cmdInit(force: boolean) {
     limits: { maxTurns: 4, timeoutSeconds: 900 },
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
-
-  const ignore = join(repo, '.gitignore');
-  const current = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
-  if (!current.split('\n').some((line) => line.trim() === '.crew/')) {
-    writeFileSync(ignore, current + (current.endsWith('\n') || !current ? '' : '\n') + '.crew/\n');
-  }
   ok(`crew.json written with ${members.map((m) => m.name).join(', ')}`);
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
@@ -208,28 +201,6 @@ async function cmdDesktop(folder?: string) {
   child.on('exit', (code) => process.exit(code ?? 0));
 }
 
-function cmdSay(who: string | undefined, text: string, runId?: string) {
-  if (!who || !text) {
-    fail('usage: crew say <member> "<message>" [--run <id>]');
-    process.exit(1);
-  }
-  const store = openStore();
-  if (!store) process.exit(1);
-  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
-  if (!run) {
-    fail(`run ${runId ?? '(latest)'} not found`);
-    process.exit(1);
-  }
-  if (!store.listMembers(run.id).some((m) => m.name === who)) {
-    fail(`"${who}" is not in run ${run.id}`);
-    process.exit(1);
-  }
-  store.say(run.id, who, text);
-  store.close();
-  ok(`message for ${who} queued in ${run.id}`);
-  if (run.status !== 'running') warn('that run is closed, so nobody will read it');
-}
-
 function openStore(): Store | null {
   const path = join(repo, '.crew', 'crew.db');
   if (!existsSync(path)) {
@@ -268,14 +239,6 @@ function cmdStatus(id?: string) {
     const mark = task.status === 'done' ? green('✓') : dim('·');
     const who = task.assignee ?? 'unclaimed';
     line(`  ${mark} #${task.id} ${who.padEnd(10)} ${task.title}${task.result ? dim(` — ${task.result}`) : ''}`);
-  }
-
-  const questions = store.questionsForHuman(run.id);
-  if (questions.length) {
-    heading('Needs you');
-    for (const question of questions) {
-      line(`  ${cyan(question.from_name)}${question.task_id ? dim(` #${question.task_id}`) : ''}: ${question.body.replace(/\n/g, ' ')}`);
-    }
   }
 
   heading('Mailbox');
@@ -359,9 +322,6 @@ async function main() {
       return;
     case 'desktop':
       await cmdDesktop(positional[0]);
-      return;
-    case 'say':
-      cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);
       return;
     case 'ui':
       await startUi({

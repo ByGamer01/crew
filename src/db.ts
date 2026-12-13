@@ -206,18 +206,6 @@ export class Store {
       | undefined;
   }
 
-  /** Messages a peer addressed to the human running the crew. */
-  questionsForHuman(runId: string) {
-    return this.db
-      .prepare("select id, from_name, to_name, task_id, body, read, created_at from messages where run_id = ? and to_name = 'human' order by id")
-      .all(runId) as MessageRow[];
-  }
-
-  /** A message from the human into a run, read by that member on its next turn. */
-  say(runId: string, to: string, body: string) {
-    this.send(runId, 'you', to, body, null);
-  }
-
   send(runId: string, from: string, to: string, body: string, taskId: number | null = null) {
     this.db
       .prepare('insert into messages(run_id, from_name, to_name, task_id, body, created_at) values (?, ?, ?, ?, ?, ?)')

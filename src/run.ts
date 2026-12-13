@@ -112,15 +112,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           else step(member.name, dim(`#${d.id} was already closed or belongs to someone else`));
           break;
         }
-        case 'msg': {
-          if (d.to !== 'human' && !config.members.some((m) => m.name === d.to)) {
-            step(member.name, dim(`→ unknown "${d.to}", dropped`));
-            break;
-          }
+        case 'msg':
           store.send(runId, member.name, d.to, d.body, d.taskId);
           step(member.name, dim(`→ ${d.to}${d.taskId ? ` #${d.taskId}` : ''}`));
           break;
-        }
         case 'done':
           break;
       }
@@ -189,8 +184,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
   const tasks = store.listTasks(runId);
   const messages = store.messages(runId);
-  const questionsForHuman = store.questionsForHuman(runId);
-  const report = buildReport({ goal, tasks, messages, questions: questionsForHuman, members: config.members, rounds, repo });
+  const report = buildReport({ goal, tasks, messages, members: config.members, rounds, repo });
   const reportPath = join(dir, 'report.md');
   writeFileSync(reportPath, report);
   writeFileSync(
