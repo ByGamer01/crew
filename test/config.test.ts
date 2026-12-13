@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig } from '../src/config.ts';
+
+// A seat can be pointed at a local model through its own environment, and only
+// strings reach the child: anything else is a typo the loader drops.
+
+function repoWith(config: unknown): string {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-config-'));
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify(config));
+  return repo;
+}
+
+test('a member keeps its own environment', () => {
+  const repo = repoWith({
+    members: [
+      {
+        name: 'local',
+        provider: 'claude',
+        env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8080', ANTHROPIC_API_KEY: 'local' },
+      },
+    ],
+  });
+  const config = loadConfig(repo);
+  assert.deepEqual(config.members[0]?.env, {
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:8080',
+    ANTHROPIC_API_KEY: 'local',
+  });
+});
+
+test('non-string values are dropped, and an empty env disappears', () => {
+  const repo = repoWith({
+    members: [{ name: 'local', provider: 'claude', env: { PORT: 8080, NAME: 'ok' } }],
+  });
+  assert.deepEqual(loadConfig(repo).members[0]?.env, { NAME: 'ok' });
+
+  const empty = repoWith({ members: [{ name: 'local', provider: 'claude', env: { PORT: 1 } }] });
+  assert.equal(loadConfig(empty).members[0]?.env, undefined);
+});
+
+test('a member without env is untouched', () => {
+  const repo = repoWith({ members: [{ name: 'claude', provider: 'claude' }] });
+  assert.equal(loadConfig(repo).members[0]?.env, undefined);
+});

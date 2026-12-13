@@ -13,6 +13,12 @@ export type MemberConfig = {
   permission?: 'edits' | 'full';
   /** How hard the agent thinks (claude: low…max, agy: none…max). Lower is cheaper. */
   effort?: string;
+  /**
+   * Extra environment for this member's CLI, merged over the parent's. This is
+   * how a seat is pointed at a local model: an OpenAI- or Anthropic-compatible
+   * server on 127.0.0.1 needs only its base URL, and the CLI keeps working.
+   */
+  env?: Record<string, string>;
 };
 
 export type Config = {
@@ -39,6 +45,21 @@ export type RunOptions = {
   mode?: RunMode;
 };
 
+/** Only string values reach the child: a number here is a typo, not a secret. */
+function cleanEnv(env: unknown, member: string): Record<string, string> | undefined {
+  if (env === undefined || env === null) return undefined;
+  if (typeof env !== 'object' || Array.isArray(env)) {
+    warn(`"env" for ${member} is not an object, ignored`);
+    return undefined;
+  }
+  const clean: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
+    if (typeof value === 'string') clean[key] = value;
+    else warn(`"env.${key}" for ${member} is not a string, ignored`);
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
 export function loadConfig(repo: string): Config {
   const path = join(repo, 'crew.json');
   if (!existsSync(path)) {
@@ -50,6 +71,9 @@ export function loadConfig(repo: string): Config {
   }
   if (raw.leader) {
     warn('"leader" is ignored: every member is a peer now, delete the field');
+  }
+  for (const member of raw.members) {
+    member.env = cleanEnv(member.env, member.name);
   }
   return { members: raw.members, worktrees: raw.worktrees, limits: raw.limits };
 }

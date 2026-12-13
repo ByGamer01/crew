@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
 import { describe, describeUsage, PROVIDERS, which } from './providers.ts';
@@ -11,6 +11,7 @@ import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
+import { serveMcp } from './mcp.ts';
 import { landBranches, removeWorktrees } from './worktrees.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
@@ -37,6 +38,7 @@ ${bold('Usage')}
   crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew mode <plan|work> [run-id] switch a run between planning and working
+  crew mcp                       serve the board and mailbox over MCP (stdio)
   crew ui [options]              open the app on this folder
   crew desktop [folder]          same app in a native desktop window (build with cargo, see README)
 
@@ -271,8 +273,9 @@ async function cmdDesktop(folder?: string) {
   const target = folder ? resolve(folder) : process.cwd();
   // The native GPUI shell: a Rust binary that spawns this same CLI's `ui`
   // command as a child and renders it in a window with no webview.
-  const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'target', 'release', 'crew-desktop');
-  const debugBin = bin.replace('target/release/', 'target/debug/');
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'target', 'release', `crew-desktop${exe}`);
+  const debugBin = bin.replace(`target${sep}release${sep}`, `target${sep}debug${sep}`);
   const shell = [bin, debugBin].find((p) => existsSync(p));
   if (!shell) {
     fail([
@@ -516,6 +519,9 @@ async function main() {
       return;
     case 'mode':
       cmdMode(positional[0], flags.run ? String(flags.run) : undefined);
+      return;
+    case 'mcp':
+      serveMcp(repo);
       return;
     case 'ui':
       await startUi({

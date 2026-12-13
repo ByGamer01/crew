@@ -984,15 +984,10 @@ impl AppUi {
         };
         let search_color = if self.search.is_empty() { MUTED } else { TEXT };
 
-        div()
-            .id("sidebar")
-            .flex()
-            .flex_col()
-            .w(px(250.))
-            .flex_shrink_0()
-            .bg(SIDEBAR_BG)
-            .child(
-                div()
+        // macOS hides the system bar and the traffic lights float over the
+        // sidebar, so the app draws that row. Windows and Linux keep their own
+        // title bar, and a second one would only cost vertical space.
+        let title_row = div()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1008,8 +1003,16 @@ impl AppUi {
                     .child(div().text_size(px(13.5)).text_color(TEXT).child("crew"))
                     .child(div().flex_1())
                     .child(div().text_size(px(13.)).text_color(MUTED).child("←"))
-                    .child(div().text_size(px(13.)).text_color(MUTED).child("→")),
-            )
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("→"));
+
+        div()
+            .id("sidebar")
+            .flex()
+            .flex_col()
+            .w(px(250.))
+            .flex_shrink_0()
+            .bg(SIDEBAR_BG)
+            .when(cfg!(target_os = "macos"), |el| el.child(title_row))
             .child(
                 div()
                     .flex()
@@ -2206,11 +2209,15 @@ fn main() {
                 // traffic lights stay, inset like T3's.
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.clone()),
-                    appears_transparent: true,
+                    appears_transparent: cfg!(target_os = "macos"),
                     traffic_light_position: None,
                 }),
                 // Three panes: below this the sidebar and the pane fight.
                 window_min_size: Some(size(px(900.), px(640.))),
+                // Linux groups the window under this name, which is what the
+                // .desktop entry matches; on macOS we drag it ourselves.
+                app_id: Some("crew".to_string()),
+                app_owns_titlebar_drag: cfg!(target_os = "macos"),
                 ..Default::default()
             },
             move |_, cx| {

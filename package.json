@@ -14,7 +14,8 @@
     "doctor": "node src/cli.ts doctor",
     "desktop": "cargo build --release --manifest-path desktop/Cargo.toml && node src/cli.ts desktop .",
     "desktop:smoke": "cargo build --manifest-path desktop/Cargo.toml && desktop/target/debug/crew-desktop --smoke .",
-    "desktop:bundle": "cargo build --release --manifest-path desktop/Cargo.toml && node scripts/desktop-bundle.mjs"
+    "desktop:bundle": "cargo build --release --manifest-path desktop/Cargo.toml && node scripts/desktop-bundle.mjs",
+    "ui:audit": "node scripts/ui-audit.mjs"
   },
   "keywords": [
     "ai-agents",
