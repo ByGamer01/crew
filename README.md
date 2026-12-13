@@ -194,22 +194,14 @@ Six tools: `crew_members` (who is in `crew.json`), `crew_status`, `crew_board`, 
 ## The app
 
 ```bash
-crew desktop       # the app in its own window
-crew ui            # the same app in the browser, http://127.0.0.1:4321
+crew ui [folder]   # the app: a native window (crew desktop is the same)
 ```
 
-A local app with a run list down the left (search, the repo each run belongs to, when it last moved), the conversation with the crew in the middle — your turns in bubbles, what the crew tells you as plain answers, and the peer-to-peer traffic folded into a **Thinking** block — a box underneath to start the next run, and a pane on the right with the board (unclaimed, in progress, done), the **Needs you** questions, the report and the working-tree diff. **Your AIs** shows who each CLI is signed in as, with a Sign in button that drives the CLI's own login and takes the pasted code. The browser UI is one HTML file with no build step; the desktop window is a native GPUI app whose layout follows [T3 Code](https://github.com/pingdotgg/t3code) (see below).
+One chat with the whole crew. You write the goal at the bottom, as in [T3 Code](https://github.com/pingdotgg/t3code); from then on every AI in `crew.json` speaks in the same thread under its own name and icon: what it did each round, what it tells a teammate (`claude → gemini #2`) and, highlighted, what it asks you. While the crew is working the box at the bottom talks to them: plain text goes to everyone, `@gemini …` to one of them (or click a name under the box). Runs are the threads on the left, **+ New** starts another, and **Board** opens the pane with the tasks, the report and the working-tree diff. The roster at the foot of the sidebar is your crew, with each member's CLI.
 
 The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the app while it happens, and a run started in the app appears in `crew status`.
 
-| Option | What it does |
-|---|---|
-| `--port <n>` | Port to listen on (default 4321) |
-| `--no-open` | Do not open the browser |
-
-It binds to `127.0.0.1` only: nothing leaves the machine.
-
-`crew desktop` is the app: a native window, not a browser in disguise. The shell is a small Rust binary (`desktop/`, built on [GPUI](https://github.com/zed-industries/zed) — Zed's GPU-accelerated UI framework) that spawns the same server as a child process on a free port and draws the app itself: no webview, no HTML, no Chromium. Closing the window kills the server. Its layout follows [T3 Code](https://github.com/pingdotgg/t3code)'s desktop app (MIT): the sidebar runs to the top edge, the conversation has its own header, and the composer sits inside the conversation column.
+There is no web version. The window is a small Rust binary (`desktop/`, built on [GPUI](https://github.com/zed-industries/zed), Zed's GPU-accelerated UI framework) that draws the app itself — no webview, no HTML, no Chromium. It starts the CLI's internal `crew serve` on a free `127.0.0.1` port, reads state from it and sends your messages back; closing the window kills that server and every agent it started. Nothing listens beyond this machine.
 
 ### One window, three systems
 
@@ -252,21 +244,16 @@ crew desktop /path/to/repo
 npm run desktop:bundle    # wraps it as desktop/app/Crew.app
 ```
 
-Or open the window from a shell that never activates the app: AppKit can leave its
-open animation at thumbnail size, and the first frame forces the real size back.
+The window is created hidden and shown without AppKit's zoom-in animation, which
+otherwise stalls half-way when the app opens in the background.
 `CREW_REPO=/path/to/repo` names the project when argv is empty (Finder, `open -n`).
-
-The browser stays as the fallback: `crew ui` serves the same board for a machine
-with no display, or to look at a run from another computer on your tailnet.
 
 ## Checks
 
 ```bash
-npm test           # 67 tests: protocol, store, run loop, auth, MCP, server, worktrees
-npm run ui:audit   # contrast and motion budgets of the web app; no browser needed
+npm test                                              # 67 tests: protocol, store, run loop, auth, MCP, server, worktrees
+cargo test --manifest-path desktop/Cargo.toml         # the chat: who said what, in order, and @mentions
 ```
-
-`ui:audit` measures the pairs the stylesheet actually paints — text colour against the background of the same rule, `var(--token)` resolved first — and fails under WCAG AA, which is how the muted grey on a dark input gets caught. It also fails a transition over 600 ms, an animation over 3 s, or a loop with nothing honouring `prefers-reduced-motion`.
 
 ## Configuration
 

@@ -108,7 +108,7 @@ test('the app starts a sign-in, shows the URL and forwards the code', async () =
   const repo = mkdtempSync(join(tmpdir(), 'crew-signin-'));
   mkdirSync(join(repo, '.crew'), { recursive: true });
   const fake = fakeBin({ claude: claudeScript });
-  const ui = await createUiServer({ repo, port: 0, open: false });
+  const ui = await createUiServer({ repo, port: 0 });
   try {
     const started = await fetch(ui.url + '/api/login', {
       method: 'POST',
@@ -148,7 +148,7 @@ test('the app starts a sign-in, shows the URL and forwards the code', async () =
 
 test('a provider with no sign-in is refused before anything runs', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'crew-nologin-'));
-  const ui = await createUiServer({ repo, port: 0, open: false });
+  const ui = await createUiServer({ repo, port: 0 });
   try {
     const res = await fetch(ui.url + '/api/login', {
       method: 'POST',

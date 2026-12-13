@@ -34,7 +34,7 @@ A walkable graph of this repository: what the nouns are (board, mail, protocol, 
 - **member** — the `crew.json` entry (`MemberConfig`) and the `members` table row are the same noun in two homes.
 - **done** — a directive line (`done:`), a task `status`, and a run `status` in `runs`. The directive is parsed and then ignored by the loop.
 - **run** — the `runs` table row, the run loop in `src/run.ts`, and the folder `.crew/runs/<id>/`.
-- **ui** — `src/ui.ts` is terminal paint; the local app is `src/server.ts` + `src/web/index.html`. Never confuse them.
+- **ui** — `src/ui.ts` is terminal paint; the app is the native window `desktop/src/main.rs`, fed by the local API in `src/server.ts`. Never confuse them.
 - **report** — the file `report.md`, the `crew report` command, and `buildReport()`.
 
 ## The rules

@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { Store, type RunMode } from './db.ts';
 import { loadConfig, type Config } from './config.ts';
@@ -10,15 +9,10 @@ import { authStatuses, invalidateAuth, loginCommand, logoutCommand, signOut } fr
 import { which } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const INDEX = join(HERE, 'web', 'index.html');
-
+/** The local API behind the native window: only the window talks to it. */
 export type UiOptions = {
   repo: string;
   port: number;
-  open: boolean;
-  /** Print one JSON line with the URL instead of human output: used by the desktop shell. */
-  json?: boolean;
 };
 
 type ActiveRun = {
@@ -181,7 +175,7 @@ export type UiHandle = {
   close: () => Promise<void>;
 };
 
-/** Builds the app server without starting the browser, so tests can drive it. */
+/** Builds the window's API server without printing anything, so tests can drive it. */
 export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   const { repo } = options;
   let active: ActiveRun | null = null;
@@ -191,17 +185,6 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
     const url = new URL(req.url ?? '/', `http://localhost:${options.port}`);
 
     try {
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-        if (!existsSync(INDEX)) {
-          res.writeHead(500, { 'content-type': 'text/plain' });
-          res.end('ui assets missing');
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        res.end(readFileSync(INDEX, 'utf8'));
-        return;
-      }
-
       if (req.method === 'GET' && url.pathname === '/api/state') {
         // The newest sign-in belongs to the state, so a native window gets it
         // from the same poll it already makes.
@@ -327,12 +310,15 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 404, { error: 'no run here' });
           return;
         }
-        if (!store.listMembers(run.id).some((m) => m.name === to)) {
+        const members = store.listMembers(run.id).map((m) => m.name);
+        // "all" is the group chat: everyone reads it on their next turn.
+        const targets = to === 'all' ? members : members.filter((name) => name === to);
+        if (!targets.length) {
           store.close();
           json(res, 400, { error: `"${to}" is not in that run` });
           return;
         }
-        store.say(run.id, to, body);
+        for (const name of targets) store.say(run.id, name, body);
         store.close();
         json(res, 202, { queued: true, run: run.id, to });
         return;
@@ -438,16 +424,10 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   };
 }
 
+/** Serves the API and prints one JSON line with the URL: the native window reads it. */
 export async function startUi(options: UiOptions): Promise<void> {
   const handle = await createUiServer(options);
-  if (options.json) {
-    process.stdout.write(JSON.stringify({ url: handle.url, port: handle.port }) + '\n');
-  } else {
-    ok(`crew ui on ${handle.url}`);
-    line(dim('press ctrl-c to stop'));
-  }
-
-  if (options.open) opener(handle.url);
+  process.stdout.write(JSON.stringify({ url: handle.url, port: handle.port }) + '\n');
 
   await new Promise<void>((resolve) => {
     const stop = () => {
@@ -457,20 +437,4 @@ export async function startUi(options: UiOptions): Promise<void> {
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   });
-}
-
-function opener(url: string) {
-  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
-  try {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true });
-    child.on('error', () => warn(`open ${url} by hand`));
-    child.unref();
-  } catch {
-    warn(`open ${url} by hand`);
-  }
-}
-
-function line(text: string) {
-  process.stdout.write(`${text}\n`);
 }

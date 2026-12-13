@@ -39,13 +39,8 @@ ${bold('Usage')}
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew mode <plan|work> [run-id] switch a run between planning and working
   crew mcp                       serve the board and mailbox over MCP (stdio)
-  crew ui [options]              open the app on this folder
-  crew desktop [folder]          same app in a native desktop window (build with cargo, see README)
-
-ui options
-  --port <n>        port to listen on (default 4321)
-  --no-open         do not open the browser
-  --json            print one JSON line with the URL (used by the desktop app)
+  crew ui [folder]               open the app: one chat with the whole crew (native window)
+  crew desktop [folder]          same as crew ui
 
 ${bold('up options')}
   --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
@@ -281,7 +276,6 @@ async function cmdDesktop(folder?: string) {
     fail([
       'the native desktop shell is not built yet. Run:',
       '  cargo build --release --manifest-path desktop/Cargo.toml',
-      'or use `crew ui` for the browser.',
     ].join('\n'));
     process.exit(1);
   }
@@ -508,6 +502,7 @@ async function main() {
     case 'log':
       cmdLog(positional[0], positional[1]);
       return;
+    case 'ui':
     case 'desktop':
       await cmdDesktop(positional[0]);
       return;
@@ -523,13 +518,9 @@ async function main() {
     case 'mcp':
       serveMcp(repo);
       return;
-    case 'ui':
-      await startUi({
-        repo,
-        port: flags.port ? Number(flags.port) : 4321,
-        open: flags['no-open'] !== true,
-        json: flags.json === true,
-      });
+    case 'serve':
+      // Internal: the native window spawns this and reads the JSON line it prints.
+      await startUi({ repo, port: flags.port ? Number(flags.port) : 0 });
       return;
     default:
       fail(`unknown command "${command}"`);
