@@ -19,7 +19,24 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Fast-out easing for entrances: quick, then settles.
+fn ease_out(delta: f32) -> f32 {
+    1. - (1. - delta).powi(5)
+}
+
+/// Room the macOS traffic lights take when the app draws its own title bar.
+#[cfg(target_os = "macos")]
+const TITLE_INSET: f32 = 76.;
+#[cfg(not(target_os = "macos"))]
+const TITLE_INSET: f32 = 12.;
+
 // ── palette (borrowed from T3 Code's dark theme) ───────────────────────────
+const fn rgba(hex: u32, a: f32) -> gpui::Rgba {
+    let mut color = hex_rgb(hex);
+    color.a = a;
+    color
+}
+
 const fn hex_rgb(hex: u32) -> gpui::Rgba {
     let bytes = hex.to_be_bytes();
     gpui::Rgba {
@@ -30,21 +47,25 @@ const fn hex_rgb(hex: u32) -> gpui::Rgba {
     }
 }
 
-const CANVAS: gpui::Rgba = hex_rgb(0x0a0a0a);
-const SURFACE: gpui::Rgba = hex_rgb(0x111111);
-const RAISED: gpui::Rgba = hex_rgb(0x141414);
-const INPUT: gpui::Rgba = hex_rgb(0x1e1e1e);
-const BORDER: gpui::Rgba = hex_rgb(0x191919);
-const BORDER2: gpui::Rgba = hex_rgb(0x2d2d2d);
+// T3 Code's dark theme, taken from its own tokens (apps/web/src/index.css):
+// a true black canvas, surfaces one step above it, hairline white borders and
+// one blue accent read from oklch(0.571 0.21 264).
+const CANVAS: gpui::Rgba = hex_rgb(0x000000);
+const SURFACE: gpui::Rgba = hex_rgb(0x0a0a0a);
+const RAISED: gpui::Rgba = hex_rgb(0x121316);
+const INPUT: gpui::Rgba = hex_rgb(0x16171b);
+const SIDEBAR_BG: gpui::Rgba = hex_rgb(0x0b0b0b);
+const SELECTED: gpui::Rgba = hex_rgb(0x1c1d20);
+const BORDER: gpui::Rgba = rgba(0xffffff, 0.08);
+const BORDER2: gpui::Rgba = rgba(0xffffff, 0.14);
 const TEXT: gpui::Rgba = hex_rgb(0xf5f5f5);
-const MUTED: gpui::Rgba = hex_rgb(0x818181);
-const ACCENT: gpui::Rgba = hex_rgb(0x346bf1);
-const ACCENT_SOFT: gpui::Rgba = hex_rgb(0x51a2ff);
-const ERROR: gpui::Rgba = hex_rgb(0xfb414a);
-const WARNING: gpui::Rgba = hex_rgb(0xfe9a00);
-const GOOD: gpui::Rgba = hex_rgb(0x3ecf8e);
-const AMBER_BG: gpui::Rgba = hex_rgb(0x17120a);
-const FOCUS: gpui::Rgba = hex_rgb(0x3a5578);
+const MUTED: gpui::Rgba = hex_rgb(0xa1a1a1);
+const ACCENT: gpui::Rgba = hex_rgb(0x3a5cfa);
+const ACCENT_SOFT: gpui::Rgba = hex_rgb(0x7b93ff);
+const ERROR: gpui::Rgba = hex_rgb(0xf87171);
+const WARNING: gpui::Rgba = hex_rgb(0xfbbf24);
+const GOOD: gpui::Rgba = hex_rgb(0x34d399);
+const FOCUS: gpui::Rgba = rgba(0x3a5cfa, 0.65);
 const WHITE: gpui::Rgba = hex_rgb(0xffffff);
 const CLEAR: gpui::Rgba = gpui::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
@@ -82,7 +103,9 @@ struct MemberCfg {
 #[derive(Clone, Default)]
 struct RunBrief {
     id: String,
+    goal: String,
     status: String,
+    started_at: String,
 }
 
 #[derive(Clone, Default)]
@@ -95,6 +118,7 @@ struct Task {
 }
 
 #[derive(Clone, Default)]
+#[allow(dead_code)]
 struct Message {
     from: String,
     to: String,
@@ -104,6 +128,7 @@ struct Message {
 }
 
 #[derive(Clone, Default)]
+#[allow(dead_code)]
 struct Question {
     id: i64,
     from: String,
@@ -208,7 +233,9 @@ fn parse_state(v: &Value) -> State {
         .iter()
         .map(|r| RunBrief {
             id: text(r, "id"),
+            goal: text(r, "goal"),
             status: text(r, "status"),
+            started_at: text(r, "started_at"),
         })
         .collect();
     st.active = matches!(field(v, "active"), Value::Object(_));
@@ -455,7 +482,7 @@ fn spawn_server(repo: &str) -> Result<Server, String> {
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
-    Mail,
+    Board,
     Report,
     Changes,
 }
@@ -477,6 +504,15 @@ struct AppUi {
     replies: HashMap<i64, String>,
     reply_focus: HashMap<i64, FocusHandle>,
     composer_focus: FocusHandle,
+    /// Sidebar search: filters the run list by goal or id.
+    search: String,
+    search_focus: FocusHandle,
+    /// Sidebar: reveal every settled run instead of the six most recent.
+    settled_open: bool,
+    /// Timeline: show the peer-to-peer traffic instead of folding it.
+    thread_open: bool,
+    /// macOS can restore a stale frame; the first render forces ours once.
+    sized: bool,
     dirty: Arc<AtomicBool>,
 }
 
@@ -491,13 +527,18 @@ impl AppUi {
                 ..State::default()
             },
             selected: None,
-            tab: Tab::Mail,
+            tab: Tab::Board,
             goal: String::new(),
             turns: 1,
             starts_planning: false,
             replies: HashMap::new(),
             reply_focus: HashMap::new(),
             composer_focus: cx.focus_handle(),
+            search: String::new(),
+            search_focus: cx.focus_handle(),
+            settled_open: false,
+            thread_open: false,
+            sized: false,
             dirty: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -565,6 +606,47 @@ impl AppUi {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The sidebar search: same text editing as the composer, no submit.
+    fn handle_search(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = ev.keystroke.clone();
+        if ks.modifiers.control || ks.modifiers.platform {
+            if ks.key == "v" {
+                if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    self.search.push_str(&pasted);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if ks.modifiers.alt {
+            return;
+        }
+        if ks.key == "escape" {
+            self.search.clear();
+            cx.notify();
+            return;
+        }
+        if ks.key == "backspace" {
+            self.search.pop();
+            cx.notify();
+            return;
+        }
+        if ks.key == "enter" {
+            return;
+        }
+        let ch = ks.key_char.clone().or_else(|| {
+            ks.key
+                .chars()
+                .next()
+                .filter(|_| ks.key.chars().count() == 1)
+                .map(|c| c.to_string())
+        });
+        if let Some(ch) = ch {
+            self.search.push_str(&ch);
+            cx.notify();
+        }
     }
 
     fn handle_typing(&mut self, ev: &KeyDownEvent, field: Option<i64>, cx: &mut Context<Self>) {
@@ -635,86 +717,110 @@ impl AppUi {
 
     // ── render pieces ──────────────────────────────────────────────────────
 
-    fn top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let st = self.state.clone();
+    /// T3's conversation header: repo tile, breadcrumb, status, panel icons.
+    fn header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.clone();
+        let st = &state;
+        let active = state.active;
+        let repo_name = std::path::Path::new(&st.repo)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| st.repo.clone());
+        let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
+        let has_run = st.run.is_some();
+        let goal = st
+            .run
+            .as_ref()
+            .map(|r| r.goal.clone())
+            .unwrap_or_else(|| "new thread".into());
+        let round = st
+            .run
+            .as_ref()
+            .map(|r| r.turns.iter().map(|t| t.n).max().unwrap_or(0))
+            .unwrap_or(0);
+        let money = st.run.as_ref().and_then(|r| match (r.spend.calls, r.spend.cost_usd) {
+            (0, _) => None,
+            (_, Some(cost)) => Some(format!("${:.2}", cost)),
+            (calls, None) => Some(format!("{} call(s)", calls)),
+        });
         let (label, color) = if st.offline {
             ("offline".to_string(), ERROR)
         } else if st.active {
             ("running".to_string(), WARNING)
         } else {
             match st.run.as_ref().map(|r| r.status.clone()) {
-                Some(s) => (s.clone(), if s == "done" { GOOD } else { MUTED }),
-                None => ("idle".to_string(), MUTED),
+                Some(s) if s == "done" => ("done".to_string(), GOOD),
+                Some(s) => (s, MUTED),
+                None => (String::new(), MUTED),
             }
         };
-        let round = st
-            .run
-            .as_ref()
-            .map(|r| r.turns.iter().map(|t| t.n).max().unwrap_or(0))
-            .unwrap_or(0);
-        let goal = st
-            .run
-            .as_ref()
-            .map(|r| r.goal.clone())
-            .or_else(|| st.hint.clone())
-            .unwrap_or_else(|| "no run selected".into());
-        // Money: priced runs show $, unpriced ones just the call count.
-        let money = st.run.as_ref().map(|r| match (r.spend.calls, r.spend.cost_usd) {
-            (0, _) => None,
-            (_, Some(cost)) => Some(format!("${:.2}", cost)),
-            (calls, None) => Some(format!("{} call(s)", calls)),
-        }).flatten();
+
         div()
-            .id("top")
+            .id("header")
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
+            .h(px(44.))
             .px_4()
-            .py_2()
-            .bg(SURFACE)
-            .border_b_1()
-            .border_color(BORDER)
+            .flex_shrink_0()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                |_: &gpui::MouseDownEvent, window: &mut Window, _| window.start_window_move(),
+            )
+            .child(
+                div()
+                    .size_4()
+                    .rounded_sm()
+                    .bg(RAISED)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(8.5))
+                    .text_color(MUTED)
+                    .child(repo_initials),
+            )
+            .child(div().text_size(px(12.5)).text_color(MUTED).child(repo_name))
+            .child(div().text_size(px(12.5)).text_color(rgba(0xffffff, 0.22)).child("/"))
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(14.))
-                    .text_color(if st.run.is_some() { TEXT } else { MUTED })
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(if has_run { TEXT } else { MUTED })
                     .child(goal),
             )
-            .child(
-                div()
-                    .id("status")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(BORDER2)
-                    .text_size(px(11.))
-                    .text_color(MUTED)
-                    .child(div().size_2().rounded_full().bg(color))
-                    .child(label)
-                    .when_some(money, |el, money| {
-                        el.child(
+            .when(!label.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(11.))
+                        .text_color(MUTED)
+                        .child(
                             div()
-                                .text_color(TEXT)
-                                .child(format!("· {money}")),
+                                .size(px(5.))
+                                .rounded_full()
+                                .bg(color)
+                                .with_animation(
+                                    "status-dot",
+                                    Animation::new(Duration::from_millis(1200))
+                                        .repeat()
+                                        .with_easing(ease_in_out),
+                                    move |el, delta| {
+                                        el.opacity(if active { 0.30 + 0.70 * delta } else { 1.0 })
+                                    },
+                                ),
                         )
-                    })
-                    .when_some(
-                        (round > 0).then_some(()),
-                        |el, _| el.child(format!("· round {round}")),
-                    )
-                    .when_some(
-                        (!st.active)
-                            .then_some(run_ended_time(st.run.as_ref()))
-                            .flatten(),
-                        |el, ended| el.child(format!("· {ended}")),
-                    ),
-            )
-            // The run's mode: click to switch it live, same peer conversations.
+                        .child(label.clone())
+                        .when_some(money.clone(), |el, money| el.child(format!("· {money}")))
+                        .when(round > 0, |el| el.child(format!("· round {round}")))
+                        .when_some(run_ended_time(st.run.as_ref()), |el, ended| {
+                            el.child(format!("· {ended}"))
+                        }),
+                )
+            })
             .when_some(st.run.clone(), |el, run| {
                 let planning = run.mode == "plan";
                 let next: &'static str = if planning { "work" } else { "plan" };
@@ -725,61 +831,50 @@ impl AppUi {
                         .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
                             ui.post_mode(next, Some(run_id.clone()), cx);
                         }))
-                        .flex()
-                        .items_center()
                         .px_2()
                         .py_1()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if planning {
-                            hex_rgb(0x22304d)
-                        } else {
-                            BORDER2
-                        })
+                        .rounded_md()
                         .text_size(px(11.))
-                        .font_family("monospace")
                         .text_color(if planning { ACCENT_SOFT } else { MUTED })
                         .hover(|el| el.bg(RAISED))
-                        .child(format!(
-                            "mode: {} ⇄ {}",
-                            run.mode,
-                            next
-                        )),
+                        .child(format!("{} ⇄ {next}", run.mode)),
                 )
             })
+            .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+            .child(div().text_size(px(13.)).text_color(MUTED).child("⧉"))
+            .child(div().text_size(px(13.)).text_color(MUTED).child("◫"))
     }
 
-    fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// T3's sidebar: title bar over the traffic lights, search, recent runs,
+    /// a "Settled N" row at the foot and the icon row.
+    fn sidebar(&self, cx: &Context<Self>, _window: &Window) -> impl IntoElement {
         let st = &self.state;
         let current = st.run.as_ref().map(|r| r.id.clone()).or(self.selected.clone());
+        let repo_name = std::path::Path::new(&st.repo)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| st.repo.clone());
+        let repo_initials: String = repo_name.chars().take(2).collect::<String>().to_lowercase();
 
-        let mut runs_list: Vec<gpui::AnyElement> = vec![div()
-            .text_size(px(10.))
-            .text_color(MUTED)
-            .font_family("monospace")
-            .child("RUNS")
-            .into_any_element()];
-        if st.runs.is_empty() {
-            runs_list.push(
-                div()
-                    .text_size(px(12.))
-                    .text_color(MUTED)
-                    .child("no runs yet")
-                    .into_any_element(),
-            );
-        }
-        for run in &st.runs {
+        let query = self.search.trim().to_lowercase();
+        let keep = |r: &&RunBrief| {
+            query.is_empty()
+                || r.goal.to_lowercase().contains(&query)
+                || r.id.to_lowercase().contains(&query)
+        };
+        let all: Vec<&RunBrief> = st.runs.iter().filter(keep).collect();
+        let shown: Vec<&RunBrief> = if self.settled_open || !query.is_empty() {
+            all.clone()
+        } else {
+            all.iter().take(6).cloned().collect()
+        };
+        let hidden = all.len().saturating_sub(shown.len());
+
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for run in &shown {
             let id = run.id.clone();
             let on = Some(&run.id) == current.as_ref();
-            let is_active = st.active && Some(&run.id) == st.run.as_ref().map(|r| &r.id);
-            let dot = if is_active {
-                WARNING
-            } else if run.status == "done" {
-                GOOD
-            } else {
-                MUTED
-            };
-            runs_list.push(
+            rows.push(
                 div()
                     .id(SharedString::from(format!("run-{}", run.id)))
                     .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
@@ -787,155 +882,192 @@ impl AppUi {
                         ui.dirty.store(true, Ordering::Relaxed);
                         cx.notify();
                     }))
+                    .mx_1()
+                    .px_2()
+                    .py_2()
+                    .mb_1()
+                    .rounded_lg()
+                    .bg(if on { SELECTED } else { CLEAR })
+                    .hover(|el| el.bg(RAISED))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .size_4()
+                                    .rounded_sm()
+                                    .bg(RAISED)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(8.5))
+                                    .text_color(MUTED)
+                                    .child(repo_initials.clone()),
+                            )
+                            .child(div().text_size(px(11.5)).text_color(MUTED).child(repo_name.clone()))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(MUTED)
+                                    .child(relative_time(&run.started_at)),
+                            ),
+                    )
+                    .child(div().text_size(px(13.5)).text_color(TEXT).child(run.goal.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_size(px(11.)).text_color(MUTED).child("▭ this Mac"))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(if run.status == "running" { ACCENT_SOFT } else { MUTED })
+                                    .child("✳"),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child(if self.search.is_empty() { "no runs yet" } else { "nothing matches" })
+                    .into_any_element(),
+            );
+        }
+        if hidden > 0 {
+            rows.push(
+                div()
+                    .id("settled-toggle")
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.settled_open = !ui.settled_open;
+                        cx.notify();
+                    }))
+                    .mx_1()
+                    .px_2()
+                    .py_2()
+                    .mt_1()
+                    .rounded_lg()
+                    .hover(|el| el.bg(RAISED))
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(if on { RAISED } else { CLEAR })
-                    .hover(|el| el.bg(RAISED))
-                    .child(div().size_2().rounded_full().bg(dot))
+                    .child(div().text_size(px(12.)).text_color(MUTED).child("Settled"))
+                    .child(div().text_size(px(11.)).text_color(MUTED).child(hidden.to_string()))
                     .child(
                         div()
-                            .flex_1()
-                            .text_size(px(11.5))
-                            .font_family("monospace")
-                            .text_color(if on { TEXT } else { MUTED })
-                            .child(short_run_id(&run.id)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
+                            .text_size(px(11.))
                             .text_color(MUTED)
-                            .child(run.status.clone()),
+                            .child(if self.settled_open { "‹" } else { "›" }),
                     )
                     .into_any_element(),
             );
         }
 
-        let mut crew_list: Vec<gpui::AnyElement> = vec![div()
-            .text_size(px(10.))
-            .text_color(MUTED)
-            .font_family("monospace")
-            .mt_3()
-            .child("CREW")
-            .into_any_element()];
-        let turns: HashMap<&str, i64> = st
-            .run
-            .as_ref()
-            .map(|r| r.members.iter().map(|(n, t)| (n.as_str(), *t)).collect())
-            .unwrap_or_default();
-        for m in &st.members_cfg {
-            let color = member_color(&m.name);
-            crew_list.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size_5()
-                            .rounded_sm()
-                            .bg(color)
-                            .text_size(px(9.))
-                            .text_color(WHITE)
-                            .child(m.name.chars().take(2).collect::<String>()),
-                    )
-                    .child(div().text_size(px(12.5)).child(m.name.clone()))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(MUTED)
-                            .child(m.provider.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_right()
-                            .text_size(px(10.5))
-                            .text_color(MUTED)
-                            .child(match turns.get(m.name.as_str()) {
-                                Some(t) => format!("{} turns", t),
-                                None => String::new(),
-                            }),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if st.members_cfg.is_empty() {
-            crew_list.push(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(MUTED)
-                    .child("no members — run crew init")
-                    .into_any_element(),
-            );
-        }
+        let search_focus = self.search_focus.clone();
+        let search_text = if self.search.is_empty() {
+            "Search".to_string()
+        } else {
+            self.search.clone()
+        };
+        let search_color = if self.search.is_empty() { MUTED } else { TEXT };
 
         div()
             .id("sidebar")
             .flex()
             .flex_col()
-            .w(px(216.))
-            .py_2()
-            .px_3()
-            .bg(SURFACE)
-            .border_r_1()
-            .border_color(BORDER)
+            .w(px(250.))
+            .flex_shrink_0()
+            .bg(SIDEBAR_BG)
             .child(
                 div()
                     .flex()
-                    .items_baseline()
-                    .mb_2()
-                    .child(
-                        // "crew" as one word: the blue w sits flush against "cre"
-                        div()
-                            .font_family("monospace")
-                            .text_size(px(16.))
-                            .child("cre"),
+                    .items_center()
+                    .gap_2()
+                    .h(px(44.))
+                    .pl(px(TITLE_INSET))
+                    .pr_3()
+                    .flex_shrink_0()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        |_: &gpui::MouseDownEvent, window: &mut Window, _| window.start_window_move(),
                     )
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+                    .child(div().text_size(px(13.5)).text_color(TEXT).child("crew"))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("←"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("→")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pb_2()
                     .child(
                         div()
-                            .font_family("monospace")
-                            .text_size(px(16.))
-                            .text_color(ACCENT)
-                            .child("w"),
-                    )
-                    .child(
-                        div()
-                            .ml_2()
-                            .text_size(px(11.))
-                            .text_color(MUTED)
-                            .child("no captain"),
+                            .id("search")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_lg()
+                            .track_focus(&search_focus)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
+                                    window.focus(&search_focus, cx);
+                                }),
+                            )
+                            .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| ui.handle_search(ev, cx)))
+                            .child(div().text_size(px(12.)).text_color(MUTED).child("⌕"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(12.5))
+                                    .text_color(search_color)
+                                    .child(search_text),
+                            )
+                            .child(div().text_size(px(12.5)).text_color(MUTED).child("⧉"))
+                            .child(div().text_size(px(12.5)).text_color(MUTED).child("✎")),
                     ),
             )
-            .children(runs_list)
-            .children(crew_list)
+            .child(div().id("run-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
             .child(
-                // flexible spacer, then the repo path pinned to the bottom
                 div()
-                    .flex_1()
-                    .min_h_0()
-                    .when_some(
-                        (!st.repo.is_empty()).then_some(()),
-                        |el, _| el.child(
-                            div()
-                                .mt_auto()
-                                .text_size(px(10.))
-                                .font_family("monospace")
-                                .text_color(MUTED)
-                                .child(st.repo.clone()),
-                        ),
-                    ),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(BORDER)
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⚙"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⌘"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("◷"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⤓")),
             )
     }
 
+    /// The run's tasks as plain sections, the way T3 lists surfaces in a pane.
     fn board(&self) -> impl IntoElement {
         let Some(run) = &self.state.run else {
             return div()
@@ -944,6 +1076,8 @@ impl AppUi {
                 .flex()
                 .items_center()
                 .justify_center()
+                .p_6()
+                .text_size(px(12.5))
                 .text_color(MUTED)
                 .child(
                     self.state
@@ -964,13 +1098,13 @@ impl AppUi {
             .collect();
         let done: Vec<&Task> = run.tasks.iter().filter(|t| t.status == "done").collect();
 
-        let columns: [(&str, Vec<&Task>); 3] = [
-            ("UNCLAIMED", open),
-            ("IN PROGRESS", working),
-            ("DONE", done),
+        let sections: [(&str, Vec<&Task>); 3] = [
+            ("Unclaimed", open),
+            ("In progress", working),
+            ("Done", done),
         ];
-        let mut cols: Vec<gpui::AnyElement> = Vec::new();
-        for (i, (title, tasks)) in columns.iter().enumerate() {
+        let mut blocks: Vec<gpui::AnyElement> = Vec::new();
+        for (title, tasks) in sections {
             let mut cards: Vec<gpui::AnyElement> = Vec::new();
             if tasks.is_empty() {
                 cards.push(
@@ -978,23 +1112,18 @@ impl AppUi {
                         .py_2()
                         .text_size(px(12.))
                         .text_color(MUTED)
-                        .border_1()
-                        .border_dashed()
-                        .border_color(BORDER2)
-                        .rounded_md()
-                        .text_center()
                         .child(empty_line(title))
                         .into_any_element(),
                 );
             }
-            for task in tasks {
+            for task in &tasks {
                 let claimed = task.assignee.is_some() && task.status != "done";
                 let card = div()
                     .id(SharedString::from(format!("task-{}", task.id)))
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .p_2()
+                    .gap_2()
+                    .p_3()
                     .mb_2()
                     .bg(SURFACE)
                     .border_1()
@@ -1003,7 +1132,8 @@ impl AppUi {
                     } else {
                         BORDER
                     })
-                    .rounded_md()
+                    .rounded_xl()
+                    .hover(|el| el.bg(RAISED))
                     .child(
                         div()
                             .flex()
@@ -1020,8 +1150,7 @@ impl AppUi {
                                 div()
                                     .flex_1()
                                     .text_right()
-                                    .text_size(px(10.5))
-                                    .font_family("monospace")
+                                    .text_size(px(11.))
                                     .text_color(MUTED)
                                     .child(task.assignee.clone().unwrap_or_else(|| "nobody".into())),
                             ),
@@ -1033,12 +1162,7 @@ impl AppUi {
                             .child(task.title.clone()),
                     )
                     .when_some(task.result.clone(), |el, result| {
-                        el.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(MUTED)
-                                .child(result),
-                        )
+                        el.child(div().text_size(px(11.5)).text_color(MUTED).child(result))
                     });
                 let card = if task.status == "done" {
                     card.opacity(0.65)
@@ -1047,32 +1171,23 @@ impl AppUi {
                 };
                 cards.push(card.into_any_element());
             }
-            cols.push(
+            blocks.push(
                 div()
-                    .id(SharedString::from(format!("col-{}", i)))
+                    .id(SharedString::from(format!("section-{}", title)))
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_w(px(170.))
-                    .p_3()
-                    .pt_2()
-                    .overflow_y_scroll()
+                    .mb_4()
                     .child(
                         div()
                             .flex()
-                            .justify_between()
+                            .items_center()
+                            .gap_2()
                             .mb_2()
+                            .child(div().text_size(px(11.)).text_color(MUTED).child(title.to_string()))
                             .child(
                                 div()
-                                    .text_size(px(10.))
-                                    .text_color(MUTED)
-                                    .font_family("monospace")
-                                    .child(*title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(TEXT)
+                                    .text_size(px(11.))
+                                    .text_color(rgba(0xffffff, 0.30))
                                     .child(tasks.len().to_string()),
                             ),
                     )
@@ -1084,21 +1199,22 @@ impl AppUi {
         div()
             .id("board")
             .flex()
-            .flex_row()
+            .flex_col()
             .flex_1()
             .min_h_0()
-            .bg(CANVAS)
-            .children(cols)
+            .children(blocks)
     }
 
+    /// T3's second pane: the questions that need a human, then the surface tabs.
     fn right_panel(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
         let st = self.state.clone();
         let run = st.run.clone().unwrap_or_default();
 
         let mut children: Vec<gpui::AnyElement> = Vec::new();
 
-        // "Needs you" — questions from the crew.
-        for q in &run.questions {
+        // "Needs you" — questions from the crew; the pane keeps room for the tabs.
+        let waiting = run.questions.len();
+        for q in run.questions.iter().take(2) {
             let qid = q.id;
             let from = q.from.clone();
             let focus = self
@@ -1115,31 +1231,29 @@ impl AppUi {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .px_3()
-                    .py_2()
-                    .mb_2()
-                    .bg(AMBER_BG)
-                    .rounded_md()
+                    .mt_2()
+                    .ml_3()
+                    .mr_1()
+                    .p_3()
+                    .bg(SURFACE)
+                    .border_1()
+                    .border_color(BORDER)
+                    .rounded_xl()
                     .child(
                         div()
-                            .text_size(px(10.))
-                            .font_family("monospace")
-                            .text_color(WARNING)
-                            .child("NEEDS YOU"),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().size(px(5.)).rounded_full().bg(WARNING))
+                            .child(div().text_size(px(11.)).text_color(MUTED).child("Needs you")),
                     )
-                    .child(
-                        div().text_size(px(12.5)).child(format!(
-                            "{}{}: {}",
-                            q.from,
-                            q.task_id.map(|t| format!(" on #{t}")).unwrap_or_default(),
-                            q.body
-                        )),
-                    )
+                    .child(div().text_size(px(12.5)).child(q.body.clone()))
                     .child(
                         div()
                             .id(SharedString::from(format!("reply-{}", q.id)))
                             .flex()
                             .items_center()
+                            .mt_1()
                             .track_focus(&focus)
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
@@ -1186,6 +1300,7 @@ impl AppUi {
                             .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
                                 ui.post_answer(from.clone(), qid, cx);
                             }))
+                            .mt_1()
                             .px_3()
                             .py_1()
                             .self_start()
@@ -1200,9 +1315,21 @@ impl AppUi {
             );
         }
 
-        // Tabs.
+        if waiting > 2 {
+            children.push(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .text_size(px(11.5))
+                    .text_color(MUTED)
+                    .child(format!("+{} more waiting", waiting - 2))
+                    .into_any_element(),
+            );
+        }
+
+        // Surface tabs: board first, like T3's pane lists its surfaces.
         let tabs = [
-            (Tab::Mail, format!("Mailbox ({})", run.messages.len())),
+            (Tab::Board, format!("Board ({})", run.tasks.len())),
             (Tab::Report, "Report".to_string()),
             (Tab::Changes, "Changes".to_string()),
         ];
@@ -1210,7 +1337,10 @@ impl AppUi {
             .id("tabs")
             .flex()
             .gap_1()
-            .mb_2()
+            .px_3()
+            .pt_2()
+            .pb_2()
+            .flex_shrink_0()
             .children(tabs.iter().map(|(tab, label)| {
                 let this_tab = *tab;
                 let label = label.clone();
@@ -1221,10 +1351,9 @@ impl AppUi {
                         ui.tab = this_tab;
                         cx.notify();
                     }))
-                    .px_3()
+                    .px_2()
                     .py_1()
                     .text_size(px(12.))
-                    .font_family("monospace")
                     .text_color(if on { TEXT } else { MUTED })
                     .when(on, |el| el.bg(RAISED).rounded_md())
                     .child(label)
@@ -1232,7 +1361,7 @@ impl AppUi {
             }));
 
         let content = match self.tab {
-            Tab::Mail => self.mailbox(&run).into_any_element(),
+            Tab::Board => self.board().into_any_element(),
             Tab::Report => markdown(&st.report).into_any_element(),
             Tab::Changes => changes(&st),
         };
@@ -1241,13 +1370,25 @@ impl AppUi {
             .id("right")
             .flex()
             .flex_col()
-            .w(px(400.))
-            .min_w(px(300.))
-            .p_3()
-            .pt_2()
+            .w(px(380.))
+            .min_w(px(320.))
+            .flex_shrink_0()
             .bg(CANVAS)
             .border_l_1()
             .border_color(BORDER)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(44.))
+                    .px_3()
+                    .flex_shrink_0()
+                    .child(div().text_size(px(14.)).text_color(MUTED).child("+"))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("▤"))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child("⧉")),
+            )
             .children(children)
             .child(tab_row)
             .child(
@@ -1256,69 +1397,146 @@ impl AppUi {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .px_3()
+                    .pb_3()
                     .child(content),
             )
     }
 
-    fn mailbox(&self, run: &RunDetail) -> impl IntoElement {
-        if run.messages.is_empty() {
-            return div()
-                .py_2()
-                .text_size(px(12.))
-                .text_color(MUTED)
-                .child("the mailbox is empty");
-        }
+    /// T3's timeline: the human's turns as bubbles, what the crew says to the
+    /// human as plain answers, and peer-to-peer traffic folded into "Thinking".
+    fn mailbox(&mut self, cx: &Context<Self>, run: &RunDetail) -> impl IntoElement {
         let mut items: Vec<gpui::AnyElement> = Vec::new();
-        for m in run.messages.iter().rev() {
-            let color = member_color(&m.from);
+        let thoughts: Vec<&Message> = run
+            .messages
+            .iter()
+            .filter(|m| m.from != "you" && m.to != "human")
+            .collect();
+
+        // The crew's own traffic stays out of the way: one line, open on click.
+        if !thoughts.is_empty() {
+            let mut rows: Vec<gpui::AnyElement> = Vec::new();
+            for m in &thoughts {
+                rows.push(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_3()
+                        .py_1()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .text_color(MUTED)
+                                .child(m.body.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgba(0xffffff, 0.30))
+                                .child(m.time.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
             items.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .p_3()
                     .mb_2()
-                    .bg(SURFACE)
-                    .border_1()
-                    .border_color(BORDER)
-                    .rounded_md()
                     .child(
                         div()
+                            .id("thoughts-toggle")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                ui.thread_open = !ui.thread_open;
+                                cx.notify();
+                            }))
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().size_2().rounded_sm().bg(color))
-                            .child(div().text_size(px(11.5)).text_color(color).child(m.from.clone()))
-                            .child(div().text_size(px(11.5)).text_color(MUTED).child("→"))
-                            .child(div().text_size(px(11.5)).child(m.to.clone()))
-                            .when_some(m.task_id, |el, id| {
-                                el.child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .font_family("monospace")
-                                        .text_color(ACCENT_SOFT)
-                                        .child(format!("#{id}")),
-                                )
-                            })
+                            .py_1()
+                            .rounded_md()
+                            .hover(|el| el.bg(RAISED))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .text_right()
-                                    .text_size(px(10.))
-                                    .font_family("monospace")
+                                    .text_size(px(11.))
+                                    .text_color(rgba(0xffffff, 0.45))
+                                    .child(if self.thread_open { "⌄" } else { "›" }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
                                     .text_color(MUTED)
-                                    .child(m.time.clone()),
+                                    .child(format!("Thinking · {} messages", thoughts.len())),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .child(m.body.clone()),
-                    )
+                    .when(self.thread_open, |el| {
+                        el.child(div().flex().flex_col().pl_4().children(rows))
+                    })
                     .into_any_element(),
             );
         }
-        div().flex().flex_col().children(items)
+
+        // What the crew tells the human is the conversation: bubbles for you,
+        // plain answers for them, in the order they happened.
+        for m in run.messages.iter().rev() {
+            if m.from == "you" {
+                items.push(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .py_1()
+                        .child(
+                            div()
+                                .max_w(px(520.))
+                                .px_3()
+                                .py_2()
+                                .bg(hex_rgb(0x26272b))
+                                .rounded_xl()
+                                .child(div().text_size(px(13.)).text_color(TEXT).child(m.body.clone())),
+                        )
+                        .into_any_element(),
+                );
+            } else if m.to == "human" {
+                items.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .py_2()
+                        .child(div().text_size(px(13.5)).text_color(TEXT).child(m.body.clone()))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgba(0xffffff, 0.35))
+                                .child(m.time.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+
+        if items.is_empty() {
+            items.push(
+                div()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(MUTED)
+                    .child("nothing yet")
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .children(items)
+            .with_animation(
+                SharedString::from(format!("thread-{}", run.messages.len())),
+                Animation::new(Duration::from_millis(200)).with_easing(ease_out),
+                |el, delta| el.opacity(0.35 + 0.65 * delta),
+            )
     }
 
     fn composer(&mut self, cx: &mut Context<Self>, window: &Window) -> impl IntoElement {
@@ -1333,10 +1551,9 @@ impl AppUi {
         let placeholder = if no_members {
             "add members to crew.json first (crew init)".to_string()
         } else {
-            "What should the crew do?".to_string()
+            "Ask anything — what should the crew do?".to_string()
         };
-        // Placeholder hides while typing, like a real input.
-        let (shown, shown_color) = if goal.is_empty() && !focused {
+        let (shown, shown_color) = if goal.is_empty() {
             (placeholder, MUTED)
         } else {
             (goal, TEXT)
@@ -1357,143 +1574,268 @@ impl AppUi {
             .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
                 ui.handle_typing(ev, None, cx);
             }))
-            .px_3()
-            .py_2()
-            .bg(INPUT)
-            .border_1()
-            .border_color(if focused { FOCUS } else { BORDER2 })
-            .rounded_md()
+            .min_h(px(24.))
             .cursor(gpui::CursorStyle::IBeam)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(shown_color)
-                            .child(shown),
-                    )
+                    .child(div().text_size(px(13.5)).text_color(shown_color).child(shown))
                     .child(caret(focused, "caret-composer")),
             );
 
         let rounds_label = format!("{} rounds", ROUNDS[turns]);
-        let start_label: SharedString = if busy { "Running…".into() } else { "Start run".into() };
 
         div()
             .id("composer")
             .flex()
-            .items_center()
+            .flex_col()
             .gap_2()
-            .px_4()
-            .py_2()
+            .px_3()
+            .pt_2()
+            .pb_2()
             .bg(SURFACE)
-            .border_t_1()
-            .border_color(BORDER)
+            .border_1()
+            .border_color(if focused { BORDER2 } else { BORDER })
+            .rounded_xl()
             .child(input)
-            // First phase of the run: plan (propose and debate) or work (claim and execute).
             .child(
                 div()
-                    .id("start-mode")
                     .flex()
-                    .border_1()
-                    .border_color(BORDER2)
-                    .rounded_md()
-                    .overflow_hidden()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_size(px(14.)).text_color(MUTED).child("⊕"))
+                    // First phase of the run: plan (propose and debate) or work (claim and execute).
                     .child(
                         div()
-                            .id("mode-seg-plan")
-                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.starts_planning = true;
-                                cx.notify();
-                            }))
-                            .px_3()
-                            .py_2()
-                            .text_size(px(12.))
-                            .font_family("monospace")
-                            .bg(if self.starts_planning { RAISED } else { CANVAS })
-                            .text_color(if self.starts_planning { TEXT } else { MUTED })
-                            .child("Plan"),
+                            .id("start-mode")
+                            .flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("mode-seg-plan")
+                                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                        ui.starts_planning = true;
+                                        cx.notify();
+                                    }))
+                                    .px_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .text_size(px(11.5))
+                                    .text_color(if self.starts_planning { TEXT } else { MUTED })
+                                    .hover(|el| el.text_color(TEXT))
+                                    .child("Plan"),
+                            )
+                            .child(
+                                div()
+                                    .id("mode-seg-work")
+                                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                        ui.starts_planning = false;
+                                        cx.notify();
+                                    }))
+                                    .px_1()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .text_size(px(11.5))
+                                    .text_color(if self.starts_planning { MUTED } else { TEXT })
+                                    .hover(|el| el.text_color(TEXT))
+                                    .child("Work"),
+                            ),
                     )
+                    .child(div().flex_1())
                     .child(
                         div()
-                            .id("mode-seg-work")
+                            .id("rounds")
                             .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                                ui.starts_planning = false;
+                                ui.turns = (ui.turns + 1) % ROUNDS.len();
                                 cx.notify();
                             }))
-                            .px_3()
-                            .py_2()
-                            .text_size(px(12.))
-                            .font_family("monospace")
-                            .bg(if self.starts_planning { CANVAS } else { RAISED })
-                            .text_color(if self.starts_planning { MUTED } else { TEXT })
-                            .child("Work"),
+                            .px_2()
+                            .py_1()
+                            .text_size(px(11.5))
+                            .text_color(MUTED)
+                            .rounded_md()
+                            .hover(|el| el.bg(RAISED))
+                            .child(format!("✳ {rounds_label}")),
+                    )
+                    .child(div().text_size(px(14.)).text_color(MUTED).child("◍"))
+                    .child(
+                        div()
+                            .id("start")
+                            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                ui.post_start(cx);
+                            }))
+                            .size_8()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if busy { ERROR } else { ACCENT })
+                            .text_color(WHITE)
+                            .text_size(px(13.))
+                            .with_animation(
+                                "send-button",
+                                Animation::new(Duration::from_millis(900))
+                                    .repeat()
+                                    .with_easing(ease_in_out),
+                                move |el, delta| {
+                                    el.opacity(if busy { 0.6 + 0.4 * delta } else { 1.0 })
+                                },
+                            )
+                            .child(if busy { "■".to_string() } else { "↑".to_string() }),
                     ),
             )
             .child(
                 div()
-                    .id("rounds")
-                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                        ui.turns = (ui.turns + 1) % ROUNDS.len();
-                        cx.notify();
-                    }))
-                    .px_3()
-                    .py_2()
-                    .text_size(px(12.))
-                    .font_family("monospace")
-                    .text_color(MUTED)
-                    .border_1()
-                    .border_color(BORDER2)
-                    .rounded_md()
-                    .hover(|el| el.bg(RAISED))
-                    .child(rounds_label),
-            )
-            .child(
-                div()
-                    .id("start")
-                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
-                        ui.post_start(cx);
-                    }))
-                    .px_4()
-                    .py_2()
-                    .text_size(px(13.))
-                    .bg(if busy { MUTED } else { ACCENT })
-                    .text_color(WHITE)
-                    .rounded_md()
-                    .when(busy, |el| el.opacity(0.5))
-                    .child(start_label),
+                    .h(px(1.))
+                    .mt_1()
+                    .rounded_full()
+                    .bg(ACCENT)
+                    .with_animation(
+                        SharedString::from(if focused { "glow-on" } else { "glow-off" }),
+                        Animation::new(Duration::from_millis(180)),
+                        move |el, delta| {
+                            el.opacity(if focused { 0.75 * delta } else { 0.75 * (1. - delta) })
+                        },
+                    ),
             )
     }
 }
 
 impl Render for AppUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = self.sidebar(cx);
-        let right = self.right_panel(cx, window);
+        // AppKit may restore an old frame and hand us a sliver of a window.
+        if !self.sized {
+            self.sized = true;
+            // A window opened from a shell may never activate, and AppKit
+            // leaves its open animation frozen at thumbnail size.
+            window.activate_window();
+            if window.viewport_size().width < px(900.) || window.viewport_size().height < px(600.) {
+                window.resize(size(px(1280.), px(832.)));
+            }
+        }
+        let sidebar = self.sidebar(cx, window);
+        let header = self.header(cx);
         let composer = self.composer(cx, window);
-        let top = self.top_bar(cx);
+        let right = self.right_panel(cx, window);
+        let run = self.state.run.clone();
+        let has_run = run.is_some();
+
+        let body = match &run {
+            Some(run) => {
+                let conversation = div()
+                    .id("conversation")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div().flex().justify_center().child(
+                            div()
+                                .w_full()
+                                .max_w(px(820.))
+                                .px_6()
+                                .py_4()
+                                .child(self.mailbox(cx, run)),
+                        ),
+                    )
+                    .into_any_element();
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(conversation)
+                    .child(
+                        div().flex_shrink_0().flex().justify_center().child(
+                            div()
+                                .w_full()
+                                .max_w(px(820.))
+                                .px_6()
+                                .pb_4()
+                                .child(composer),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            None => {
+                let st = &self.state;
+                let peers = st.members_cfg.len();
+                let repo_name = std::path::Path::new(&st.repo)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| st.repo.clone());
+                div()
+                    .id("empty-state")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .px_6()
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .text_color(TEXT)
+                            .child("What should the crew build?"),
+                    )
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_size(px(13.))
+                            .text_color(MUTED)
+                            .child("or pick a run on the left"),
+                    )
+                    .child(div().w_full().max_w(px(680.)).mt_8().child(composer))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(680.))
+                            .mt_3()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(11.))
+                            .text_color(MUTED)
+                            .child(format!("▭ {repo_name}"))
+                            .child("·")
+                            .child(format!("✳ {peers} peers"))
+                            .child("·")
+                            .child("⊘ full access"),
+                    )
+                    .into_any_element()
+            }
+        };
+
         div()
             .id("root")
             .flex()
-            .flex_col()
+            .flex_row()
             .size_full()
             .bg(CANVAS)
             .text_color(TEXT)
-            .child(top)
+            .child(sidebar)
             .child(
                 div()
-                    .id("main")
+                    .id("centre")
                     .flex()
-                    .flex_row()
+                    .flex_col()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
-                    .child(sidebar)
-                    .child(self.board())
-                    .child(right),
+                    .bg(CANVAS)
+                    .border_l_1()
+                    .border_color(BORDER)
+                    .child(header)
+                    .child(body),
             )
-            .child(composer)
+            .when(has_run, |el| el.child(right))
+            .with_animation(
+                "boot",
+                Animation::new(Duration::from_millis(240)).with_easing(ease_out),
+                |el, delta| el.opacity(delta),
+            )
     }
 }
 
@@ -1506,6 +1848,47 @@ impl Drop for AppUi {
 
 // ── small render helpers ───────────────────────────────────────────────────
 
+/// "now", "15m", "2h", "1d": the run row's right-hand label, like T3's.
+fn relative_time(started_at: &str) -> String {
+    let Ok(when) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return String::new();
+    };
+    let now = when.as_secs() as i64;
+    // "2026-12-13T06:25:14.900Z"
+    let days = days_from_civil(
+        text_num(started_at, 0, 4),
+        text_num(started_at, 5, 2),
+        text_num(started_at, 8, 2),
+    );
+    let at = days * 86_400 + text_num(started_at, 11, 2) * 3600 + text_num(started_at, 14, 2) * 60;
+    let delta = (now - at).max(0);
+    if delta < 60 {
+        "now".to_string()
+    } else if delta < 3600 {
+        format!("{}m", delta / 60)
+    } else if delta < 86_400 {
+        format!("{}h", delta / 3600)
+    } else {
+        format!("{}d", delta / 86_400)
+    }
+}
+
+fn text_num(iso: &str, start: usize, len: usize) -> i64 {
+    iso.get(start..start + len).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0)
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[allow(dead_code)]
 fn short_run_id(id: &str) -> String {
     // "2026-12-13_05-02-11" → "12-13 05-02"
     id.replace('_', " ").chars().skip(5).collect()
@@ -1750,10 +2133,12 @@ fn url_encode(s: &str) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke");
+    // Launched from Finder or `open -n`, argv is empty: CREW_REPO names the repo.
     let repo_arg = args
         .iter()
         .find(|a| !a.starts_with('-'))
         .cloned()
+        .or_else(|| std::env::var("CREW_REPO").ok())
         .unwrap_or_else(|| ".".into());
     let repo = std::fs::canonicalize(&repo_arg)
         .map(|p| p.to_string_lossy().into_owned())
@@ -1798,15 +2183,34 @@ fn main() {
     let title: SharedString = format!("crew — {}", repo_name).into();
 
     gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        // Bounds::centered asks the display, which can report nothing before
+        // the app is active; centre the 1280x832 ourselves.
+        let wanted = size(px(1280.), px(832.));
+        let origin = cx
+            .primary_display()
+            .map(|display| {
+                let frame = display.bounds();
+                gpui::point(
+                    frame.origin.x + (frame.size.width - wanted.width) / 2.,
+                    frame.origin.y + (frame.size.height - wanted.height) / 2.,
+                )
+            })
+            .unwrap_or_else(|| gpui::point(px(80.), px(60.)));
+        let bounds = Bounds { origin, size: wanted };
         let port = server.port;
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // T3 shape: the sidebar runs to the top edge and the app draws
+                // its own title row, so the system bar is hidden but the
+                // traffic lights stay, inset like T3's.
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.clone()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: None,
                 }),
+                // Three panes: below this the sidebar and the pane fight.
+                window_min_size: Some(size(px(900.), px(640.))),
                 ..Default::default()
             },
             move |_, cx| {
