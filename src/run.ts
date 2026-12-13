@@ -263,11 +263,15 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     // two peers answering each other would otherwise never stop.
     if (!tasks.length) break;
 
+    const unclaimed = store.unclaimedTasks(runId).length;
+    // A peer with no mail, nothing of its own and nothing free to claim has no
+    // reason to cost a call: an idle seat stays quiet instead of being woken to
+    // say it has nothing to say.
     const active = config.members.filter((m) => {
       if (muted.has(m.name)) return false;
       const unread = store.unreadFor(runId, m.name).length;
       const mine = store.openTasksFor(runId, m.name).length;
-      return unread > 0 || mine > 0 || tasks.length > 0;
+      return unread > 0 || mine > 0 || unclaimed > 0;
     });
     if (!active.length) break;
     rounds = round;

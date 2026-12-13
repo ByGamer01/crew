@@ -210,3 +210,28 @@ test('a run without a budget keeps going and reports what it cost', async () => 
     process.env.PATH = previousPath;
   }
 });
+
+test('a peer with nothing to do is not called, and costs nothing', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-idle-seat-'));
+  const worker = "printf '%s' {prompt} | grep -q 'first round' && printf '%s\\n' '```crew' 'task add: the only task' 'done: took it' '```' || printf '%s\\n' '```crew' 'task done 1: done it' 'done: closed' '```'";
+  const idle = "printf '%s\\n' '```crew' 'done: nothing for me' '```'";
+
+  const result = await runTeam({
+    repo,
+    goal: 'one task, two seats',
+    config: {
+      members: [
+        { name: 'worker', provider: 'custom', command: worker },
+        { name: 'idle', provider: 'custom', command: idle },
+      ],
+      limits: { maxTurns: 2, timeoutSeconds: 30 },
+    },
+  });
+
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  const turns = new Map(store.listMembers(result.runId).map((m) => [m.name, m.turns]));
+  store.close();
+  assert.equal(turns.get('idle'), 1, 'the idle seat spoke once and was left alone after that');
+  assert.equal(turns.get('worker'), 2);
+  assert.equal(result.tasks[0].status, 'done');
+});
