@@ -8,7 +8,6 @@ export const green = paint(32);
 export const yellow = paint(33);
 export const red = paint(31);
 export const cyan = paint(36);
-export const magenta = paint(35);
 
 export function heading(text: string) {
   console.log(`\n${bold(text)}`);

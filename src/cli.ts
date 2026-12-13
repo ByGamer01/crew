@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
-import { describe, describeUsage, PROVIDERS, which } from './providers.ts';
-import { authStatus, authStatuses, loginCommand, logoutCommand, type ProviderAuth } from './auth.ts';
+import { describeUsage, installed, PROVIDERS, which } from './providers.ts';
+import { authStatus, authStatuses, loginCommand, logoutCommand, signOut, type ProviderAuth } from './auth.ts';
 import { loadConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
 import { serveMcp } from './mcp.ts';
-import { landBranches, removeWorktrees } from './worktrees.ts';
+import { ensureCrewIgnored, landBranches, removeWorktrees } from './worktrees.ts';
 import { bold, cyan, dim, fail, green, heading, line, ok, warn } from './ui.ts';
 
 const VERSION = (() => {
@@ -22,7 +22,6 @@ const VERSION = (() => {
     return '0.0.0';
   }
 })();
-const F = '```';
 
 const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shared board, mailbox, no captain
 
@@ -63,7 +62,7 @@ The team works in the current directory. Everything is stored in .crew/.
 `;
 
 /** Flags that take the next token as their value; every other flag is boolean. */
-const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget']);
+const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget', 'mode']);
 
 function args(argv: string[]) {
   const rest: string[] = [];
@@ -102,11 +101,7 @@ async function cmdInit(force: boolean) {
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
 
-  const ignore = join(repo, '.gitignore');
-  const current = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
-  if (!current.split('\n').some((line) => line.trim() === '.crew/')) {
-    writeFileSync(ignore, current + (current.endsWith('\n') || !current ? '' : '\n') + '.crew/\n');
-  }
+  ensureCrewIgnored(repo);
   ok(`crew.json written with ${members.map((m) => m.name).join(', ')}`);
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
@@ -136,8 +131,7 @@ function cmdDoctor() {
   const config = loadConfig(repo);
   line(`  ${config.members.length} peers, no leader`);
   for (const member of config.members) {
-    const info = describe(member.provider);
-    const mark = info.ok ? green('✓') : cyan('?');
+    const mark = installed(member.provider) ? green('✓') : cyan('?');
     line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.effort ? ` · effort ${member.effort}` : ''}${member.role ? ` · ${member.role}` : ''}`);
   }
   // Caveman shrinks what an agent reads before the model sees it; it wraps the
@@ -215,7 +209,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     return;
   }
 
-  const missing = config.members.filter((m) => m.provider !== 'custom' && !describe(m.provider).ok);
+  const missing = config.members.filter((m) => m.provider !== 'custom' && !installed(m.provider));
   if (missing.length) {
     fail(`these members cannot run here: ${missing.map((m) => `${m.name} (${m.provider})`).join(', ')}`);
     process.exit(1);
@@ -240,10 +234,10 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     repo,
     goal,
     config,
-    maxTurns: flags.turns ? Number(flags.turns) : undefined,
-    timeoutSeconds: flags.timeout ? Number(flags.timeout) : undefined,
+    maxTurns: number(flags.turns),
+    timeoutSeconds: number(flags.timeout),
     worktrees: flags.worktrees === true ? true : undefined,
-    maxUsd: flags.budget ? Number(flags.budget) : undefined,
+    maxUsd: number(flags.budget),
     mode,
   });
 
@@ -266,8 +260,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
 
 async function cmdDesktop(folder?: string) {
   const target = folder ? resolve(folder) : process.cwd();
-  // The native GPUI shell: a Rust binary that spawns this same CLI's `ui`
-  // command as a child and renders it in a window with no webview.
+  // The native GPUI window; it starts this CLI's `serve` itself.
   const exe = process.platform === 'win32' ? '.exe' : '';
   const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'target', 'release', `crew-desktop${exe}`);
   const debugBin = bin.replace(`target${sep}release${sep}`, `target${sep}debug${sep}`);
@@ -283,6 +276,16 @@ async function cmdDesktop(folder?: string) {
   child.on('exit', (code) => process.exit(code ?? 0));
 }
 
+function number(value: string | boolean | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (typeof value !== 'string' || !Number.isFinite(n) || n < 0) {
+    fail(`not a number: ${value}`);
+    process.exit(1);
+  }
+  return n;
+}
+
 function parseMode(value: unknown, fallback: RunMode): RunMode {
   if (value === undefined || value === true || value === '') return fallback;
   if (value === 'plan' || value === 'work') return value;
@@ -294,11 +297,8 @@ function cmdMode(mode: string | undefined, runId?: string) {
   const parsed = parseMode(mode, 'plan');
   const store = openStore();
   if (!store) process.exit(1);
-  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
-  if (!run) {
-    fail(`run ${runId ?? '(latest)'} not found`);
-    process.exit(1);
-  }
+  const run = resolveRun(store, runId);
+  if (!run) process.exit(1);
   store.setRunMode(run.id, parsed);
   store.close();
   ok(`${run.id} is now in ${parsed} mode`);
@@ -313,11 +313,8 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
   }
   const store = openStore();
   if (!store) process.exit(1);
-  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
-  if (!run) {
-    fail(`run ${runId ?? '(latest)'} not found`);
-    process.exit(1);
-  }
+  const run = resolveRun(store, runId);
+  if (!run) process.exit(1);
   if (!store.listMembers(run.id).some((m) => m.name === who)) {
     fail(`"${who}" is not in run ${run.id}`);
     process.exit(1);
@@ -331,11 +328,8 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
 function cmdLand(runId: string | undefined, flags: Record<string, string | boolean>) {
   const store = openStore();
   if (!store) process.exit(1);
-  const run = runId ? store.getRun(runId) : (store.latestRun() as ReturnType<Store['getRun']>);
-  if (!run) {
-    fail(`run ${runId ?? '(latest)'} not found`);
-    process.exit(1);
-  }
+  const run = resolveRun(store, runId);
+  if (!run) process.exit(1);
   const worktrees = store.listWorktrees(run.id);
   store.close();
   if (!worktrees.length) {
@@ -368,7 +362,7 @@ function openStore(): Store | null {
 }
 
 function resolveRun(store: Store, id?: string) {
-  const run = id ? store.getRun(id) : (store.latestRun() as ReturnType<Store['getRun']>);
+  const run = id ? store.getRun(id) : store.latestRun();
   if (!run) fail(`run ${id ?? '(latest)'} not found`);
   return run;
 }
@@ -451,7 +445,9 @@ function cmdLog(id: string, member?: string) {
     fail(`no turns for run ${id}`);
     process.exit(1);
   }
-  const files = readdirSync(dir).filter((f) => (member ? f.startsWith(`${member}-`) : true)).sort();
+  const files = readdirSync(dir)
+    .filter((f) => !member || new RegExp(`^${member}-\\d+\\.md$`).test(f))
+    .sort();
   if (!files.length) {
     fail('nothing stored for that filter');
     process.exit(1);
@@ -520,7 +516,7 @@ async function main() {
       return;
     case 'serve':
       // Internal: the native window spawns this and reads the JSON line it prints.
-      await startUi({ repo, port: flags.port ? Number(flags.port) : 0 });
+      await startUi({ repo, port: number(flags.port) ?? 0 });
       return;
     default:
       fail(`unknown command "${command}"`);

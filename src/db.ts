@@ -107,6 +107,16 @@ create table if not exists turns (
 );
 `;
 
+export type RunRow = {
+  id: string;
+  goal: string;
+  status: string;
+  started_at: string;
+  ended_at: string | null;
+  report: string | null;
+  mode: RunMode;
+};
+
 export type UsageTotals = {
   calls: number;
   input: number;
@@ -124,13 +134,15 @@ export class Store {
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
+    // The run, the window's poll, `crew say` and `crew mcp` share this file.
+    this.db = new DatabaseSync(path, { timeout: 5000 });
 
     const hasTasks = this.db
       .prepare("select name from sqlite_master where type = 'table' and name = 'tasks'")
       .get();
+    const version = (this.db.prepare('pragma user_version').get() as { user_version?: number })?.user_version ?? 0;
+    if (version === SCHEMA_VERSION) return;
     if (hasTasks) {
-      const version = (this.db.prepare('pragma user_version').get() as { user_version?: number })?.user_version ?? 0;
       if (version < 2) {
         this.db.close();
         throw new Error(
@@ -159,7 +171,6 @@ export class Store {
     this.db.prepare('insert into runs(id, goal, started_at, mode) values (?, ?, ?, ?)').run(id, goal, now(), mode);
   }
 
-  /** The run's current mode: `plan` analyses and debates, `work` claims and executes. */
   setRunMode(id: string, mode: RunMode) {
     this.db.prepare('update runs set mode = ? where id = ?').run(mode, id);
   }
@@ -171,17 +182,7 @@ export class Store {
   }
 
   getRun(id: string) {
-    return this.db.prepare('select * from runs where id = ?').get(id) as
-      | {
-          id: string;
-          goal: string;
-          status: string;
-          started_at: string;
-          ended_at: string | null;
-          report: string | null;
-          mode: RunMode;
-        }
-      | undefined;
+    return this.db.prepare('select * from runs where id = ?').get(id) as RunRow | undefined;
   }
 
   listRuns(limit = 30) {
@@ -198,9 +199,7 @@ export class Store {
   }
 
   latestRun() {
-    return this.db.prepare('select * from runs order by started_at desc limit 1').get() as
-      | { id: string; goal: string; status: string; started_at: string; mode: RunMode }
-      | undefined;
+    return this.db.prepare('select * from runs order by started_at desc limit 1').get() as RunRow | undefined;
   }
 
   addMember(runId: string, m: MemberRow) {
@@ -306,7 +305,9 @@ export class Store {
 
   messages(runId: string, limit = 500) {
     return this.db
-      .prepare('select id, from_name, to_name, task_id, body, read, created_at from messages where run_id = ? order by id limit ?')
+      .prepare(
+        'select * from (select id, from_name, to_name, task_id, body, read, created_at from messages where run_id = ? order by id desc limit ?) order by id',
+      )
       .all(runId, limit) as MessageRow[];
   }
 

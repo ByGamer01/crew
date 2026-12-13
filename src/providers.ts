@@ -39,10 +39,7 @@ export type ParsedOutput = {
 
 export type Provider = {
   id: string;
-  label: string;
   bin: string;
-  /** Providers without a stable non-interactive flag set are marked experimental. */
-  experimental?: boolean;
   /**
    * The CLI can pick a conversation back up by id. For those we hand the
    * protocol rules once and let the session carry them, which is most of the
@@ -52,14 +49,11 @@ export type Provider = {
   /** Effort levels the CLI accepts, cheapest first. Empty when it has none. */
   efforts?: string[];
   build(prompt: string, ctx: BuildContext): Invocation;
-  /** Reads the provider's machine-readable output. See `parseOutput`. */
-  parse?(stdout: string): ParsedOutput;
 };
 
 export const PROVIDERS: Provider[] = [
   {
     id: 'claude',
-    label: 'Claude Code',
     bin: 'claude',
     resumable: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -83,7 +77,6 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'agy',
-    label: 'Antigravity (agy)',
     bin: 'agy',
     resumable: true,
     efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -103,9 +96,7 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'codex',
-    label: 'Codex CLI',
     bin: 'codex',
-    experimental: true,
     build: (prompt, { model, permission }) => ({
       cmd: 'codex',
       args: [
@@ -119,7 +110,6 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'ollama',
-    label: 'Ollama (local)',
     bin: 'ollama',
     build: (prompt, { model }) => ({
       cmd: 'ollama',
@@ -129,7 +119,6 @@ export const PROVIDERS: Provider[] = [
   },
   {
     id: 'custom',
-    label: 'Custom command',
     bin: '',
     // Escape hatch: `command` is a shell line where {prompt} is replaced by the
     // agent prompt. Keep it last so the built-ins stay the easy path.
@@ -245,12 +234,10 @@ export function version(bin: string): string | null {
   }
 }
 
-export function describe(id: string): { id: string; label: string; ok: boolean; version: string | null } {
+/** Whether the provider's CLI can run here. */
+export function installed(id: string): boolean {
   const provider = getProvider(id);
-  if (!provider) return { id, label: id, ok: false, version: null };
-  if (provider.id === 'custom') return { id, label: provider.label, ok: true, version: null };
-  const bin = which(provider.bin);
-  return { id, label: provider.label, ok: Boolean(bin), version: bin ? version(bin) : null };
+  return provider?.id === 'custom' || Boolean(provider && which(provider.bin));
 }
 
 function quote(s: string): string {

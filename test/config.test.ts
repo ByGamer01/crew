@@ -45,3 +45,10 @@ test('a member without env is untouched', () => {
   const repo = repoWith({ members: [{ name: 'claude', provider: 'claude' }] });
   assert.equal(loadConfig(repo).members[0]?.env, undefined);
 });
+
+test('member names must be unique, addressable and not reserved', () => {
+  const bad = [[{ name: 'Ana' }], [{ name: 'ana' }, { name: 'ana' }], [{ name: 'all' }], [{ name: 'two words' }]];
+  for (const members of bad) {
+    assert.throws(() => loadConfig(repoWith({ members: members.map((m) => ({ ...m, provider: 'claude' })) })), /member name/);
+  }
+});

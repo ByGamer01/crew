@@ -60,6 +60,8 @@ function cleanEnv(env: unknown, member: string): Record<string, string> | undefi
   return Object.keys(clean).length > 0 ? clean : undefined;
 }
 
+const RESERVED = ['human', 'all', 'you'];
+
 export function loadConfig(repo: string): Config {
   const path = join(repo, 'crew.json');
   if (!existsSync(path)) {
@@ -72,7 +74,13 @@ export function loadConfig(repo: string): Config {
   if (raw.leader) {
     warn('"leader" is ignored: every member is a peer now, delete the field');
   }
+  const seen = new Set<string>();
   for (const member of raw.members) {
+    // Names become branch names and mail addresses; "human", "all" and "you" are taken.
+    if (!/^[a-z0-9_-]+$/.test(member.name ?? '') || seen.has(member.name) || RESERVED.includes(member.name)) {
+      throw new Error(`member name "${member.name}" must be unique, not human/all/you, and use only a-z 0-9 _ -`);
+    }
+    seen.add(member.name);
     member.env = cleanEnv(member.env, member.name);
   }
   return { members: raw.members, worktrees: raw.worktrees, limits: raw.limits };

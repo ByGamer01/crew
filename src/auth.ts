@@ -125,8 +125,7 @@ export function authStatus(id: string): ProviderAuth {
 /** The command that signs a provider in. null when it has no sign-in. */
 export function loginCommand(id: string): Command | null {
   if (id === 'claude') return { cmd: 'claude', args: ['auth', 'login'] };
-  // --no-browser prints the URL and reads the code from stdin, which is the
-  // only shape an app can drive without a terminal.
+  // --no-browser prints the URL and reads the code from stdin.
   if (id === 'agy') return { cmd: 'agy', args: ['login', '--no-browser'] };
   if (id === 'codex') return { cmd: 'codex', args: ['login'] };
   return null;
@@ -138,10 +137,7 @@ export function logoutCommand(id: string): Command | null {
   return null;
 }
 
-/**
- * The app asks for this once a second, and every probe is a process, so the
- * answers are cached: a CLI's session does not change between two polls.
- */
+/** Every probe is a process, so the answers are cached for a minute. */
 const CACHE_MS = 60_000;
 let cache: { at: number; list: ProviderAuth[] } | null = null;
 

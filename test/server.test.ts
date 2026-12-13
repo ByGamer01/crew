@@ -56,9 +56,12 @@ test('the window API drives a run to the report', async () => {
     assert.equal(state.run.messages[0].task_id, 1);
     assert.match(state.report, /## Board/);
 
-    const report = await fetch(ui.url + '/api/report?run=' + state.run.id);
-    assert.equal(report.status, 200);
-    assert.match(await report.text(), /add the retry guard/);
+    const fromAPage = await fetch(ui.url + '/api/runs', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example', 'content-type': 'text/plain' },
+      body: JSON.stringify({ goal: 'rm -rf' }),
+    });
+    assert.equal(fromAPage.status, 403);
 
     const said = await fetch(ui.url + '/api/say', {
       method: 'POST',

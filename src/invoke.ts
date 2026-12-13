@@ -73,16 +73,14 @@ export function invoke(args: {
       finish({ ...parsed(), text: out, error: `timed out after ${args.timeoutSeconds}s`, exitCode: null });
     }, args.timeoutSeconds * 1000);
 
-    child.stdout.on('data', (d) => (out += String(d)));
-    child.stderr.on('data', (d) => (err += String(d)));
+    // Decode the stream, not each chunk: a chunk can split a UTF-8 character.
+    child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+    child.stderr.setEncoding('utf8').on('data', (d: string) => (err += d));
     child.on('error', (e) => finish({ text: out, session: null, usage: null, error: e.message, exitCode: null }));
     child.on('close', (code) => {
       const result = parsed();
       finish({
         ...result,
-        // A failed call often prints a JSON error object instead of a reply:
-        // keep the raw output when parsing produced nothing readable.
-        text: result.text === out ? out : result.text,
         error: code === 0 ? null : err.trim().slice(-600) || `exited with code ${code}`,
         exitCode: code,
       });

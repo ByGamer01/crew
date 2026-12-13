@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { Store, type RunMode } from './db.ts';
 import { loadConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
@@ -9,18 +9,13 @@ import { authStatuses, invalidateAuth, loginCommand, logoutCommand, signOut } fr
 import { which } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
 
-/** The local API behind the native window: only the window talks to it. */
 export type UiOptions = {
   repo: string;
   port: number;
 };
 
-type ActiveRun = {
-  id: string | null;
-  goal: string;
-  startedAt: string;
-  error: string | null;
-};
+/** The run this server started; one at a time. */
+type ActiveRun = { goal: string; startedAt: string };
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -36,11 +31,15 @@ function readBody(req: IncomingMessage): Promise<string> {
 
 function json(res: ServerResponse, status: number, payload: unknown) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  });
   res.end(body);
 }
 
-/** The working-tree diff for the Changes tab; null when this is not a git repo. */
+/** The working-tree diff the window shows; null outside a git repo. */
 function repoDiff(repo: string) {
   const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] as const, maxBuffer: 16_000_000 };
   try {
@@ -67,11 +66,7 @@ function dbPath(repo: string) {
   return join(repo, '.crew', 'crew.db');
 }
 
-/**
- * One sign-in at a time per provider. The CLI prints a URL and waits for the
- * code on stdin, which is exactly the shape an app can drive: keep the child
- * alive, show its output, forward what the user pastes.
- */
+/** A provider CLI signing in: it prints a URL and waits for the code on stdin. */
 type Login = {
   provider: string;
   output: string;
@@ -92,81 +87,45 @@ function loginState(login: Login | undefined) {
   };
 }
 
-function statePayload(
-  repo: string,
-  wantedRun: string | null,
-  active: ActiveRun | null,
-  login: Login | undefined = undefined,
-) {
-  const path = dbPath(repo);
+function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined) {
   let config: Config | null = null;
   try {
     config = loadConfig(repo);
   } catch {
     config = null;
   }
+  const base = { repo, config, login: loginState(login), active, runs: [] as unknown[], run: null as unknown, report: '', diff: null as unknown };
+  if (!existsSync(dbPath(repo))) return base;
 
-  if (!existsSync(path)) {
+  const store = new Store(dbPath(repo));
+  try {
+    const runs = store.listRuns();
+    const runId = wantedRun ?? runs[0]?.id;
+    const run = runId ? store.getRun(runId) : undefined;
+    if (!run) return { ...base, runs };
     return {
-      repo,
-      config,
-      providers: authStatuses(),
-      login: loginState(login),
-      runs: [],
-      run: null,
-      report: '',
-      active: null,
-      hint: 'no runs yet',
-    };
-  }
-
-  const store = new Store(path);
-  const runs = store.listRuns();
-  const runId = wantedRun ?? active?.id ?? runs[0]?.id ?? null;
-  const run = runId ? store.getRun(runId) : undefined;
-  if (!run) {
-    store.close();
-    return {
-      repo,
-      config,
-      providers: authStatuses(),
-      login: loginState(login),
+      ...base,
       runs,
-      run: null,
-      report: '',
-      active: null,
-      hint: runs.length ? null : 'no runs yet',
+      run: {
+        id: run.id,
+        goal: run.goal,
+        status: run.status,
+        mode: run.mode,
+        started_at: run.started_at,
+        ended_at: run.ended_at,
+        members: store.listMembers(run.id),
+        tasks: store.listTasks(run.id),
+        messages: store.messages(run.id, -1),
+        turns: store.turns(run.id),
+        worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
+        spend: store.spend(run.id),
+      },
+      report: run.report ?? '',
+      diff: repoDiff(repo),
     };
+  } finally {
+    store.close();
   }
-
-  const payload = {
-    repo,
-    config,
-    providers: authStatuses(),
-    login: loginState(login),
-    runs,
-    active: active ? { id: active.id, goal: active.goal, startedAt: active.startedAt, error: active.error } : null,
-    run: {
-      id: run.id,
-      goal: run.goal,
-      status: run.status,
-      mode: run.mode,
-      started_at: run.started_at,
-      ended_at: run.ended_at,
-      members: store.listMembers(run.id),
-      tasks: store.listTasks(run.id),
-      messages: store.messages(run.id),
-      turns: store.turns(run.id),
-      questions: store.questionsForHuman(run.id),
-      worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
-      spend: store.spend(run.id),
-    },
-    report: run.report ?? '',
-    diff: repoDiff(repo),
-    hint: null,
-  };
-  store.close();
-  return payload;
 }
 
 export type UiHandle = {
@@ -179,36 +138,21 @@ export type UiHandle = {
 export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   const { repo } = options;
   let active: ActiveRun | null = null;
+  let lastError: string | null = null;
   const logins = new Map<string, Login>();
+  let lastLogin: Login | undefined;
 
   const server = createServer(async (req, res) => {
+    // Only the window may call: a web page sends an Origin, and DNS rebinding a foreign Host.
+    if (req.headers.origin || !/^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? '')) {
+      json(res, 403, { error: 'forbidden' });
+      return;
+    }
     const url = new URL(req.url ?? '/', `http://localhost:${options.port}`);
 
     try {
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        // The newest sign-in belongs to the state, so a native window gets it
-        // from the same poll it already makes.
-        const latest = [...logins.values()].sort((a, b) => Number(a.status === 'running') - Number(b.status === 'running')).pop();
-        json(res, 200, statePayload(repo, url.searchParams.get('run'), active, latest));
-        return;
-      }
-
-      if (req.method === 'GET' && url.pathname === '/api/report') {
-        const id = url.searchParams.get('run');
-        const path = dbPath(repo);
-        if (!id || !existsSync(path)) {
-          json(res, 404, { error: 'no such run' });
-          return;
-        }
-        const store = new Store(path);
-        const run = store.getRun(id);
-        store.close();
-        if (!run) {
-          json(res, 404, { error: 'no such run' });
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
-        res.end(run.report ?? '');
+        json(res, 200, { ...statePayload(repo, url.searchParams.get('run'), active, lastLogin), error: lastError });
         return;
       }
 
@@ -242,6 +186,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         });
         const login: Login = { provider, output: '', status: 'running', code: null, child };
         logins.set(provider, login);
+        lastLogin = login;
         const collect = (chunk: Buffer) => {
           login.output += chunk.toString();
           if (login.output.length > 40_000) login.output = login.output.slice(-40_000);
@@ -289,7 +234,6 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `crew cannot sign ${provider} out here` });
           return;
         }
-        spawnSync(command.cmd, command.args, { stdio: 'ignore' });
         json(res, 200, { provider: signOut(provider) });
         return;
       }
@@ -304,7 +248,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         const store = new Store(path);
-        const run = payload.run ? store.getRun(payload.run) : (active?.id ? store.getRun(active.id) : store.latestRun());
+        const run = payload.run ? store.getRun(payload.run) : store.latestRun();
         if (!run) {
           store.close();
           json(res, 404, { error: 'no run here' });
@@ -337,11 +281,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         const store = new Store(path);
-        const run = payload.run
-          ? store.getRun(payload.run)
-          : active?.id
-            ? store.getRun(active.id)
-            : store.latestRun();
+        const run = payload.run ? store.getRun(payload.run) : store.latestRun();
         if (!run) {
           store.close();
           json(res, 404, { error: 'no such run' });
@@ -355,8 +295,8 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/runs') {
-        if (active && active.id) {
-          json(res, 409, { error: 'a run is already going', run: active.id });
+        if (active) {
+          json(res, 409, { error: 'a run is already going' });
           return;
         }
         const body = JSON.parse((await readBody(req)) || '{}') as { goal?: string; maxTurns?: number; maxUsd?: number; mode?: string };
@@ -377,24 +317,18 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
 
-        active = { id: null, goal, startedAt: new Date().toISOString(), error: null };
+        active = { goal, startedAt: new Date().toISOString() };
+        lastError = null;
         step('app', dim(`run started: ${goal}`));
 
         runTeam({ repo, goal, config, maxTurns: body.maxTurns, maxUsd: body.maxUsd, mode: body.mode as RunMode | undefined })
-          .then((result) => {
-            ok(`run ${result.runId} finished`);
-            if (active) active.id = result.runId;
-          })
+          .then((result) => ok(`run ${result.runId} finished`))
           .catch((error: unknown) => {
-            const message = error instanceof Error ? error.message : String(error);
-            warn(`run failed: ${message}`);
-            if (active) active.error = message;
+            lastError = error instanceof Error ? error.message : String(error);
+            warn(`run failed: ${lastError}`);
           })
           .finally(() => {
-            // Keep the finished run id so the UI can point at it, but free the slot.
-            const finished = active;
             active = null;
-            if (!finished) return;
           });
 
         json(res, 202, { started: true });
@@ -436,5 +370,16 @@ export async function startUi(options: UiOptions): Promise<void> {
     };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
+    // The window holds our stdin: when it dies, even by SIGKILL, take the agents down with us.
+    if (!process.stdin.isTTY) {
+      process.stdin.on('end', () => {
+        try {
+          process.kill(-process.pid, 'SIGTERM');
+        } catch {
+          stop();
+        }
+      });
+      process.stdin.resume();
+    }
   });
 }

@@ -186,7 +186,7 @@ export function dryRunPrompts(options: RunOptions) {
       goal: options.goal,
       member,
       board: '- #1 [unclaimed] fix the failing test in calc.js',
-      inbox: '[task #1] otro: the helper lives in lib/math.js',
+      inbox: '[task #1] bruno: the helper lives in lib/math.js',
       mine: '',
       round: 1,
       maxTurns: options.maxTurns ?? config.limits?.maxTurns ?? 4,
