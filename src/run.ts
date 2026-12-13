@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Store } from './db.ts';
+import { Store, type UsageTotals } from './db.ts';
 import { parseDirectives } from './protocol.ts';
 import type { MemberConfig, RunOptions } from './config.ts';
 import { peerPrompt, renderBoard, renderInbox } from './prompt.ts';
 import { invoke, type Call } from './invoke.ts';
+import { describeUsage, getProvider } from './providers.ts';
 import { buildReport } from './report.ts';
 import {
   commitWorktrees,
@@ -26,6 +27,10 @@ export type RunResult = {
   failures: Array<{ member: string; error: string }>;
   rounds: number;
   worktrees: MemberWorktree[];
+  /** Tokens and dollars the run cost, as the CLIs reported them. */
+  spend: UsageTotals;
+  /** True when the run stopped because it hit `limits.maxUsd` / `--budget`. */
+  budgetHit: boolean;
 };
 
 function uniqueRunId() {
@@ -40,6 +45,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   const { repo, goal, config } = options;
   const maxTurns = options.maxTurns ?? config.limits?.maxTurns ?? 4;
   const timeoutSeconds = options.timeoutSeconds ?? config.limits?.timeoutSeconds ?? 900;
+  const budgetUsd = options.maxUsd ?? config.limits?.maxUsd ?? null;
 
   if (!config.members.length) throw new Error('the team has no members');
 
@@ -71,13 +77,59 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
   const failures: Array<{ member: string; error: string }> = [];
   const muted = new Set<string>();
+  /** Provider conversation per member: the agent keeps its context instead of re-reading everything. */
+  const sessions = new Map<string, string>();
+  /** The last recap each member saw, so a round does not repeat what it already read. */
+  const seenRecap = new Map<string, Map<string, string>>();
+  let spentUsd = 0;
+  let budgetHit = false;
   let rounds = 0;
+
+  const overBudget = () => budgetUsd !== null && spentUsd >= budgetUsd;
 
   const recap = () => {
     const last = store.lastSummaries(runId);
     return config.members
       .filter((m) => last.has(m.name))
       .map((m) => ({ name: m.name, text: last.get(m.name) as string }));
+  };
+
+  const freshRecap = (name: string) => {
+    const seen = seenRecap.get(name);
+    return recap().filter((other) => !seen || seen.get(other.name) !== other.text);
+  };
+
+  const rememberRecap = (name: string, others: Array<{ name: string; text: string }>) => {
+    const seen = seenRecap.get(name) ?? new Map<string, string>();
+    for (const other of others) seen.set(other.name, other.text);
+    seenRecap.set(name, seen);
+  };
+
+  /** Everything a member needs this round, built once so the turn and the bookkeeping agree. */
+  const promptFor = (member: MemberConfig, round: number) => {
+    const unread = round === 0 ? [] : store.unreadFor(runId, member.name);
+    const mine = round === 0 ? [] : store.openTasksFor(runId, member.name);
+    const others = freshRecap(member.name);
+    const tree = treeFor(member);
+    // A resumed session already carries the rules; repeating them is paid input.
+    const resumes = sessions.has(member.name) && getProvider(member.provider)?.resumable === true;
+    return {
+      unread,
+      others,
+      prompt: peerPrompt({
+        config,
+        goal,
+        member,
+        board: renderBoard(store, runId),
+        inbox: renderInbox(unread),
+        mine: mine.map((t) => `- #${t.id} ${t.title}`).join('\n'),
+        round,
+        maxTurns,
+        others,
+        worktree: tree ? { branch: tree.branch, path: tree.path } : undefined,
+        rules: !resumes,
+      }),
+    };
   };
 
   const saveTurn = (member: string, round: number, prompt: string, call: Call) => {
@@ -103,10 +155,32 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     );
   };
 
-  const takeTurn = async (member: MemberConfig, round: number, prompt: string) => {
+  const takeTurn = async (
+    member: MemberConfig,
+    round: number,
+    prompt: string,
+    others: Array<{ name: string; text: string }> = [],
+  ) => {
     const startedAt = new Date().toISOString();
     step(member.name, dim(`round ${round}…`));
-    const call = await invoke({ repo: cwdFor(member), member, prompt, timeoutSeconds });
+    const call = await invoke({
+      repo: cwdFor(member),
+      member,
+      prompt,
+      timeoutSeconds,
+      session: sessions.get(member.name) ?? null,
+    });
+    rememberRecap(member.name, others);
+    if (call.session) sessions.set(member.name, call.session);
+    if (call.usage) {
+      store.recordUsage(runId, member.name, call.usage);
+      spentUsd += call.usage.costUsd ?? 0;
+      step(member.name, dim(describeUsage(call.usage)));
+    }
+    if (overBudget() && !budgetHit) {
+      budgetHit = true;
+      warn(`budget of $${budgetUsd?.toFixed(2)} reached; no new calls`);
+    }
     saveTurn(member.name, round, prompt, call);
     const said = parseDirectives(call.text);
     const summary = [...said].reverse().find((d) => d.kind === 'done');
@@ -170,19 +244,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   // Round 0: everybody reads the repo and writes the work on the board.
   await Promise.allSettled(
     config.members.map(async (member) => {
-      const prompt = peerPrompt({
-        config,
-        goal,
-        member,
-        board: renderBoard(store, runId),
-        inbox: renderInbox([]),
-        mine: '',
-        round: 0,
-        maxTurns,
-        others: recap(),
-        worktree: treeFor(member) ? { branch: treeFor(member)!.branch, path: treeFor(member)!.path } : undefined,
-      });
-      const call = await takeTurn(member, 0, prompt);
+      const built = promptFor(member, 0);
+      const call = await takeTurn(member, 0, built.prompt, built.others);
       apply(member, call.text);
     }),
   );
@@ -194,6 +257,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
   // Rounds: peers work in parallel, then read what arrived.
   for (let round = 1; round <= maxTurns; round++) {
+    if (overBudget()) break;
     const tasks = store.listTasks(runId).filter((t) => t.status === 'open');
     // Mail alone does not keep a run alive: rounds exist to move the board, and
     // two peers answering each other would otherwise never stop.
@@ -210,22 +274,11 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
     await Promise.allSettled(
       active.map(async (member) => {
-        const unread = store.unreadFor(runId, member.name);
-        const mine = store.openTasksFor(runId, member.name);
-        const prompt = peerPrompt({
-          config,
-          goal,
-          member,
-          board: renderBoard(store, runId),
-          inbox: renderInbox(unread),
-          mine: mine.map((t) => `- #${t.id} ${t.title}`).join('\n'),
-          round,
-          maxTurns,
-          others: recap(),
-          worktree: treeFor(member) ? { branch: treeFor(member)!.branch, path: treeFor(member)!.path } : undefined,
-        });
-        const call = await takeTurn(member, round, prompt);
-        store.markRead(unread.map((m) => m.id));
+        // The budget can run out between two peers of the same round.
+        if (overBudget()) return;
+        const built = promptFor(member, round);
+        const call = await takeTurn(member, round, built.prompt, built.others);
+        store.markRead(built.unread.map((m) => m.id));
         apply(member, call.text);
       }),
     );
@@ -233,6 +286,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
   const tasks = store.listTasks(runId);
   const messages = store.messages(runId);
+  const spend = store.spend(runId);
   const questionsForHuman = store.questionsForHuman(runId);
   if (worktrees.length) {
     const committed = commitWorktrees(repo, worktrees, runId);
@@ -249,16 +303,18 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     rounds,
     repo,
     branchDiffs,
+    spend,
+    budgetUsd,
   });
   const reportPath = join(dir, 'report.md');
   writeFileSync(reportPath, report);
   writeFileSync(
     join(dir, 'run.json'),
-    JSON.stringify({ runId, goal, rounds, members: config.members, tasks, messages, failures }, null, 2),
+    JSON.stringify({ runId, goal, rounds, members: config.members, tasks, messages, failures, spend, budgetHit }, null, 2),
   );
 
   store.finishRun(runId, failures.length === config.members.length ? 'failed' : 'done', report);
   store.close();
 
-  return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees };
+  return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees, spend, budgetHit };
 }

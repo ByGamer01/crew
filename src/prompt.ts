@@ -61,6 +61,11 @@ export function peerPrompt(args: {
   worktree?: { branch: string; path: string };
   /** What each peer said it did on its last turn, so everyone sees the work. */
   others?: Array<{ name: string; text: string }>;
+  /**
+   * Repeat the protocol rules. A resumed session already has them, and they
+   * are the same lines every round: sending them again is paid input.
+   */
+  rules?: boolean;
 }) {
   const { config, goal, member, board, inbox, mine, round, maxTurns } = args;
   const kickoff = round === 0;
@@ -94,6 +99,7 @@ export function peerPrompt(args: {
       '- You are allowed to disagree. If a task on the board is wrong or duplicated, say so in a message and explain why.',
       "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
       '- Do not wait for permission: if the work is clear and small, do it this round.',
+      '- Keep it short: a couple of lines and the block. Every word you write is paid for by whoever runs the crew.',
     ].join('\n'),
     'Reply with a short account of your round for the humans reading later, then exactly one protocol block:',
     block([
@@ -104,7 +110,7 @@ export function peerPrompt(args: {
       'msg <member> #<id>: <what they need to know>',
       'done: <one line summary of your round>',
     ]),
-    PROTOCOL_RULES,
+    ...(args.rules === false ? [] : [PROTOCOL_RULES]),
   ].join('\n\n');
 }
 

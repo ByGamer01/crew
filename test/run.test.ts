@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
@@ -102,4 +102,111 @@ test('a peer that ignores the protocol is not called again', async () => {
   assert.equal(result.tasks.length, 1);
   assert.equal(result.tasks[0].assignee, null);
   store.close();
+});
+
+// A fake `claude` on PATH: the real CLI is the only thing that reports a price,
+// so a stub is how the accounting and resume path get exercised without quota.
+function stubClaude(): { dir: string; args: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const args = join(dir, 'args.log');
+  const bin = join(dir, 'claude');
+  const reply = JSON.stringify({
+    result: '```crew\ntask add: stub work\ndone: one stub round\n```',
+    session_id: 'sess-1',
+    total_cost_usd: 0.6,
+    usage: { input_tokens: 3, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 7 },
+  });
+  // One line per call, prefixed so each invocation can be read on its own.
+  writeFileSync(
+    bin,
+    `#!/bin/sh\nprintf '=== call\\n' >> ${JSON.stringify(args)}\nprintf '%s\\n' "$@" >> ${JSON.stringify(args)}\ncat <<'JSON'\n${reply}\nJSON\n`,
+    { mode: 0o755 },
+  );
+  return { dir, args };
+}
+
+test('a resumable provider keeps its session and skips the rules it already has', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-resume-'));
+  const { dir, args } = stubClaude();
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'keep the context',
+      config: { members: [{ name: 'claude', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+    });
+
+    assert.equal(result.failures.length, 0);
+    // Two calls: the kickoff and one working round, because the stub leaves an
+    // open task on the board (a round exists to move the board).
+    assert.equal(result.spend.calls, 2);
+    assert.equal(result.spend.costUsd, 1.2);
+    assert.equal(result.spend.cacheRead, 200);
+
+    const calls = readFileSync(args, 'utf8')
+      .split('=== call')
+      .filter((chunk) => chunk.trim());
+    assert.equal(calls.length, 2);
+    assert.ok(!calls[0].includes('--resume'), 'the first call cannot resume anything');
+    assert.ok(calls[1].includes('--resume'), 'the second call continues the conversation');
+    assert.ok(calls[1].includes('sess-1'));
+
+    const turns = readdirSync(join(repo, '.crew', 'runs', result.runId, 'turns')).sort();
+    const first = readFileSync(join(repo, '.crew', 'runs', result.runId, 'turns', turns[0]), 'utf8');
+    const second = readFileSync(join(repo, '.crew', 'runs', result.runId, 'turns', turns[1]), 'utf8');
+    assert.match(first, /Protocol rules:/, 'the rules ride with the first prompt');
+    assert.doesNotMatch(second, /Protocol rules:/, 'the session already has them');
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('the budget stops the run before it spends more', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-budget-'));
+  const { dir } = stubClaude();
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'spend as little as possible',
+      config: { members: [{ name: 'claude', provider: 'claude' }], limits: { maxTurns: 3, timeoutSeconds: 30 } },
+      maxUsd: 0.5,
+    });
+
+    // One call at $0.60 already crosses the $0.50 cap: no second round.
+    assert.equal(result.budgetHit, true);
+    assert.equal(result.rounds, 0);
+    assert.equal(result.spend.calls, 1);
+    assert.equal(result.spend.costUsd, 0.6);
+
+    const store = new Store(join(repo, '.crew', 'crew.db'));
+    assert.equal(store.listMembers(result.runId)[0].turns, 1);
+    store.close();
+
+    const report = readFileSync(result.reportPath, 'utf8');
+    assert.match(report, /budget \$0\.50/);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('a run without a budget keeps going and reports what it cost', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-spend-'));
+  const { dir } = stubClaude();
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'no cap',
+      config: { members: [{ name: 'claude', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+    });
+    assert.equal(result.budgetHit, false);
+    const report = readFileSync(result.reportPath, 'utf8');
+    assert.match(report, /Cost `\$1\.20 · 220 in \(200 cached\) \/ 10 out` over 2 call\(s\)/);
+  } finally {
+    process.env.PATH = previousPath;
+  }
 });

@@ -218,7 +218,9 @@ function render(s) {
   const run = s.run;
   $('board-run').textContent = run ? run.goal : (s.hint || 'no runs yet');
   const status = s.active ? 'running' : (run?.status || 'idle');
-  $('status').innerHTML = `<span class="dot ${status}"></span>${status}`;
+  const spend = run?.spend;
+  const money = spend && spend.calls ? (spend.costUsd === null ? `${spend.calls} call(s)` : `$${spend.costUsd.toFixed(2)}`) : '';
+  $('status').innerHTML = `<span class="dot ${status}"></span>${status}${money ? ` · <b>${money}</b>` : ''}`;
 
   const tasks = run?.tasks || [];
   const open = tasks.filter((t) => t.status !== 'done' && !t.assignee);

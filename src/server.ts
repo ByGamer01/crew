@@ -110,6 +110,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
       turns: store.turns(run.id),
       questions: store.questionsForHuman(run.id),
       worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
+      spend: store.spend(run.id),
     },
     report: run.report ?? '',
     diff: repoDiff(repo),
@@ -201,7 +202,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 409, { error: 'a run is already going', run: active.id });
           return;
         }
-        const body = JSON.parse((await readBody(req)) || '{}') as { goal?: string; maxTurns?: number };
+        const body = JSON.parse((await readBody(req)) || '{}') as { goal?: string; maxTurns?: number; maxUsd?: number };
         const goal = (body.goal ?? '').trim();
         if (!goal) {
           json(res, 400, { error: 'a goal is required' });
@@ -218,7 +219,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         active = { id: null, goal, startedAt: new Date().toISOString(), error: null };
         step('app', dim(`run started: ${goal}`));
 
-        runTeam({ repo, goal, config, maxTurns: body.maxTurns })
+        runTeam({ repo, goal, config, maxTurns: body.maxTurns, maxUsd: body.maxUsd })
           .then((result) => {
             ok(`run ${result.runId} finished`);
             if (active) active.id = result.runId;

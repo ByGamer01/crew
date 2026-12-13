@@ -19,6 +19,8 @@ export type Config = {
   limits?: {
     maxTurns?: number;
     timeoutSeconds?: number;
+    /** Stop the run once the agents have spent this many dollars (USD). */
+    maxUsd?: number;
   };
 };
 
@@ -29,6 +31,7 @@ export type RunOptions = {
   maxTurns?: number;
   timeoutSeconds?: number;
   worktrees?: boolean;
+  maxUsd?: number;
 };
 
 export function loadConfig(repo: string): Config {

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import type { MemberConfig } from './config.ts';
-import type { Store } from './db.ts';
+import type { Store, UsageTotals } from './db.ts';
+import { describeUsage } from './providers.ts';
 
 /**
  * The report is written by the program, not by a member, so nobody grades
@@ -28,8 +29,10 @@ export function buildReport(args: {
   rounds: number;
   repo: string;
   branchDiffs?: Array<{ member: string; branch: string; stat: string }>;
+  spend?: UsageTotals;
+  budgetUsd?: number | null;
 }) {
-  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [] } = args;
+  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [], spend, budgetUsd = null } = args;
   const done = tasks.filter((t) => t.status === 'done');
   const open = tasks.filter((t) => t.status !== 'done');
   const stat = gitStat(repo);
@@ -43,6 +46,11 @@ export function buildReport(args: {
     `# ${goal}`,
     '',
     `Run \`${new Date().toISOString().slice(0, 16).replace('T', ' ')}\` · ${members.length} peers · ${rounds} round(s) · ${done.length}/${tasks.length} tasks closed`,
+    ...(spend && spend.calls
+      ? [
+          `Cost \`${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })}\` over ${spend.calls} call(s)${budgetUsd !== null ? ` · budget $${budgetUsd.toFixed(2)}` : ''}.`,
+        ]
+      : []),
     '',
     '## Board',
     '',
