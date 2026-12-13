@@ -1,0 +1,5 @@
+# GPUI 0.3 (Zed's UI framework) needs this toolchain: it uses recently
+# stabilized library APIs (`str::trim_prefix(char)`).
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"

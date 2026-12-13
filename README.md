@@ -146,7 +146,7 @@ crew desktop       # the app in its own window
 crew ui            # the same app in the browser, http://127.0.0.1:4321
 ```
 
-A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, a **Needs you** box where peers ask you questions and you answer without leaving the window, a **Changes** tab with the working-tree diff, the report, and a box to start a run. No build step and no dependencies: the server is `node:http` and the UI is one HTML file.
+A local app with the board in three columns (unclaimed, in progress, done), the mailbox with each message pinned to its task, a **Needs you** box where peers ask you questions and you answer without leaving the window, a **Changes** tab with the working-tree diff, the report, and a box to start a run. The browser UI is one HTML file with no build step; the desktop window is a native GPUI app (see below).
 
 The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the app while it happens, and a run started in the app appears in `crew status`.
 
@@ -157,7 +157,12 @@ The app and the CLI share `.crew/crew.db`, so a run started in the terminal show
 
 It binds to `127.0.0.1` only: nothing leaves the machine.
 
-`crew desktop` needs Electron once: `npm i -D electron`. The window spawns the same server as a child process on a free port, so closing the window closes the server. There is no build step and no second copy of the UI.
+`crew desktop` is a native window, not a browser in disguise. The shell is a small Rust binary (`desktop/`, built on [GPUI](https://github.com/zed-industries/zed) — Zed's GPU-accelerated UI framework) that spawns the same server as a child process on a free port and renders the board itself: no webview, no HTML, no Chromium. Closing the window kills the server. Build it once (Rust 1.100, see `desktop/rust-toolchain.toml`):
+
+```bash
+cargo build --release --manifest-path desktop/Cargo.toml
+crew desktop           # or: npm run desktop
+```
 
 ## Configuration
 

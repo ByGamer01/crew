@@ -28,7 +28,7 @@ Citations: `src/server.ts:103`, `src/server.ts:51`, `src/server.ts:212`
 - **owns:** the in-memory active-run slot.
 - **owned-by:** `crew ui` (CLI) and the [desktop shell](desktop-shell.md) (spawns the same command).
 - **joins:** reads [store](../board/store.md) and [crew.json](../config/crew-json.md); starts [run-round](../../processes/run-round.md).
-- **looks-like-but-is-not:** `src/ui.ts` is terminal paint for the CLI; this is the app. The Electron window adds nothing but a frame.
+- **looks-like-but-is-not:** `src/ui.ts` is terminal paint for the CLI; this is the app. The desktop window adds nothing but a frame.
 
 ## If you change this
 

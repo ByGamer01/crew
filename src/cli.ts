@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -35,7 +34,7 @@ ${bold('Usage')}
   crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
   crew ui [options]              open the app on this folder
-  crew desktop [folder]          same app in a desktop window (needs electron installed)
+  crew desktop [folder]          same app in a native desktop window (build with cargo, see README)
 
 ui options
   --port <n>        port to listen on (default 4321)
@@ -203,19 +202,20 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
 
 async function cmdDesktop(folder?: string) {
   const target = folder ? resolve(folder) : process.cwd();
-  let electronPath: string;
-  try {
-    electronPath = createRequire(import.meta.url)('electron') as unknown as string;
-  } catch {
-    fail('electron is not installed here. Run `npm i -D electron`, or use `crew ui` for the browser.');
+  // The native GPUI shell: a Rust binary that spawns this same CLI's `ui`
+  // command as a child and renders it in a window with no webview.
+  const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'target', 'release', 'crew-desktop');
+  const debugBin = bin.replace('target/release/', 'target/debug/');
+  const shell = [bin, debugBin].find((p) => existsSync(p));
+  if (!shell) {
+    fail([
+      'the native desktop shell is not built yet. Run:',
+      '  cargo build --release --manifest-path desktop/Cargo.toml',
+      'or use `crew ui` for the browser.',
+    ].join('\n'));
     process.exit(1);
   }
-  const main = join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'main.cjs');
-  if (!existsSync(main)) {
-    fail(`desktop shell missing at ${main}`);
-    process.exit(1);
-  }
-  const child = spawn(electronPath, [main, target], { stdio: 'inherit' });
+  const child = spawn(shell, [target], { stdio: 'inherit' });
   child.on('exit', (code) => process.exit(code ?? 0));
 }
 
