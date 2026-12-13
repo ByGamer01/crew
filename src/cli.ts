@@ -305,7 +305,8 @@ async function cmdContinue(text: string, flags: Record<string, string | boolean>
   const result = await runTeam({
     repo,
     goal: run.goal,
-    config: { ...config, members: config.members.filter((m) => members.includes(m.name)) },
+    // The run's own order, which is a relay's order, not crew.json's.
+    config: { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name)) },
     maxTurns: number(flags.turns),
     timeoutSeconds: number(flags.timeout),
     maxUsd: number(flags.budget),

@@ -106,6 +106,25 @@ test("the project's check reopens a task it fails, and the closer fixes it", asy
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2']);
 });
 
+test('a check that never passes reopens a task twice, then leaves it to a human', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'make it pass', config: { ...crew('ana'), check: 'exit 1' }, flow: 'lead', lead: 'ana' });
+
+  assert.ok(result.tasks.every((t) => t.status === 'done'));
+  assert.ok(result.messages.some((m) => m.from_name === 'check' && m.body.includes('stays closed for a human')));
+  // Closed in rounds 1-3, reopened only twice; round 4 is the lead reading the final failure.
+  assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2', 'ana@3', 'ana@4']);
+});
+
+test('a follow-up for a member who left crew.json is refused, not swallowed', async () => {
+  const dir = repo();
+  const first = await runTeam({ repo: dir, goal: 'add the retry guard', config: crew('ana', 'bruno', 'cara'), flow: 'lead', lead: 'ana' });
+  await assert.rejects(
+    runTeam({ repo: dir, goal: '', config: crew('bruno', 'cara'), resume: { runId: first.runId, message: 'one more thing' } }),
+    /ana is no longer in crew.json/,
+  );
+});
+
 test('a lead that is not in the crew is refused before anything runs', async () => {
   await assert.rejects(runTeam({ repo: repo(), goal: 'x', config: crew('ana'), flow: 'lead', lead: 'zoe' }), /not in the crew/);
 });

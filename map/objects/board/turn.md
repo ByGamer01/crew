@@ -17,10 +17,10 @@ The transcript is the audit trail that makes "nobody grades their own" checkable
 ## Shape
 
 - Table: `run_id`, `member`, `n` (round), `exit_code`, `error`, `started_at`, `ended_at` — `src/db.ts:121`; written by `recordTurn` (`src/db.ts:357`).
-- File: `<member>-<round, 0-padded>.md` with `## prompt` and `## reply` fenced sections plus an `error:` line when the call failed — `saveTurn`, `src/run.ts:216`.
-- Both are written by `takeTurn` after every call, success or failure — `src/run.ts:242`.
+- File: `<member>-<round, 0-padded>.md` with `## prompt` and `## reply` fenced sections plus an `error:` line when the call failed — `saveTurn`, `src/run.ts:224`.
+- Both are written by `takeTurn` after every call, success or failure — `src/run.ts:250`.
 
-Citations: `src/db.ts:121`, `src/run.ts:219`, `src/run.ts:54`
+Citations: `src/db.ts:121`, `src/run.ts:227`, `src/run.ts:54`
 
 ## Connected to
 
@@ -30,7 +30,7 @@ Citations: `src/db.ts:121`, `src/run.ts:219`, `src/run.ts:54`
 
 ## If you change this
 
-- **Hits:** `crew log` (reads the files by name pattern — `src/cli.ts:524`), the run loop's `takeTurn`, the report's failure list, `test/run.test.ts` (asserts turn files exist).
+- **Hits:** `crew log` (reads the files by name pattern — `src/cli.ts:525`), the run loop's `takeTurn`, the report's failure list, `test/run.test.ts` (asserts turn files exist).
 - **Does not hit:** the db schema of tasks/messages, providers, the web UI's board view (it shows turn counts from `members.turns` instead).
 
 ## Surfaces

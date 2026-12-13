@@ -371,7 +371,8 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: error instanceof Error ? error.message : 'no crew.json' });
           return;
         }
-        config = { ...config, members: config.members.filter((m) => members.includes(m.name)) };
+        // The run's own order, which is a relay's order, not crew.json's.
+        config = { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name)) };
         if (!config.members.length) {
           json(res, 400, { error: 'nobody from that run is still in crew.json' });
           return;

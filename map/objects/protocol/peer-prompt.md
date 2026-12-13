@@ -31,7 +31,7 @@ Citations: `src/prompt.ts:73`, `src/prompt.ts:21`, `src/prompt.ts:248`
 
 ## If you change this
 
-- **Hits:** agent behaviour first (wording is behaviour here); the `--dry-run` output; the kickoff-vs-round and plan-vs-work branches of the loop; the muted-member rule (a member that ignores the block is muted — `src/run.ts:300`); `test/run.test.ts`, `test/prompt.test.ts` and `test/fake-agent.mjs` match on prompt substrings ('first round', 'PLANNING', 'the lead of a crew', 'You go first').
+- **Hits:** agent behaviour first (wording is behaviour here); the `--dry-run` output; the kickoff-vs-round and plan-vs-work branches of the loop; the muted-member rule (a member that ignores the block is muted — `src/run.ts:308`); `test/run.test.ts`, `test/prompt.test.ts` and `test/fake-agent.mjs` match on prompt substrings ('first round', 'PLANNING', 'the lead of a crew', 'You go first').
 - **Does not hit:** the parser, the db, the window.
 
 ## Surfaces

@@ -19,7 +19,7 @@ Ownership is the whole point of the board: what a member writes with `task add:`
 - Columns: `id` (autoincrement, the id agents quote), `run_id`, `title`, `assignee` (null = unowned, free for anyone), `status` (`open`|`done`), `result` (what the closer says it changed), `created_at` — `src/db.ts:82`.
 - Claim: succeeds if the task is open and unassigned; re-claiming your own is a no-op that succeeds; `update … where assignee is null` makes concurrent first claims lose cleanly — `src/db.ts:286`.
 - Close: only the assignee (or anyone, if unowned) closes an open task; one `update` guarded by `status = 'open' and (assignee is null or assignee = ?)` — `src/db.ts:297`.
-- Created only via the `task-add` directive applied in the run loop (`src/run.ts:300`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:454`).
+- Created only via the `task-add` directive applied in the run loop (`src/run.ts:308`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:478`).
 
 Citations: `src/db.ts:82`, `src/db.ts:258`, `src/db.ts:286`, `src/db.ts:297`
 
@@ -32,7 +32,7 @@ Citations: `src/db.ts:82`, `src/db.ts:258`, `src/db.ts:286`, `src/db.ts:297`
 
 ## If you change this
 
-- **Hits:** [directive](../protocol/directive.md) grammar and its parser; the round loop's `apply` (`src/run.ts:300`); [peer-prompt](../protocol/peer-prompt.md) (renders the board, teaches the ids); [store](store.md) queries (`openTasksFor`, `unclaimedTasks` — `src/db.ts:271`, `src/db.ts:279`); the report and the web UI board view; `test/db.test.ts`, `test/run.test.ts`.
+- **Hits:** [directive](../protocol/directive.md) grammar and its parser; the round loop's `apply` (`src/run.ts:308`); [peer-prompt](../protocol/peer-prompt.md) (renders the board, teaches the ids); [store](store.md) queries (`openTasksFor`, `unclaimedTasks` — `src/db.ts:271`, `src/db.ts:279`); the report and the web UI board view; `test/db.test.ts`, `test/run.test.ts`.
 - **Does not hit:** [providers](../providers/provider.md), `src/invoke.ts`, the Electron shell.
 
 ## Surfaces

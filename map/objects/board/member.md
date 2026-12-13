@@ -32,7 +32,7 @@ Citations: `src/config.ts:6`, `src/db.ts:41`, `src/invoke.ts:51`
 
 ## If you change this
 
-- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderTeam`, role sentence); [provider](../providers/provider.md) lookup in `src/invoke.ts`; `crew doctor` and `crew init` output (`src/cli.ts`); the run loop's member iteration and muted set (`src/run.ts:46`, `src/run.ts:95`); the report header.
+- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderTeam`, role sentence); [provider](../providers/provider.md) lookup in `src/invoke.ts`; `crew doctor` and `crew init` output (`src/cli.ts`); the run loop's member iteration and muted set (`src/run.ts:46`, `src/run.ts:103`); the report header.
 - **Does not hit:** the [directive](../protocol/directive.md) grammar (names appear in `msg` lines but parsing does not know members), the db schema for tasks/messages.
 
 ## Surfaces

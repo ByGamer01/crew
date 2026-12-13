@@ -78,9 +78,17 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     store.close();
     throw new Error(`no run ${options.resume.runId} to continue`);
   }
-  const { flow, lead } = resumed
-    ? { flow: resumed.flow, lead: resumed.lead }
-    : resolveFlow(config, options.flow, options.lead);
+  let flow: ReturnType<typeof resolveFlow>['flow'];
+  let lead: string | null;
+  try {
+    ({ flow, lead } = resumed ? { flow: resumed.flow, lead: resumed.lead } : resolveFlow(config, options.flow, options.lead));
+    // A follow-up nobody in the crew can read would reopen the run for nothing.
+    const reader = options.resume?.to && options.resume.to !== 'all' ? options.resume.to : flow === 'lead' ? lead : null;
+    if (reader && !config.members.some((m) => m.name === reader)) throw new Error(`${reader} is no longer in crew.json, so nobody would read that`);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
   const runId = resumed?.id ?? uniqueRunId();
   const goal = resumed?.goal ?? options.goal;
   const dir = join(repo, '.crew', 'runs', runId);
@@ -362,8 +370,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
      * Only once per turn, so two members cannot keep asking each other.
      */
     const consult = async (asker: MemberConfig, round: number, asks: Array<{ to: string; question: string }>, prompt: string) => {
-      const answers = await Promise.all(
-        asks.map(async ({ to, question }) => {
+      // One after the other, so each answer is priced against what the last one cost.
+      const answers: Array<{ to: string; text: string }> = [];
+      for (const { to, question } of asks) {
+        answers.push(await (async () => {
           const peer = config.members.find((m) => m.name === to) as MemberConfig;
           if (overBudget() || wouldOverspend(peer)) return { to, text: '(not asked: the budget is spent)' };
           store.markRead([store.send(runId, asker.name, to, question)]);
@@ -382,8 +392,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           const text = call.error ? `(no answer: ${call.error})` : call.text.replace(/```crew[\s\S]*?```/gi, '').trim() || '(an empty answer)';
           store.markRead([store.send(runId, to, asker.name, text)]);
           return { to, text };
-        }),
-      );
+        })());
+      }
       if (overBudget() || wouldOverspend(asker)) return;
       const replies = `Answers to what you asked:\n${answers.map((a) => `- ${a.to}: ${a.text}`).join('\n')}\n\nGo on with your turn using them, then end with exactly one crew block. You cannot ask again this round.`;
       // A CLI that cannot resume does not remember its first call, so it gets that prompt again.
@@ -397,6 +407,18 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
      * own check for them after a round that closed tasks. A failure reopens those
      * tasks for whoever closed them, with the output; the author hears either way.
      */
+    /** The check's failure output, or null when it passes. */
+    const check = (cwd: string) =>
+      promisify(exec)(config.check as string, { cwd, timeout: timeoutSeconds * 1000, maxBuffer: 16 * 1024 * 1024 }).then(
+        () => null,
+        (e: { stdout?: string; stderr?: string; message: string }) =>
+          `${e.stdout ?? ''}${e.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n') || e.message,
+      );
+    // A check that keeps failing for reasons outside the task (a broken test
+    // elsewhere, a typo in the command) must not reopen it forever.
+    const MAX_REOPENS = 2;
+    const reopens = new Map<number, number>();
+
     const runCheck = async () => {
       const command = config.check;
       if (!command || !closedNow.length) return;
@@ -404,17 +426,19 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       for (const cwd of new Set(closed.map((c) => cwdFor(c.by)))) {
         const here = closed.filter((c) => cwdFor(c.by) === cwd);
         const ids = here.map((c) => `#${c.id}`).join(', ');
-        const failed = await promisify(exec)(command, { cwd, timeout: timeoutSeconds * 1000, maxBuffer: 16 * 1024 * 1024 }).then(
-          () => null,
-          (e: { stdout?: string; stderr?: string; message: string }) =>
-            `${e.stdout ?? ''}${e.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n') || e.message,
-        );
-        step('check', failed ? `\`${command}\` failed after ${ids}; reopened` : dim(`\`${command}\` passed after ${ids}`));
+        const failed = await check(cwd);
+        step('check', failed ? `\`${command}\` failed after ${ids}` : dim(`\`${command}\` passed after ${ids}`));
         for (const c of here) {
-          if (failed) store.reopenTask(runId, c.id, c.by.name);
-          const note = failed
-            ? `\`${command}\` failed after #${c.id} was closed, so it is open again for ${c.by.name}:\n${failed}`
-            : `\`${command}\` passed after #${c.id} was closed.`;
+          const reopen = failed !== null && (reopens.get(c.id) ?? 0) < MAX_REOPENS;
+          if (reopen) {
+            reopens.set(c.id, (reopens.get(c.id) ?? 0) + 1);
+            store.reopenTask(runId, c.id, c.by.name);
+          }
+          const note = !failed
+            ? `\`${command}\` passed after #${c.id} was closed.`
+            : reopen
+              ? `\`${command}\` failed after #${c.id} was closed, so it is open again for ${c.by.name}:\n${failed}`
+              : `\`${command}\` still fails after #${c.id} was closed ${MAX_REOPENS + 1} times; it stays closed for a human to look at:\n${failed}`;
           const to = new Set([...(failed ? [c.by.name] : []), ...(c.author && c.author !== c.by.name ? [c.author] : [])]);
           for (const name of to) if (config.members.some((m) => m.name === name)) store.send(runId, 'check', name, note, c.id);
         }
