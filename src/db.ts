@@ -138,10 +138,12 @@ export class Store {
         );
       }
       if (version < SCHEMA_VERSION) {
-        this.db.close();
-        throw new Error(
-          `.crew/crew.db was written by an older crew and its schema is too old. Delete .crew/crew.db (it only holds run history) and run the team again.`,
-        );
+        // 4 -> 5 only added `runs.mode` with a default, so the history stays:
+        // an old install keeps its runs instead of being told to delete them.
+        const columns = this.db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>;
+        if (!columns.some((column) => column.name === 'mode')) {
+          this.db.exec("alter table runs add column mode text not null default 'work'");
+        }
       }
     }
 

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Store } from '../src/db.ts';
 
 function store() {
@@ -105,4 +109,23 @@ test('runs start in work mode and the mode can be switched', () => {
   assert.equal(s.getRun('r2')?.mode, 'work');
   assert.equal(s.listRuns()[0].mode, 'work');
   s.close();
+});
+
+test('a database from before the mode column is migrated, not thrown away', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-migrate-'));
+  const path = join(dir, 'crew.db');
+
+  // A crew 0.8 database: runs without `mode`, recorded as schema 4.
+  const before = new Store(path);
+  before.createRun('r1', 'old run');
+  before.close();
+  const raw = new DatabaseSync(path);
+  raw.exec('alter table runs drop column mode');
+  raw.exec('pragma user_version = 4');
+  raw.close();
+
+  const after = new Store(path);
+  assert.equal(after.getRun('r1')?.goal, 'old run', 'the history survives the migration');
+  assert.equal(after.getRun('r1')?.mode, 'work', 'the new column lands with its default');
+  after.close();
 });
