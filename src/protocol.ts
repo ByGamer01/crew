@@ -1,10 +1,10 @@
 /**
  * The wire protocol between the orchestrator and an agent.
  *
- * Agents are ordinary CLI processes, so they cannot call back into buzon.
+ * Agents are ordinary CLI processes, so they cannot call back into crew.
  * Instead each reply ends with a fenced block the orchestrator parses:
  *
- *   ```buzon
+ *   ```crew
  *   task add cover the 402 path with a test
  *   task claim 3
  *   task done 3: added the guard and one test in test/pay.test.ts
@@ -24,7 +24,7 @@ export type Directive =
   | { kind: 'task-done'; id: number; result: string }
   | { kind: 'done'; summary: string };
 
-const FENCE = /```buzon[ \t]*\r?\n([\s\S]*?)```/gi;
+const FENCE = /```crew[ \t]*\r?\n([\s\S]*?)```/gi;
 
 const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
 // `task add: x` is yours; `task add unowned: x` leaves it on the board for

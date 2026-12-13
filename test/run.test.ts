@@ -10,8 +10,8 @@ import { runTeam, type Config } from '../src/run.ts';
 // without calling a real agent. It answers differently on the first round.
 const PEER = [
   "printf '%s' {prompt} | grep -q 'first round'",
-  "&& printf '%s\\n' '```buzon' 'task add: write the guard' 'done: board written' '```'",
-  "|| printf '%s\\n' '```buzon' 'task claim 1' 'task done 1: guard written' 'msg ana #1: the guard is in src/pay.ts' 'done: closed it' '```'",
+  "&& printf '%s\\n' '```crew' 'task add: write the guard' 'done: board written' '```'",
+  "|| printf '%s\\n' '```crew' 'task claim 1' 'task done 1: guard written' 'msg ana #1: the guard is in src/pay.ts' 'done: closed it' '```'",
 ].join(' ');
 
 const peers: Config = {
@@ -23,7 +23,7 @@ const peers: Config = {
 };
 
 test('two peers write the board together and each owns what it wrote', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'buzon-peers-'));
+  const repo = mkdtempSync(join(tmpdir(), 'crew-peers-'));
   const result = await runTeam({ repo, goal: 'add the retry guard', config: peers });
 
   assert.equal(result.failures.length, 0);
@@ -48,17 +48,17 @@ test('two peers write the board together and each owns what it wrote', async () 
   assert.match(report, /write the guard/);
   assert.match(report, /peers/);
 
-  const turns = readdirSync(join(repo, '.buzon', 'runs', result.runId, 'turns'));
+  const turns = readdirSync(join(repo, '.crew', 'runs', result.runId, 'turns'));
   assert.ok(turns.some((f) => f.startsWith('ana-')));
   assert.ok(turns.some((f) => f.startsWith('bruno-')));
 
-  const store = new Store(join(repo, '.buzon', 'buzon.db'));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
   assert.equal(store.getRun(result.runId)?.status, 'done');
   store.close();
 });
 
 test('the run stops when the board is empty, even with rounds left', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'buzon-idle-'));
+  const repo = mkdtempSync(join(tmpdir(), 'crew-idle-'));
   const result = await runTeam({
     repo,
     goal: 'one small thing',
@@ -68,7 +68,7 @@ test('the run stops when the board is empty, even with rounds left', async () =>
     },
   });
 
-  const store = new Store(join(repo, '.buzon', 'buzon.db'));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
   const ana = store.listMembers(result.runId).find((m) => m.name === 'ana');
   assert.equal(ana?.turns, 2, 'one turn to write the board, one to close the task');
   assert.equal(result.rounds, 1);
@@ -77,7 +77,7 @@ test('the run stops when the board is empty, even with rounds left', async () =>
 });
 
 test('a peer that ignores the protocol is not called again', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'buzon-mute-'));
+  const repo = mkdtempSync(join(tmpdir(), 'crew-mute-'));
   const result = await runTeam({
     repo,
     goal: 'say nothing',
@@ -90,7 +90,7 @@ test('a peer that ignores the protocol is not called again', async () => {
     },
   });
 
-  const store = new Store(join(repo, '.buzon', 'buzon.db'));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
   for (const member of store.listMembers(result.runId)) {
     assert.equal(member.turns, 1, `${member.name} should run once, not once per round`);
   }

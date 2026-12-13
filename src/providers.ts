@@ -91,7 +91,7 @@ export const PROVIDERS: Provider[] = [
     // Escape hatch: `command` is a shell line where {prompt} is replaced by the
     // agent prompt. Keep it last so the built-ins stay the easy path.
     build: (prompt, { command }) => ({
-      cmd: (command ?? 'echo "set command in buzon.json"').replace(/\{prompt\}/g, quote(prompt)),
+      cmd: (command ?? 'echo "set command in crew.json"').replace(/\{prompt\}/g, quote(prompt)),
       args: [],
       shell: true,
     }),

@@ -1,10 +1,10 @@
 {
-  "name": "buzon",
-  "version": "0.2.0",
-  "description": "Peer team of local AI coding agents: a shared board, a mailbox, no leader.",
+  "name": "crew",
+  "version": "0.3.0",
+  "description": "A crew of local coding agents: a shared board, a mailbox, no captain.",
   "type": "module",
   "bin": {
-    "buzon": "./src/cli.ts"
+    "crew": "./src/cli.ts"
   },
   "engines": {
     "node": ">=24"
@@ -27,6 +27,6 @@
     "src",
     "README.md",
     "LICENSE",
-    "buzon.example.json"
+    "crew.example.json"
   ]
 }

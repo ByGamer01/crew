@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store } from './db.ts';
 import { describe, PROVIDERS, which } from './providers.ts';
@@ -16,15 +16,15 @@ const VERSION = (() => {
 })();
 const F = '```';
 
-const HELP = `${bold('buzon')} ${VERSION} — a team of local coding agents that work as equals and talk through a mailbox
+const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shared board, mailbox, no captain
 
 ${bold('Usage')}
-  buzon init [--force]            write buzon.json from the agents installed here
-  buzon doctor                    show which agent CLIs are available
-  buzon up "<goal>" [options]     run the team on a goal
-  buzon status [run-id]           board, members and mail of a run
-  buzon report [run-id]           print the final report
-  buzon log <run-id> [member]     print the stored turns
+  crew init [--force]            write crew.json from the agents installed here
+  crew doctor                    show which agent CLIs are available
+  crew up "<goal>" [options]     run the team on a goal
+  crew status [run-id]           board, members and mail of a run
+  crew report [run-id]           print the final report
+  crew log <run-id> [member]     print the stored turns
 
 ${bold('up options')}
   --turns <n>       rounds before the team stops (default 4, or limits.maxTurns)
@@ -33,12 +33,12 @@ ${bold('up options')}
   --yes             skip the confirmation
 
 ${bold('Examples')}
-  buzon init
-  buzon up "Add rate limiting to the API and a test for it"
-  buzon up "Fix the failing tests" --turns 2 --yes
-  buzon status
+  crew init
+  crew up "Add rate limiting to the API and a test for it"
+  crew up "Fix the failing tests" --turns 2 --yes
+  crew status
 
-The team works in the current directory. Everything is stored in .buzon/.
+The team works in the current directory. Everything is stored in .crew/.
 `;
 
 function args(argv: string[]) {
@@ -61,9 +61,9 @@ function args(argv: string[]) {
 const repo = process.cwd();
 
 async function cmdInit(force: boolean) {
-  const path = join(repo, 'buzon.json');
+  const path = join(repo, 'crew.json');
   if (existsSync(path) && !force) {
-    fail('buzon.json already exists (use --force to overwrite)');
+    fail('crew.json already exists (use --force to overwrite)');
     process.exit(1);
   }
   const available = PROVIDERS.filter((p) => p.id !== 'custom' && which(p.bin)).map((p) => p.id);
@@ -77,8 +77,8 @@ async function cmdInit(force: boolean) {
     limits: { maxTurns: 4, timeoutSeconds: 900 },
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
-  ok(`buzon.json written with ${members.map((m) => m.name).join(', ')}`);
-  line(dim('Edit it to rename members, add roles or pin a model, then run `buzon up "<goal>"`.'));
+  ok(`crew.json written with ${members.map((m) => m.name).join(', ')}`);
+  line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
 
 function cmdDoctor() {
@@ -90,9 +90,9 @@ function cmdDoctor() {
     line(`  ${mark} ${info.id.padEnd(10)} ${dim(info.version ?? (info.ok ? 'installed' : 'not installed'))}`);
   }
   heading('Config');
-  const path = join(repo, 'buzon.json');
+  const path = join(repo, 'crew.json');
   if (!existsSync(path)) {
-    warn('no buzon.json here; run `buzon init`');
+    warn('no crew.json here; run `crew init`');
     return;
   }
   const config = loadConfig(repo);
@@ -106,7 +106,7 @@ function cmdDoctor() {
 
 async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
   if (!goal) {
-    fail('a goal is required: buzon up "<goal>"');
+    fail('a goal is required: crew up "<goal>"');
     process.exit(1);
   }
   const config = loadConfig(repo);
@@ -117,7 +117,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     const out = [['first round', prompts.kickoff], ['a working round', prompts.round]]
       .map(([title, body]) => `# ${title}\n\n~~~text\n${body}\n~~~\n`)
       .join('\n');
-    const dir = join(repo, '.buzon');
+    const dir = join(repo, '.crew');
     mkdirSync(dir, { recursive: true });
     const path = join(dir, 'prompts.md');
     writeFileSync(path, out);
@@ -168,9 +168,9 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
 }
 
 function openStore(): Store | null {
-  const path = join(repo, '.buzon', 'buzon.db');
+  const path = join(repo, '.crew', 'crew.db');
   if (!existsSync(path)) {
-    fail('no runs here yet; run `buzon up "<goal>"` first');
+    fail('no runs here yet; run `crew up "<goal>"` first');
     return null;
   }
   return new Store(path);
@@ -222,7 +222,7 @@ function cmdReport(id?: string) {
   if (!store) process.exit(1);
   const run = resolveRun(store, id);
   if (!run) process.exit(1);
-  const path = join(repo, '.buzon', 'runs', run.id, 'report.md');
+  const path = join(repo, '.crew', 'runs', run.id, 'report.md');
   if (!existsSync(path)) {
     fail(`no report for run ${run.id}`);
     process.exit(1);
@@ -233,10 +233,10 @@ function cmdReport(id?: string) {
 
 function cmdLog(id: string, member?: string) {
   if (!id) {
-    fail('usage: buzon log <run-id> [member]');
+    fail('usage: crew log <run-id> [member]');
     process.exit(1);
   }
-  const dir = join(repo, '.buzon', 'runs', id, 'turns');
+  const dir = join(repo, '.crew', 'runs', id, 'turns');
   if (!existsSync(dir)) {
     fail(`no turns for run ${id}`);
     process.exit(1);

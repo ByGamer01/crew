@@ -95,7 +95,7 @@ export class Store {
       if (version < SCHEMA_VERSION) {
         this.db.close();
         throw new Error(
-          `.buzon/buzon.db was written by buzon 0.1 (leader and employees). Delete .buzon/buzon.db and run the team again.`,
+          `.crew/crew.db was written by crew 0.1 (leader and employees). Delete .crew/crew.db and run the team again.`,
         );
       }
     }

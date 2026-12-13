@@ -43,11 +43,11 @@ export type RunResult = {
 };
 
 const F = '```';
-const block = (lines: string[]) => [F + 'buzon', ...lines, F].join('\n');
+const block = (lines: string[]) => [F + 'crew', ...lines, F].join('\n');
 
 const PROTOCOL_RULES = [
   'Protocol rules:',
-  '- End your reply with exactly one ' + F + 'buzon block and nothing after it.',
+  '- End your reply with exactly one ' + F + 'crew block and nothing after it.',
   '- Inside the block use only these line forms:',
   '  task add: <a task you are taking; it becomes yours>',
       '  task add unowned: <work for whoever wants it>',
@@ -60,13 +60,13 @@ const PROTOCOL_RULES = [
 ].join('\n');
 
 export function loadConfig(repo: string): Config {
-  const path = join(repo, 'buzon.json');
+  const path = join(repo, 'crew.json');
   if (!existsSync(path)) {
-    throw new Error(`No buzon.json in ${repo}. Run \`buzon init\` first.`);
+    throw new Error(`No crew.json in ${repo}. Run \`crew init\` first.`);
   }
   const raw = JSON.parse(readFileSync(path, 'utf8')) as Config & { leader?: string };
   if (!Array.isArray(raw.members) || raw.members.length === 0) {
-    throw new Error('buzon.json has no members.');
+    throw new Error('crew.json has no members.');
   }
   if (raw.leader) {
     warn('"leader" is ignored: every member is a peer now, delete the field');
@@ -168,7 +168,7 @@ function invoke(args: { repo: string; member: MemberConfig; prompt: string; time
     const child = spawn(inv.cmd, inv.args, {
       cwd: args.repo,
       shell: inv.shell ?? false,
-      env: { ...process.env, BUZON_MEMBER: args.member.name, BUZON_PROVIDER: args.member.provider },
+      env: { ...process.env, CREW_MEMBER: args.member.name, CREW_PROVIDER: args.member.provider },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -212,11 +212,11 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
   if (!config.members.length) throw new Error('the team has no members');
 
   const runId = uniqueRunId();
-  const dir = join(repo, '.buzon', 'runs', runId);
+  const dir = join(repo, '.crew', 'runs', runId);
   const turnsDir = join(dir, 'turns');
   mkdirSync(turnsDir, { recursive: true });
 
-  const store = new Store(join(repo, '.buzon', 'buzon.db'));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
   store.createRun(runId, goal);
 
   for (const m of config.members) {
@@ -415,7 +415,7 @@ function buildReport(args: {
     '',
     ...(tasks.length ? tasks.map(taskLine) : ['(empty)']),
     '',
-    open.length ? `Open: ${open.length} task(s). Run \`buzon up\` again on the same goal, or finish them by hand.` : 'Everything on the board is closed.',
+    open.length ? `Open: ${open.length} task(s). Run \`crew up\` again on the same goal, or finish them by hand.` : 'Everything on the board is closed.',
     '',
     '## Conversation',
     '',
@@ -424,7 +424,7 @@ function buildReport(args: {
       : ['(nobody wrote to anybody)']),
     '',
     stat ? `## Repository\n\n~~~\n${stat}\n~~~\n` : '',
-    'Turns and full replies live in the run folder: `buzon log` prints them.',
+    'Turns and full replies live in the run folder: `crew log` prints them.',
     '',
   ].join('\n');
 }
