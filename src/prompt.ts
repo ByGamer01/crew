@@ -1,4 +1,4 @@
-import { Store, type MessageRow, type RunMode } from './db.ts';
+import { Store, blockerOf, type MessageRow, type RunMode } from './db.ts';
 import { resolveFlow, type Config, type MemberConfig, type RunOptions } from './config.ts';
 
 /**
@@ -52,9 +52,9 @@ export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   const hidden = Math.max(0, done.length - doneLimit);
   const shown = tasks.filter((t) => t.status !== 'done' || done.indexOf(t) >= hidden);
   const line = (t: (typeof tasks)[number]) => {
-    const blocker = t.status === 'open' && t.after ? tasks.find((b) => b.id === t.after && b.status === 'open') : undefined;
+    const blocker = blockerOf(t, tasks);
     const owner = t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
-    const who = t.status === 'done' ? 'done' : blocker ? `${owner}, waits for #${blocker.id}` : owner;
+    const who = t.status === 'done' ? 'done' : blocker ? `${owner}, waits for #${blocker}` : owner;
     return `- #${t.id} [${who}] ${t.title}${t.result ? ` — ${t.result}` : ''}`;
   };
   return [

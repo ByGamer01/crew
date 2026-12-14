@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { MemberConfig } from './config.ts';
-import type { Flow, Store, UsageTotals } from './db.ts';
+import { isDropped, type Flow, type Store, type UsageTotals } from './db.ts';
 import { describeUsage } from './providers.ts';
 
 /**
@@ -45,7 +45,7 @@ export function buildReport(args: {
   const taskLine = (t: (typeof tasks)[number]) => {
     const who = t.assignee ?? 'nobody';
     // A dropped duplicate is closed, but it is not work done.
-    const mark = t.status !== 'done' ? '[ ]' : t.result?.startsWith('dropped by ') ? '[-]' : '[x]';
+    const mark = t.status !== 'done' ? '[ ]' : isDropped(t) ? '[-]' : '[x]';
     return `- ${mark} #${t.id} ${who}: ${t.title}${t.result ? `\n      → ${t.result.replace(/\n/g, ' ')}` : ''}`;
   };
 

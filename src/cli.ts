@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { Store, type RunMode } from './db.ts';
+import { Store, blockerOf, isDropped, type RunMode } from './db.ts';
 import { allProviders, describeUsage, getProvider, installed, which } from './providers.ts';
 import { authStatus, authStatuses, ollamaModels, signOut, type ProviderAuth } from './auth.ts';
 import { guessCheck, loadConfig, resolveFlow, type Config } from './config.ts';
@@ -519,9 +519,10 @@ function cmdStatus(id?: string) {
   const tasks = store.listTasks(run.id);
   if (!tasks.length) line(dim('  (empty)'));
   for (const task of tasks) {
-    const mark = task.status !== 'done' ? dim('·') : task.result?.startsWith('dropped by ') ? dim('-') : green('✓');
+    const mark = task.status !== 'done' ? dim('·') : isDropped(task) ? dim('-') : green('✓');
     const who = task.assignee ?? 'unclaimed';
-    const waits = task.status === 'open' && task.after && tasks.some((t) => t.id === task.after && t.status === 'open') ? dim(` (waits for #${task.after})`) : '';
+    const blocker = blockerOf(task, tasks);
+    const waits = blocker ? dim(` (waits for #${blocker})`) : '';
     line(`  ${mark} #${task.id} ${who.padEnd(10)} ${task.title}${waits}${task.result ? dim(` — ${task.result}`) : ''}`);
   }
 

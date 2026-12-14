@@ -54,6 +54,15 @@ export type MessageRow = {
 
 const SCHEMA_VERSION = 9;
 
+const DROPPED = 'dropped by ';
+
+/** A task taken off the board with `task drop`: closed, but not work done. */
+export const isDropped = (t: Pick<TaskRow, 'status' | 'result'>) => t.status === 'done' && (t.result?.startsWith(DROPPED) ?? false);
+
+/** The open task `t` waits for, found in `tasks`, or null when it can be worked. */
+export const blockerOf = (t: TaskRow, tasks: TaskRow[]) =>
+  t.status === 'open' && t.after ? (tasks.find((b) => b.id === t.after && b.status === 'open')?.id ?? null) : null;
+
 /** Columns added after version 4, with defaults, so older databases keep their history. */
 const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['runs', 'mode', "mode text not null default 'work'"],
@@ -340,7 +349,7 @@ export class Store {
   dropTask(runId: string, id: number, reason: string, by: string) {
     const info = this.db
       .prepare("update tasks set status = 'done', result = ? where run_id = ? and id = ? and status = 'open' and (assignee is null or assignee = ? or author = ?)")
-      .run(`dropped by ${by}${reason ? `: ${reason}` : ''}`, runId, id, by, by);
+      .run(`${DROPPED}${by}${reason ? `: ${reason}` : ''}`, runId, id, by, by);
     return Number(info.changes) > 0;
   }
 
