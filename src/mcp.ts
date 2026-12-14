@@ -131,7 +131,7 @@ function status(repo: string, args: Record<string, unknown>): string {
   const lines = [
     `run ${run.id}`,
     `goal: ${run.goal}`,
-    `status: ${run.status} · mode: ${run.mode} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`,
+    `status: ${run.status} · mode: ${run.mode}${run.flow === 'lead' ? ` · lead: ${run.lead}` : run.flow === 'relay' ? ' · relay' : ''} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}${run.check_passed !== null ? ` · check ${run.check_passed ? 'passed' : 'failed'}` : ''}`,
     `rounds: ${rounds} · calls: ${spend.calls} · spent: ${money}`,
     '',
     'members:',
