@@ -6,7 +6,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Store, type RunMode } from './db.ts';
 import { allProviders, describeUsage, getProvider, installed, which } from './providers.ts';
-import { authStatus, authStatuses, signOut, type ProviderAuth } from './auth.ts';
+import { authStatus, authStatuses, ollamaModels, signOut, type ProviderAuth } from './auth.ts';
 import { guessCheck, loadConfig, resolveFlow, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
@@ -114,13 +114,9 @@ async function cmdInit(force: boolean) {
       left.push(`${id} (${auth.get(id)?.note ?? `not signed in: crew login ${id}`})`);
       continue;
     }
+    // Pinned to a model it has: the default would be downloaded on first use.
     if (id === 'ollama') {
-      const model = ollamaModels()[0];
-      if (!model) {
-        left.push('ollama (no model yet: ollama pull <model>)');
-        continue;
-      }
-      members.push({ name: id, provider: id, model });
+      members.push({ name: id, provider: id, model: (await ollamaModels())[0] });
       continue;
     }
     members.push({ name: id, provider: id });
@@ -143,24 +139,22 @@ async function cmdInit(force: boolean) {
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
 
-/** The models Ollama already has, by name. */
-function ollamaModels(): string[] {
-  const out = spawnSync('ollama', ['list'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '';
-  return out.split('\n').slice(1).map((l) => l.trim().split(/\s+/)[0]).filter(Boolean);
-}
 
 /** Who each CLI says it is; the account is the CLI's, never a copy crew keeps. */
 function authLabel(auth: ProviderAuth) {
   if (!auth.installed) return 'not installed';
-  if (auth.signedIn === false) return 'not signed in';
+  // The CLI's own words say how to fix it (a key to set, a model to pull).
+  if (auth.signedIn === false) return auth.note ?? 'not signed in';
   if (auth.signedIn === null) return auth.note ?? 'signed in: unknown';
   return [`signed in ${auth.account ?? ''}`.trim(), auth.plan, auth.note].filter(Boolean).join(' · ');
 }
 
 async function cmdDoctor() {
   heading('Agents');
-  for (const auth of await authStatuses(true)) {
-    const mark = auth.installed ? green('✓') : dim('·');
+  const statuses = await authStatuses(true);
+  for (const auth of statuses) {
+    // A tick means ready to answer, not just installed.
+    const mark = !auth.installed ? dim('·') : auth.signedIn === false ? cyan('!') : green('✓');
     const detail = auth.installed ? authLabel(auth) : `not installed${auth.install ? ` · ${auth.install}` : ''}`;
     line(`  ${mark} ${auth.id.padEnd(10)} ${dim(auth.version ?? '')} ${dim(`· ${detail}`)}`);
   }
@@ -173,7 +167,8 @@ async function cmdDoctor() {
   const config = loadConfig(repo);
   line(`  ${config.members.length} members${config.flow === 'lead' ? `, lead: ${config.lead ?? config.members[0].name}` : config.flow === 'relay' ? ', as a relay' : ', as peers'}`);
   for (const member of config.members) {
-    const mark = installed(member.provider) ? green('✓') : cyan('?');
+    const ready = statuses.find((a) => a.id === member.provider);
+    const mark = !installed(member.provider) ? cyan('?') : ready?.signedIn === false ? cyan('!') : green('✓');
     line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.effort ? ` · effort ${member.effort}` : ''}${member.role ? ` · ${member.role}` : ''}`);
   }
   // Caveman shrinks what an agent reads before the model sees it; it wraps the

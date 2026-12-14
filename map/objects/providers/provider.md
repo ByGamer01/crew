@@ -22,7 +22,7 @@ Each agent CLI has its own print-mode, permission, model and effort flags, so th
 - An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:52`).
 - `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:420`).
 - User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:519`), `allProviders` = built-ins then the user's (`src/providers.ts:555`), `saveUserProvider` validates the id and the run line (`src/providers.ts:560`).
-- Sign-in status is each CLI's own status command, one probe per id (`PROBES`, `src/auth.ts:72`); a CLI with no documented probe shows as installed, status unknown. Sign-ins that ask with menus or hidden input open a terminal window (`openInTerminal`, `src/auth.ts:146`).
+- Sign-in status is each CLI's own status command, one probe per id (`PROBES`, `src/auth.ts:72`); a CLI with no documented probe shows as installed, status unknown. Sign-ins that ask with menus or hidden input open a terminal window (`openInTerminal`, `src/auth.ts:159`).
 - `permission`: `edits` (default) writes files but runs no commands; `full` may also run them. CLIs that document no edits-only switch say so in a `shortcut:` comment.
 - `which` walks `PATH` (`src/providers.ts:476`); `installed` powers `crew doctor` (`src/providers.ts:510`).
 

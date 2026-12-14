@@ -98,7 +98,13 @@ const PROBES: Record<string, (bin: string) => Probe | Promise<Probe>> = {
   agy: (bin) => exitProbe(bin, ['login', '--status'], /Signed in as\s+(.+?)\s*(?:\(|$)/i),
   // `codex login status` wording is not stable; the account is only taken from "Logged in as/with".
   codex: (bin) => exitProbe(bin, ['login', 'status'], /logged in (?:as|with)\s+(.+?)(?:\s|$)/i),
-  ollama: () => ({ signedIn: null, account: null, plan: null, note: 'local models, no account' }),
+  // No account, but no model is as unusable as signed out: `ollama run` would download one mid-run.
+  ollama: async () => {
+    const models = await ollamaModels();
+    return models.length
+      ? { signedIn: null, account: null, plan: null, note: `local models: ${models.join(', ')}` }
+      : { signedIn: false, account: null, plan: null, note: 'no model yet: ollama pull <model>' };
+  },
   // The key lives in the user's environment; crew only checks it is there.
   openrouter: () =>
     process.env.OPENROUTER_API_KEY
@@ -108,6 +114,13 @@ const PROBES: Record<string, (bin: string) => Probe | Promise<Probe>> = {
   openclaw: async (bin) => ({ signedIn: (await run(bin, ['models', 'status', '--check'])).code === 0, account: null, plan: null, note: null }),
   amp: (bin) => exitProbe(bin, ['account', 'list'], /([^\s@]+@[^\s]+)/),
 };
+
+/** The models Ollama already has, by name. */
+export async function ollamaModels(): Promise<string[]> {
+  const { out, code } = await run('ollama', ['list']);
+  if (code !== 0) return [];
+  return out.split('\n').slice(1).map((l) => l.trim().split(/\s+/)[0]).filter(Boolean);
+}
 
 export async function authStatus(id: string): Promise<ProviderAuth> {
   const provider = getProvider(id);

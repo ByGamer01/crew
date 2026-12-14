@@ -1000,7 +1000,7 @@ impl AppUi {
                 let who = [p.account.clone(), p.plan.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 (if who.is_empty() { "signed in".into() } else { format!("signed in · {who}") }, GOOD)
             }
-            (true, Some(false)) => ("not signed in".to_string(), WARNING),
+            (true, Some(false)) => (p.note.clone().unwrap_or_else(|| "not signed in".into()), WARNING),
             (true, None) => (p.note.clone().unwrap_or_else(|| "installed".into()), MUTED),
         };
         let action = match (p.installed, p.signed_in) {
