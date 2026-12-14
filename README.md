@@ -166,6 +166,8 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
    ```
    ````
 
+   Only the last block of a reply counts, so an example earlier in the reply is not applied, and a fenced sample inside a message stays part of it. The board tells each member which id its next task gets, so it can add a task and close it in the same block.
+
    `ask` is the one call that does not wait a round: crew puts the question to that teammate at once, in its own conversation, and hands the answer back so the asker goes on in the same round. Once per turn, so two members cannot keep asking each other.
 
 4. **The check.** With `"check"` set, crew runs it after a round that closed tasks; a failure puts them back on their closer's list, with the output.
@@ -224,7 +226,7 @@ Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an ag
 |---|---|---|
 | `claude` | Claude Code | effort `low` … `max`; sessions resume |
 | `agy` | Antigravity | Gemini; `model` from `agy models`; effort `none` … `max`; sessions resume |
-| `codex` | Codex CLI | |
+| `codex` | Codex CLI | `edits` runs in its `workspace-write` sandbox |
 | `openrouter` | Claude Code via OpenRouter | reads `OPENROUTER_API_KEY` from your environment, as [OpenRouter documents](https://openrouter.ai/docs/guides/guides/claude-code-integration) |
 | `opencode` | OpenCode | `model` as `provider/model`, so `openrouter/...` works too |
 | `hermes` | Hermes Agent | Nous Research |
@@ -267,7 +269,8 @@ Use the same provider twice with different roles for two seats on one subscripti
 - With `"permission": "full"` an agent can run any command in your shell. Read `.crew/runs/<id>/turns/` afterwards.
 - The prompts forbid pushes and history rewrites. That is a request, not a sandbox.
 - The local server only answers the window: requests from a browser page or another host are refused.
-- `.crew/` holds prompts and replies. `crew init` adds it to `.gitignore`.
+- `.crew/` holds prompts and replies. It writes its own `.gitignore`, so no `git add -A` (yours or an agent's) commits it.
+- A call that runs past `timeoutSeconds` is stopped together with everything it started, so nothing keeps editing into the next round.
 
 ## Limits
 
