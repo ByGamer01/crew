@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { Store, blockerOf, isDropped } from './db.ts';
+import { Store, taskLabel } from './db.ts';
 import { loadConfig } from './config.ts';
 
 const VERSION = (() => {
@@ -155,13 +155,6 @@ function board(repo: string, args: Record<string, unknown>): string {
   }
   const filter = typeof args.status === 'string' ? args.status : 'all';
   const all = opened.listTasks(run.id);
-  // Same words as the board the agents read: a wait while its task is open, a drop apart from done work.
-  const label = (task: (typeof all)[number]) => {
-    if (task.status === 'done') return isDropped(task) ? 'dropped' : 'done';
-    const owner = task.assignee ? `claimed by ${task.assignee}` : 'unclaimed';
-    const blocker = blockerOf(task, all);
-    return blocker ? `${owner}, waits for #${blocker}` : owner;
-  };
   const tasks = all.filter((task) => {
     if (filter === 'unclaimed') return task.status !== 'done' && !task.assignee;
     if (filter === 'claimed') return task.status !== 'done' && Boolean(task.assignee);
@@ -171,7 +164,7 @@ function board(repo: string, args: Record<string, unknown>): string {
   opened.close();
   if (!tasks.length) return `the board is empty (${filter})`;
   return tasks
-    .map((task) => `#${task.id} [${label(task)}] ${task.title}${task.result ? `\n    → ${task.result}` : ''}`)
+    .map((task) => `#${task.id} [${taskLabel(task, all)}] ${task.title}${task.result ? `\n    → ${task.result}` : ''}`)
     .join('\n');
 }
 

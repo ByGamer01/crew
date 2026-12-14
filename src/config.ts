@@ -64,6 +64,19 @@ export type RunOptions = {
 const FLOWS: Flow[] = ['peers', 'lead', 'relay'];
 
 /** The flow and lead a run uses, checked against its members. */
+/**
+ * crew.json's members as a run had them, for a follow-up: the run's order, and
+ * the effort each started with, unless that member moved to another provider
+ * since, which may not accept the old level.
+ */
+export function runConfig(config: Config, rows: Array<{ name: string; provider: string; effort?: string | null }>): Config {
+  const efforts = new Map(rows.flatMap((m) => (m.effort ? [[`${m.name}/${m.provider}`, m.effort] as const] : [])));
+  return {
+    ...config,
+    members: rows.flatMap((r) => config.members.filter((m) => m.name === r.name).map((m) => ({ ...m, effort: efforts.get(`${r.name}/${m.provider}`) ?? m.effort }))),
+  };
+}
+
 export function resolveFlow(config: Config, flow?: Flow, lead?: string): { flow: Flow; lead: string | null } {
   const chosen = flow ?? config.flow ?? 'peers';
   if (!FLOWS.includes(chosen)) throw new Error(`flow "${chosen}" is not one of ${FLOWS.join(', ')}`);

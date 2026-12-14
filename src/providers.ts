@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -494,16 +493,6 @@ export function which(bin: string): string | null {
     }
   }
   return null;
-}
-
-export function version(bin: string): string | null {
-  if (!bin) return null;
-  try {
-    const out = execFileSync(bin, ['--version'], { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.trim().split('\n')[0].slice(0, 60);
-  } catch {
-    return null;
-  }
 }
 
 /** Whether the provider's CLI can run here. */

@@ -144,7 +144,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     // The last round this run may reach: a relay's stages come before its rounds.
     const lastRound = resumed ? offset + maxTurns : flow === 'relay' ? config.members.length + maxTurns - 1 : maxTurns;
     const order = config.members.map((m) => m.name);
-    const viewFor = (member: MemberConfig, stage?: number): FlowView =>
+    const viewFor = (stage?: number): FlowView =>
       flow === 'lead' ? { kind: 'lead', lead: lead as string } : flow === 'relay' ? { kind: 'relay', order, stage } : { kind: 'peers' };
 
     const overBudget = () => budgetUsd !== null && spentUsd >= budgetUsd;
@@ -221,7 +221,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           round,
           maxTurns: lastRound,
           others,
-          flow: viewFor(member, stage),
+          flow: viewFor(stage),
           worktree: tree ? { branch: tree.branch, path: tree.path } : undefined,
           rules: !resumes,
           mode,

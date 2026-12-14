@@ -136,6 +136,7 @@ impl AppUi {
         cx.notify();
     }
 
+    /// The run on screen, which the composer writes into: the live one, or a finished one it takes up again.
     fn shown_run(&self) -> Option<&RunDetail> {
         if self.new_thread || self.view == View::Settings {
             None
@@ -147,11 +148,6 @@ impl AppUi {
     /// The run on screen while its crew is working: the composer talks to it.
     fn live_run(&self) -> Option<&RunDetail> {
         self.shown_run().filter(|r| r.status == "running")
-    }
-
-    /// The run the composer writes into: the live one, or a finished one it takes up again.
-    fn thread_run(&self) -> Option<&RunDetail> {
-        self.shown_run()
     }
 
     /// The members the next run would take.
@@ -167,7 +163,7 @@ impl AppUi {
         if text.is_empty() {
             return;
         }
-        let (path, body) = if let Some(run) = self.thread_run() {
+        let (path, body) = if let Some(run) = self.shown_run() {
             let (to, said) = split_mention(&text, &run.members);
             if said.is_empty() || (run.status != "running" && self.state.active) {
                 return;
@@ -520,7 +516,7 @@ impl AppUi {
     fn composer(&self, cx: &mut Context<Self>, window: &Window) -> gpui::AnyElement {
         let st = &self.state;
         let live = self.live_run();
-        let thread = self.thread_run();
+        let thread = self.shown_run();
         let focus = self.composer_focus.clone();
         let focused = focus.is_focused(window);
         let placeholder = if live.is_some() {
@@ -691,7 +687,7 @@ impl AppUi {
 
     /// Where T3 picks a model: the AIs that take this run (or, during a run, the ones in it).
     fn crew_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let in_run: Vec<&Member> = match self.thread_run() {
+        let in_run: Vec<&Member> = match self.shown_run() {
             Some(run) => self.state.members.iter().filter(|m| run.members.contains(&m.name)).collect(),
             None => self.picked(),
         };
@@ -729,7 +725,7 @@ impl AppUi {
     /// The popover above the composer: who joins the next run and how hard each one thinks.
     /// In a chat it lists that chat's crew instead, and a click starts "@name".
     fn crew_picker(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let live = self.thread_run().map(|r| r.members.clone());
+        let live = self.shown_run().map(|r| r.members.clone());
         let rows = self.state.members.iter().filter(|m| live.as_ref().is_none_or(|run| run.contains(&m.name))).map(|m| {
             let name = m.name.clone();
             let on = !self.benched.contains(&m.name);

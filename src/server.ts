@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Store, type Flow, type RunMode } from './db.ts';
-import { addMember, loadConfig, resolveFlow, type Config } from './config.ts';
+import { addMember, loadConfig, resolveFlow, runConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
@@ -371,9 +371,6 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         }
         const rows = store.listMembers(run.id);
         const members = rows.map((m) => m.name);
-        // The effort the run was started with, keyed by member and provider: a member
-        // moved to another provider since may not accept the old level.
-        const efforts = new Map(rows.flatMap((m) => (m.effort ? [[`${m.name}/${m.provider}`, m.effort] as const] : [])));
         // "all" is the group chat: everyone reads it on their next turn.
         const targets = to === 'all' ? members : members.filter((name) => name === to);
         if (!targets.length) {
@@ -401,7 +398,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         // The run's own order, which is a relay's order, not crew.json's.
-        config = { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name).map((m) => ({ ...m, effort: efforts.get(`${name}/${m.provider}`) ?? m.effort }))) };
+        config = runConfig(config, rows);
         if (!config.members.length) {
           json(res, 400, { error: 'nobody from that run is still in crew.json' });
           return;

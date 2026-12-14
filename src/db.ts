@@ -59,6 +59,14 @@ const DROPPED = 'dropped by ';
 /** A task taken off the board with `task drop`: closed, but not work done. */
 export const isDropped = (t: Pick<TaskRow, 'status' | 'result'>) => t.status === 'done' && (t.result?.startsWith(DROPPED) ?? false);
 
+/** How the board names a task's state: done, dropped, or its owner, and what it waits for. */
+export const taskLabel = (t: TaskRow, tasks: TaskRow[]) => {
+  if (t.status === 'done') return isDropped(t) ? 'dropped' : 'done';
+  const owner = t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
+  const blocker = blockerOf(t, tasks);
+  return blocker ? `${owner}, waits for #${blocker}` : owner;
+};
+
 /** The open task `t` waits for, found in `tasks`, or null when it can be worked. */
 export const blockerOf = (t: TaskRow, tasks: TaskRow[]) =>
   t.status === 'open' && t.after ? (tasks.find((b) => b.id === t.after && b.status === 'open')?.id ?? null) : null;
@@ -379,7 +387,6 @@ export class Store {
       .all(runId) as MessageRow[];
   }
 
-  /** A message from the human into a run, read by that member on its next turn. */
   /** One message from you, stored once per reader under one timestamp, so the chat shows it once. */
   say(runId: string, to: string[], body: string) {
     const at = now();

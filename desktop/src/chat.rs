@@ -188,9 +188,7 @@ pub fn chat_entries(run: &RunDetail) -> Vec<Entry> {
     }
     for t in &run.tasks {
         if let (true, Some(from), Some(to)) = (t.given, &t.author, &t.assignee) {
-            if from != to {
-                timed.push((t.at.clone(), Entry::Gave { from: from.clone(), to: to.clone(), task: t.id, title: t.title.clone() }));
-            }
+            timed.push((t.at.clone(), Entry::Gave { from: from.clone(), to: to.clone(), task: t.id, title: t.title.clone() }));
         }
     }
     for t in &run.turns {
