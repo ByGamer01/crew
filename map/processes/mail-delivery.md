@@ -19,7 +19,7 @@ Peers run in parallel and cannot interrupt each other, so the mailbox is pull-ba
 
 ## Steps
 
-1. `msg` directive → `Store.send` inserts a row addressed by name, optionally tagged with the task — `src/run.ts:348`, `src/db.ts:351`.
+1. `msg` directive → `Store.send` inserts a row addressed by name, optionally tagged with the task — `src/run.ts:348`, `src/db.ts:353`.
 2. Before each member turn: `unreadFor` selects `read = 0` rows for that member — `src/run.ts:193`, `src/db.ts:360`.
 3. `renderInbox` puts them in the prompt — `src/prompt.ts:59`.
 4. After the member's turn: `markRead` flips exactly the batch selected in step 2 — `src/run.ts:462`, `src/db.ts:368`.
