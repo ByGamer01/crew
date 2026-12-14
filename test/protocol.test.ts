@@ -79,11 +79,12 @@ test('only the last block counts, and a fenced sample inside it does not cut it 
 });
 
 test('a task can wait for another, with or without an owner', () => {
-  const directives = parseDirectives(`${F}crew\ntask add after #3: test it\ntask add for codex after 3: document it\ntask add unowned after #4: release\ntask add: fix it after #3: not a dependency\n${F}`);
+  const directives = parseDirectives(`${F}crew\ntask add after #3: test it\ntask add for codex after 3: document it\ntask add unowned after #4: release\ntask add after #4 for agy: test it too\ntask add: fix it after #3: not a dependency\n${F}`);
   assert.deepEqual(directives, [
     { kind: 'task-add', title: 'test it', unowned: false, for: null, after: 3 },
     { kind: 'task-add', title: 'document it', unowned: false, for: 'codex', after: 3 },
     { kind: 'task-add', title: 'release', unowned: true, for: null, after: 4 },
+    { kind: 'task-add', title: 'test it too', unowned: false, for: 'agy', after: 4 },
     { kind: 'task-add', title: 'fix it after #3: not a dependency', unowned: false, for: null },
   ]);
 });

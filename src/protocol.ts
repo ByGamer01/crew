@@ -88,10 +88,11 @@ function parseBlock(body: string): Directive[] {
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.trimEnd();
     let trimmed = line.trim();
-    // `task add [for x | unowned] after #3: …` waits for #3; the rest parses as a plain add.
-    const waits = /^(task\s+add\b[^:]*?)\s+after\s+#?(\d+)\s*:/i.exec(trimmed);
+    // `after #3` anywhere before the colon (`task add for x after #3:`, `task add after #3 for x:`)
+    // makes the task wait for #3; without it the line parses as a plain add.
+    const waits = /^(task\s+add\b[^:]*?)\s+after\s+#?(\d+)\b([^:]*):/i.exec(trimmed);
     const after = waits ? Number(waits[2]) : undefined;
-    if (waits) trimmed = `${waits[1]}:${trimmed.slice(waits[0].length)}`;
+    if (waits) trimmed = `${waits[1]}${waits[3]}:${trimmed.slice(waits[0].length)}`;
 
     if (!trimmed) {
       if (current?.kind === 'msg') current.body += '\n';
