@@ -53,3 +53,27 @@ test('ignores empty messages and survives a reply with no protocol', () => {
   assert.deepEqual(parseDirectives('I just talked, no block here.'), []);
   assert.deepEqual(parseDirectives(`${F}crew\nmsg ana:\n${F}`), []);
 });
+
+test('lines agents write in slightly different forms still count', () => {
+  const directives = parseDirectives(`${F}crew\ntask done 3\ntask claim 4: mine now\ntask add open the modal\ntask add unowned: write docs\n${F}`);
+  assert.deepEqual(directives, [
+    { kind: 'task-done', id: 3, result: '' },
+    { kind: 'task-claim', id: 4 },
+    { kind: 'task-add', title: 'open the modal', unowned: false, for: null },
+    { kind: 'task-add', title: 'write docs', unowned: true, for: null },
+  ]);
+});
+
+test('only the last block counts, and a fenced sample inside it does not cut it short', () => {
+  const reply = [
+    'For example you could write:',
+    `${F}crew`, 'task add: an example task', `${F}`,
+    'Here is my real block:',
+    `${F}crew`, 'msg ana: run this', `${F}sh`, 'npm test', `${F}`, 'and tell me', 'done: asked ana', `${F}`,
+  ].join('\r\n');
+  const directives = parseDirectives(reply);
+  assert.equal(directives.length, 2);
+  assert.equal(directives[0].kind, 'msg');
+  assert.match((directives[0] as { body: string }).body, /npm test[\s\S]*and tell me/);
+  assert.deepEqual(directives[1], { kind: 'done', summary: 'asked ana' });
+});

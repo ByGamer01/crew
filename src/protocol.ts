@@ -30,27 +30,55 @@ export type Directive =
   /** A question for a teammate, answered in the same round before the asker goes on. */
   | { kind: 'ask'; to: string; question: string };
 
-const FENCE = /```crew[ \t]*\r?\n([\s\S]*?)```/gi;
 
 const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
 // `task add: x` is yours; `task add unowned: x` leaves it on the board for
 // whoever wants it.
-const ADD = /^task\s+add\s*(?:\(?(unowned|open)\)?)?\s*:?\s+(.+)$/i;
+// `unowned` only counts before a colon: `task add open the modal` is a task called that.
+const ADD = /^task\s+add\s*(?:\(?(unowned|open)\)?\s*:|:)?\s*(.+)$/i;
 // `task add for gemini: x` hands the task to that teammate.
 const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
-const CLAIM = /^task\s+claim\s+#?(\d+)\s*$/i;
-const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\s*:\s*(.*)$/i;
+// A note after a colon is fine; loose words after the id are not a claim.
+const CLAIM = /^task\s+claim\s+#?(\d+)\s*(?::.*)?$/i;
+const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\b\s*:?\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
 const ASK = /^ask\s+([a-z0-9_-]+)\s*:\s*(.+)$/i;
 
-/** Pull the protocol blocks out of an agent reply and parse them in order. */
+/**
+ * Parse the reply's crew block. The prompt asks for exactly one, at the end, so
+ * only the last counts: an earlier one is an example in the prose, not an order.
+ */
 export function parseDirectives(output: string): Directive[] {
-  const directives: Directive[] = [];
-  for (const match of output.matchAll(FENCE)) {
-    const body = match[1] ?? '';
-    directives.push(...parseBlock(body));
+  const last = crewBlocks(output).at(-1);
+  return last === undefined ? [] : parseBlock(last);
+}
+
+/**
+ * The bodies of the reply's ```crew blocks. A fenced sample inside one (```sh
+ * … ```) is part of it: only a bare fence at depth zero closes the block, or
+ * one stuck to the end of the last line.
+ */
+function crewBlocks(output: string): string[] {
+  const blocks: string[] = [];
+  let body: string[] | null = null;
+  let depth = 0;
+  for (const line of output.split(/\r?\n/)) {
+    const t = line.trim();
+    if (body === null) {
+      if (/```crew$/i.test(t)) body = [];
+      continue;
+    }
+    if (/^```\S/.test(t)) depth++;
+    else if (t === '```' && depth > 0) depth--;
+    else if (t.endsWith('```') && depth === 0) {
+      body.push(t.slice(0, -3));
+      blocks.push(body.join('\n'));
+      body = null;
+      continue;
+    }
+    body.push(line);
   }
-  return directives;
+  return blocks;
 }
 
 function parseBlock(body: string): Directive[] {
