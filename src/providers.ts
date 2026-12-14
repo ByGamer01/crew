@@ -137,7 +137,8 @@ export const PROVIDERS: Provider[] = [
       args: [
         'exec',
         '--skip-git-repo-check',
-        ...(permission === 'full' ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+        // `codex exec` is read-only by default: edits needs the workspace sandbox.
+        ...(permission === 'full' ? ['--dangerously-bypass-approvals-and-sandbox'] : permission === 'edits' ? ['--sandbox', 'workspace-write'] : []),
         ...(model ? ['--model', model] : []),
         prompt,
       ],
@@ -360,7 +361,8 @@ export const PROVIDERS: Provider[] = [
     // Escape hatch: `command` is a shell line where {prompt} is replaced by the
     // agent prompt. Keep it last so the built-ins stay the easy path.
     build: (prompt, { command }) => ({
-      cmd: (command ?? 'echo "set command in crew.json"').replace(/\{prompt\}/g, quote(prompt)),
+      // A function, not a string: a string replacement reads $$, $& and $' in the prompt as patterns.
+      cmd: (command ?? 'echo "set command in crew.json"').replace(/\{prompt\}/g, () => quote(prompt)),
       args: [],
       shell: true,
     }),
@@ -378,7 +380,9 @@ const nonEmpty = (value: unknown) => (typeof value === 'string' && value ? value
 function lastJsonObject(stdout: string): Record<string, unknown> | null {
   const text = stdout.trim();
   if (!text) return null;
-  const candidates = [text, ...text.split('\n').reverse()];
+  // Whole output, pretty-printed JSON after a log line, then single lines from the end.
+  const block = text.indexOf('\n{');
+  const candidates = [text, ...(block === -1 ? [] : [text.slice(block + 1)]), ...text.split('\n').reverse()];
   for (const candidate of candidates) {
     const line = candidate.trim();
     if (!line.startsWith('{') || !line.endsWith('}')) continue;
@@ -420,8 +424,11 @@ export function parseOutput(providerId: string, stdout: string): ParsedOutput {
   if (!json) return plain;
   const cost = isNumber(json.total_cost_usd) ? json.total_cost_usd : null;
 
-  if ((providerId === 'claude' || providerId === 'openrouter') && typeof json.result === 'string') {
-    return { text: json.result, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost) };
+  // An error result (max turns, a failed run) has no `result` but was still billed and has a session.
+  if ((providerId === 'claude' || providerId === 'openrouter') && (typeof json.result === 'string' || json.type === 'result')) {
+    const text = typeof json.result === 'string' ? json.result : '';
+    const error = json.is_error === true ? `ended with ${String(json.subtype ?? 'an error')}${text ? `: ${text.slice(0, 200)}` : ''}` : undefined;
+    return { text, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost), error };
   }
   if (providerId === 'agy' && typeof json.response === 'string') {
     // Headless agy cannot ask for a permission, so a blocked tool ends the turn with nothing said.
@@ -551,7 +558,7 @@ function fromSpec(spec: UserProviderSpec): Provider {
     logout: shellLine(spec.logout),
     build: (prompt) =>
       spec.run.includes('{prompt}')
-        ? { cmd: spec.run.replace(/\{prompt\}/g, quote(prompt)), args: [], shell: true }
+        ? { cmd: spec.run.replace(/\{prompt\}/g, () => quote(prompt)), args: [], shell: true }
         : { cmd: spec.run, args: [], shell: true, stdin: prompt },
   };
 }
