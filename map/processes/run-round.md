@@ -15,23 +15,23 @@ Input is a repo, a goal and a [crew.json](../objects/config/crew-json.md), plus 
 
 ## Why this shape
 
-The program is only the scrum master: it never decides what the work is, and it stops on the *board*, not on the mail — two peers politely answering each other forever would otherwise never stop. The exceptions are a lead with results to review and the first round after your follow-up (`src/run.ts:541`). A member that ignores the protocol is muted for the rest of the run (`src/run.ts:329`).
+The program is only the scrum master: it never decides what the work is, and it stops on the *board*, not on the mail — two peers politely answering each other forever would otherwise never stop. The exceptions are a lead with results to review and the first round after your follow-up (`src/run.ts:544`). A member that ignores the protocol is muted for the rest of the run (`src/run.ts:329`).
 
 ## Steps
 
 1. Resolve limits, the flow and the lead (`resolveFlow`, `src/config.ts:67`); a resumed run keeps its own flow, goal and stored sessions — `src/run.ts:76`, `src/run.ts:104`.
 2. Turns already taken set the numbering offset, so a follow-up continues after them — `src/run.ts:143`.
-3. Start — `src/run.ts:519`:
+3. Start — `src/run.ts:522`:
    - resume: your message goes to the member you named, else the lead in a lead run, else everyone;
-   - relay: each member takes one turn in order, reading what the one before handed over (`src/run.ts:543`);
-   - otherwise round 0: the lead alone, or everyone, reads the repo and writes the board; an empty board falls back to the goal as one task (`src/run.ts:549`).
-4. Rounds: stop when no open tasks, unless a lead has results to review or you just wrote in; wake members with unread mail or their own open work, plus whoever may take unclaimed work (in a lead run, only the lead) — `src/run.ts:559`, `src/run.ts:577`. A turn marks its mail read only if the call succeeded — `src/run.ts:522`.
-5. An `ask` puts the question to that teammate at once, in its own conversation, and resumes the asker in the same round with the answer; once per turn — `src/run.ts:436`.
-6. With a `check` command in crew.json, crew runs it after a round that closed tasks; a failure reopens them for their closer with the output — `src/run.ts:538`.
-7. Closing a task someone else wrote sends its author `closed #id: result` — how a lead hears back — `src/run.ts:371`.
-8. Write `report.md` and `run.json`; finish `failed` only if no call got through — `src/run.ts:607`.
+   - relay: each member takes one turn in order, reading what the one before handed over (`src/run.ts:546`);
+   - otherwise round 0: the lead alone, or everyone, reads the repo and writes the board; an empty board falls back to the goal as one task (`src/run.ts:552`).
+4. Rounds: stop when no open tasks, unless a lead has results to review or you just wrote in; wake members with unread mail or their own open work, plus whoever may take unclaimed work (in a lead run, only the lead) — `src/run.ts:562`, `src/run.ts:580`. A turn marks its mail read only if the call succeeded — `src/run.ts:525`.
+5. An `ask` puts the question to that teammate at once, in its own conversation, and resumes the asker in the same round with the answer; once per turn — `src/run.ts:439`.
+6. With a `check` command in crew.json, crew runs it after a round that closed tasks; a failure reopens them for their closer with the output — `src/run.ts:541`.
+7. Closing a task someone else wrote sends its author `closed #id: result` — how a lead hears back — `src/run.ts:374`.
+8. Write `report.md` and `run.json`; finish `failed` only if no call got through — `src/run.ts:610`.
 
-Citations: `src/run.ts:54`, `src/run.ts:519`, `src/run.ts:559`
+Citations: `src/run.ts:54`, `src/run.ts:522`, `src/run.ts:562`
 
 ## If you change this
 

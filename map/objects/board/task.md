@@ -19,7 +19,7 @@ Ownership is the whole point of the board: what a member writes with `task add:`
 - Columns: `id` (autoincrement, the id agents quote), `run_id`, `title`, `assignee` (null = unowned, free for anyone), `status` (`open`|`done`), `result` (what the closer says it changed), `created_at` — `src/db.ts:100`.
 - Claim: succeeds if the task is open and unassigned; re-claiming your own is a no-op that succeeds; `update … where assignee is null` makes concurrent first claims lose cleanly — `src/db.ts:327`.
 - Close: only the assignee (or anyone, if unowned) closes an open task; one `update` guarded by `status = 'open' and (assignee is null or assignee = ?)` — `src/db.ts:334`.
-- Created only via the `task-add` directive applied in the run loop (`src/run.ts:329`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:553`).
+- Created only via the `task-add` directive applied in the run loop (`src/run.ts:329`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:556`).
 
 Citations: `src/db.ts:100`, `src/db.ts:281`, `src/db.ts:327`, `src/db.ts:334`
 

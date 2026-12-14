@@ -42,7 +42,7 @@ One crate, one file per job:
 - A poller fetches `/api/state` about once a second, or right after a POST, and holds the view weakly so closing the window ends it — `poll_loop`, `desktop/src/main.rs:162`.
 - The server is its own process-group leader (`process_group(0)`, `desktop/src/server.rs:92`); dropping it signals the whole group, SIGTERM then SIGKILL, so the agents die with the window — `impl Drop for Server`, `desktop/src/server.rs:46`. The server also exits when its stdin pipe closes, which covers a killed window.
 - `--smoke`: spawn the server, check one `/api/state` round-trip, print `SMOKE_OK`/`SMOKE_FAIL`, exit without a window — `desktop/src/main.rs:22`.
-- Started via `crew ui <folder>` (or `crew desktop`), which looks for `desktop/target/release/crew-desktop`, then the debug build — `cmdDesktop`, `src/cli.ts:352`.
+- Started via `crew ui <folder>` (or `crew desktop`), which looks for `desktop/target/release/crew-desktop`, then the debug build — `cmdDesktop`, `src/cli.ts:384`.
 
 Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:163`, `desktop/src/main.rs:133`
 

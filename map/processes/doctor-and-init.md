@@ -15,14 +15,14 @@ Input is `PATH` and the provider registry. `init` keeps the first three installe
 
 ## Why this shape
 
-Setup should cost one command and tell the truth: the team cannot run a CLI that is missing, so `init` only drafts what works here, `doctor` shows versions (a stale CLI is a real failure mode), and `crew up` re-checks before spending quota and refuses to start with unrunnable members (`src/cli.ts:242`).
+Setup should cost one command and tell the truth: the team cannot run a CLI that is missing, so `init` only drafts what works here, `doctor` shows versions (a stale CLI is a real failure mode), and `crew up` re-checks before spending quota and refuses to start with unrunnable members (`src/cli.ts:274`).
 
 ## Steps
 
 1. `init --force` overwrite guard; fail if a `crew.json` already exists — `src/cli.ts:95`.
 2. Keep installed built-ins (`PROVIDERS` minus `custom`, filtered by `which`), first three; fail if none — `src/cli.ts:101`.
-3. Write `{ members, limits: { maxTurns: 4, timeoutSeconds: 900 } }` — `src/cli.ts:113`.
-4. `doctor`: Agents section via `describe` per provider — `src/cli.ts:128`; Config section re-loads `crew.json` and re-checks each member — `src/cli.ts:135`.
+3. Write `{ members, limits: { maxTurns: 4, timeoutSeconds: 900 } }` — `src/cli.ts:138`.
+4. `doctor`: Agents section via `describe` per provider — `src/cli.ts:160`; Config section re-loads `crew.json` and re-checks each member — `src/cli.ts:167`.
 
 Citations: `src/cli.ts:95`, `src/cli.ts:101`, `src/auth.ts:112`
 

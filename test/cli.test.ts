@@ -58,3 +58,16 @@ test('crew status marks a task that waits for another', () => {
   store.close();
   assert.match(crew(dir, 'status'), new RegExp(`test the guard \\(waits for #${first}\\)`));
 });
+
+test('crew init leaves out a CLI that is signed out, and Ollama without a model', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-init-'));
+  const bin = mkdtempSync(join(tmpdir(), 'crew-bin-'));
+  const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub('claude', `case "$1" in auth) echo '{"loggedIn": false}';; *) echo 1.0;; esac`);
+  stub('codex', `case "$2" in status) echo 'Logged in with ChatGPT';; *) echo 1.0;; esac`);
+  stub('ollama', `case "$1" in list) echo 'NAME    ID    SIZE    MODIFIED';; *) echo 1.0;; esac`);
+  const out = execFileSync(process.execPath, [CLI, 'init'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } });
+  const members = JSON.parse(readFileSync(join(dir, 'crew.json'), 'utf8')).members.map((m: { name: string }) => m.name);
+  assert.deepEqual(members, ['codex']);
+  assert.match(out, /left out: .*claude \(not signed in.*ollama \(no model yet/);
+});

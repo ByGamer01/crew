@@ -103,7 +103,32 @@ async function cmdInit(force: boolean) {
     fail('no agent CLI found on PATH. Install one of: ' + allProviders().map((p) => p.bin).filter(Boolean).join(', '));
     process.exit(1);
   }
-  const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
+  // A seat that cannot answer costs every round a failed call: leave out what says it is signed out,
+  // and Ollama without a model, since `ollama run` would download one mid-run.
+  const auth = new Map((await authStatuses()).map((a) => [a.id, a]));
+  const left: string[] = [];
+  const members: Config['members'] = [];
+  for (const id of available) {
+    if (members.length === 3) break;
+    if (auth.get(id)?.signedIn === false) {
+      left.push(`${id} (not signed in: crew login ${id})`);
+      continue;
+    }
+    if (id === 'ollama') {
+      const model = ollamaModels()[0];
+      if (!model) {
+        left.push('ollama (no model yet: ollama pull <model>)');
+        continue;
+      }
+      members.push({ name: id, provider: id, model });
+      continue;
+    }
+    members.push({ name: id, provider: id });
+  }
+  if (!members.length) {
+    fail(`no agent CLI here can answer yet: ${left.join(', ')}`);
+    process.exit(1);
+  }
   const check = guessCheck(repo);
   const config: Config = {
     members,
@@ -114,7 +139,14 @@ async function cmdInit(force: boolean) {
 
   ensureCrewIgnored(repo);
   ok(`crew.json written with ${members.map((m) => m.name).join(', ')}${check ? `; crew runs \`${check}\` after closed tasks` : ''}`);
+  if (left.length) line(dim(`left out: ${left.join(', ')}`));
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
+}
+
+/** The models Ollama already has, by name. */
+function ollamaModels(): string[] {
+  const out = spawnSync('ollama', ['list'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '';
+  return out.split('\n').slice(1).map((l) => l.trim().split(/\s+/)[0]).filter(Boolean);
 }
 
 /** Who each CLI says it is; the account is the CLI's, never a copy crew keeps. */

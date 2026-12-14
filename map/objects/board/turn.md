@@ -30,7 +30,7 @@ Citations: `src/db.ts:143`, `src/run.ts:238`, `src/run.ts:54`
 
 ## If you change this
 
-- **Hits:** `crew log` (reads the files by name pattern — `src/cli.ts:544`), the run loop's `takeTurn`, the report's failure list, `test/run.test.ts` (asserts turn files exist).
+- **Hits:** `crew log` (reads the files by name pattern — `src/cli.ts:576`), the run loop's `takeTurn`, the report's failure list, `test/run.test.ts` (asserts turn files exist).
 - **Does not hit:** the db schema of tasks/messages, providers, the web UI's board view (it shows turn counts from `members.turns` instead).
 
 ## Surfaces

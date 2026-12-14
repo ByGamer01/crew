@@ -8,7 +8,7 @@ entity: src/server.ts
 
 # UI server
 
-The local JSON API behind the native window: a `node:http` server over the target repo's `.crew/crew.db` and `crew.json`. No page, no browser: only the [desktop shell](desktop-shell.md) talks to it. Started by the internal `crew serve` (`src/cli.ts:617`); the tests drive it with `createUiServer` (`src/server.ts:180`).
+The local JSON API behind the native window: a `node:http` server over the target repo's `.crew/crew.db` and `crew.json`. No page, no browser: only the [desktop shell](desktop-shell.md) talks to it. Started by the internal `crew serve` (`src/cli.ts:649`); the tests drive it with `createUiServer` (`src/server.ts:180`).
 
 ## Why this shape
 
