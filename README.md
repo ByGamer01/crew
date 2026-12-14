@@ -139,7 +139,7 @@ claude      round 0…   → agy: fix add() and make divide() throw on zero
 agy         round 1…   closed #1
 check       `node --test` passed after #1
 claude      round 2…   reviewed: both fixes correct, goal met
-spend:  $0.70 over 3 Claude calls
+spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
 ```
 
 **A pipeline.** `crew up "..." --relay agy,claude`: Antigravity builds, then Claude reviews and documents, each reading what the one before handed over.
