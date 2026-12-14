@@ -2,7 +2,7 @@
 
 **Your coding agents, in one group chat: as equals, under a lead, or as a relay.**
 
-![A run: three agents split the work, message each other, and one asks you a question](docs/chat.png)
+![A run: claude fixes the bug and hands agy the tests and the README, then crew runs the check](docs/chat.png)
 
 crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, OpenCode, Hermes, OpenClaw, Copilot, Qwen, Kimi, Ollama and more) in one chat on one repository. You write the goal and choose how they organise: as equals who split the work themselves, under one of them who hands it out and reviews it (Claude giving tasks to Gemini and Codex), or as a relay where each one hands over to the next. They read the code, work on a shared board, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`, and pick a finished chat up again where it stopped.
 
