@@ -281,6 +281,7 @@ Use the same provider twice with different roles for two seats on one subscripti
 - With worktrees on, peers do not see each other's edits while they work.
 - The budget prices a call with that member's last one, so a call that suddenly costs more can cross it by the difference.
 - A task waits for one other task at most.
+- Task ids run across every chat in the repository, so a new chat's first task is not #1.
 
 ## Development
 
