@@ -6,42 +6,94 @@
  *
  *   ```crew
  *   task add cover the 402 path with a test
+ *   task add for gemini: document the retry guard
  *   task claim 3
  *   task done 3: added the guard and one test in test/pay.test.ts
  *   msg bruno #3: the guard lives in src/pay.ts, reuse it
  *   msg claude: I left the docs alone, they need a different voice
+ *   ask gemini: does the README already describe the retry rule?
  *   done: took the retry guard, left the docs to someone else
  *   ```
  *
- * Nobody is special: every member can add, claim and close tasks and write to
- * anybody else. Everything outside the block is prose for the transcript.
+ * Every member can add, claim and close tasks, hand a task to a teammate and
+ * write to anybody else; the run's flow (peers, lead, relay) only changes what
+ * the prompt asks of each one. Everything outside the block is prose for the
+ * transcript.
  */
 
 export type Directive =
   | { kind: 'msg'; to: string; taskId: number | null; body: string }
-  | { kind: 'task-add'; title: string; unowned: boolean }
+  | { kind: 'task-add'; title: string; unowned: boolean; for: string | null; after?: number }
   | { kind: 'task-claim'; id: number }
-  | { kind: 'task-done'; id: number; result: string }
-  | { kind: 'done'; summary: string };
+  /** id null: the task this member added just above, in the same block. */
+  | { kind: 'task-done'; id: number | null; result: string }
+  | { kind: 'task-drop'; id: number; reason: string }
+  | { kind: 'done'; summary: string }
+  /** A question for a teammate, answered in the same round before the asker goes on. */
+  | { kind: 'ask'; to: string; question: string };
 
-const FENCE = /```crew[ \t]*\r?\n([\s\S]*?)```/gi;
 
 const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
 // `task add: x` is yours; `task add unowned: x` leaves it on the board for
 // whoever wants it.
-const ADD = /^task\s+add\s*(?:\(?(unowned|open)\)?)?\s*:?\s+(.+)$/i;
-const CLAIM = /^task\s+claim\s+#?(\d+)\s*$/i;
-const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\s*:\s*(.*)$/i;
+// `unowned` only counts before a colon: `task add open the modal` is a task called that.
+const ADD = /^task\s+add\b\s*(?:\(?(unowned|open)\)?\s*:|:)?\s*([^:\s].*)$/i;
+// `task add for gemini: x` hands the task to that teammate.
+const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
+// A note after a colon is fine; loose words after the id are not a claim.
+const CLAIM = /^task\s+claim\s+#?(\d+)\s*(?::.*)?$/i;
+const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\b\s*:?\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
+// Peers add tasks at once, so a guessed id can be a teammate's: no id closes the task added just above.
+const DONE_ADDED = /^task\s+done\s*:\s*(.*)$/i;
+const DROP = /^task\s+drop\s+#?(\d+)\s*(?::\s*(.*))?$/i;
+const ASK = /^ask\s+([a-z0-9_-]+)\s*:\s*(.+)$/i;
 
-/** Pull the protocol blocks out of an agent reply and parse them in order. */
+/**
+ * Parse the reply's crew block. The prompt asks for exactly one, at the end, so
+ * only the last counts: an earlier one is an example in the prose, not an order.
+ */
 export function parseDirectives(output: string): Directive[] {
-  const directives: Directive[] = [];
-  for (const match of output.matchAll(FENCE)) {
-    const body = match[1] ?? '';
-    directives.push(...parseBlock(body));
+  const last = crewBlocks(output).at(-1);
+  return last === undefined ? [] : parseBlock(last);
+}
+
+/**
+ * The bodies of the reply's ```crew blocks. A fenced sample inside one (```sh
+ * … ```) is part of it: only a bare fence at depth zero closes the block, or
+ * one stuck to the end of the last line.
+ */
+function crewBlocks(output: string): string[] {
+  const blocks: string[] = [];
+  let body: string[] | null = null;
+  let depth = 0;
+  // The last bare fence of a block still open at the end: a sample left unclosed must not cost the block.
+  let lastBare = -1;
+  for (const line of output.split(/\r?\n/)) {
+    const t = line.trim();
+    if (body === null) {
+      if (/```crew$/i.test(t)) {
+        body = [];
+        depth = 0;
+        lastBare = -1;
+      }
+      continue;
+    }
+    if (t === '```') lastBare = body.length;
+    // ```npm test``` on one line opens nothing.
+    if (/^```\S/.test(t) && !(t.length > 3 && t.endsWith('```'))) depth++;
+    else if (t === '```' && depth > 0) depth--;
+    // A bare fence, or one stuck to the end of a text line; not ```npm test``` on its own line.
+    else if (t.endsWith('```') && (t === '```' || !t.startsWith('```')) && depth === 0) {
+      body.push(t.slice(0, -3));
+      blocks.push(body.join('\n'));
+      body = null;
+      continue;
+    }
+    body.push(line);
   }
-  return directives;
+  if (body !== null && lastBare !== -1) blocks.push(body.slice(0, lastBare).join('\n'));
+  return blocks;
 }
 
 function parseBlock(body: string): Directive[] {
@@ -50,7 +102,12 @@ function parseBlock(body: string): Directive[] {
 
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.trimEnd();
-    const trimmed = line.trim();
+    let trimmed = line.trim();
+    // `after #3` anywhere before the colon (`task add for x after #3:`, `task add after #3 for x:`)
+    // makes the task wait for #3; without it the line parses as a plain add.
+    const waits = /^(task\s+add\b[^:]*?)\s+after\s+#?(\d+)\b([^:]*):/i.exec(trimmed);
+    const after = waits ? Number(waits[2]) : undefined;
+    if (waits) trimmed = `${waits[1]}${waits[3]}:${trimmed.slice(waits[0].length)}`;
 
     if (!trimmed) {
       if (current?.kind === 'msg') current.body += '\n';
@@ -64,6 +121,13 @@ function parseBlock(body: string): Directive[] {
       continue;
     }
 
+    const ask = ASK.exec(trimmed);
+    if (ask) {
+      current = { kind: 'ask', to: ask[1].toLowerCase(), question: ask[2].trim() };
+      out.push(current);
+      continue;
+    }
+
     const claim = CLAIM.exec(trimmed);
     if (claim) {
       current = { kind: 'task-claim', id: Number(claim[1]) };
@@ -71,9 +135,16 @@ function parseBlock(body: string): Directive[] {
       continue;
     }
 
+    const addFor = ADD_FOR.exec(trimmed);
+    if (addFor) {
+      current = { kind: 'task-add', title: addFor[2].trim(), unowned: false, for: addFor[1].toLowerCase(), ...(after ? { after } : {}) };
+      out.push(current);
+      continue;
+    }
+
     const add = ADD.exec(trimmed);
     if (add) {
-      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]) };
+      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]), for: null, ...(after ? { after } : {}) };
       out.push(current);
       continue;
     }
@@ -81,6 +152,20 @@ function parseBlock(body: string): Directive[] {
     const doneTask = DONE_TASK.exec(trimmed);
     if (doneTask) {
       current = { kind: 'task-done', id: Number(doneTask[1] ?? doneTask[2]), result: doneTask[3].trim() };
+      out.push(current);
+      continue;
+    }
+
+    const doneAdded = DONE_ADDED.exec(trimmed);
+    if (doneAdded) {
+      current = { kind: 'task-done', id: null, result: doneAdded[1].trim() };
+      out.push(current);
+      continue;
+    }
+
+    const drop = DROP.exec(trimmed);
+    if (drop) {
+      current = { kind: 'task-drop', id: Number(drop[1]), reason: (drop[2] ?? '').trim() };
       out.push(current);
       continue;
     }
@@ -97,6 +182,7 @@ function parseBlock(body: string): Directive[] {
     // the title, which is what happens when an agent adds prose in the block.
     if (current) {
       if (current.kind === 'msg') current.body += (current.body ? '\n' : '') + trimmed;
+      else if (current.kind === 'ask') current.question += ' ' + trimmed;
       else if (current.kind === 'done') current.summary += ' ' + trimmed;
       else if (current.kind === 'task-done') current.result += ' ' + trimmed;
     }
@@ -109,11 +195,15 @@ function parseBlock(body: string): Directive[] {
       case 'task-add':
         return d.title.length > 0;
       case 'task-done':
+        return d.id === null || Number.isFinite(d.id);
+      case 'task-drop':
         return Number.isFinite(d.id);
       case 'task-claim':
         return Number.isFinite(d.id);
       case 'done':
         return d.summary.trim().length > 0;
+      case 'ask':
+        return d.question.length > 0;
     }
   });
 }

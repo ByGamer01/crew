@@ -1,9 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { Store, type RunMode } from './db.ts';
-import { addMember, loadConfig, type Config } from './config.ts';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Store, type Flow, type RunMode } from './db.ts';
+import { addMember, loadConfig, resolveFlow, runConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
@@ -39,13 +40,30 @@ function json(res: ServerResponse, status: number, payload: unknown) {
   res.end(body);
 }
 
-/** The working-tree diff the window shows; null outside a git repo. */
-function repoDiff(repo: string) {
-  const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] as const, maxBuffer: 16_000_000 };
+type Diff = { stat: string; untracked: string; patch: string; truncated: boolean } | null;
+const git = promisify(execFile);
+
+/**
+ * The working-tree diff the window shows; null outside a git repo. Async and
+ * shared between polls: on a large repo the three commands take a second, and
+ * the window asks every second on the thread that also runs the chat.
+ */
+let diffCache: { repo: string; at: number; value: Promise<Diff> } | null = null;
+function repoDiff(repo: string): Promise<Diff> {
+  if (diffCache?.repo === repo && Date.now() - diffCache.at < 2000) return diffCache.value;
+  diffCache = { repo, at: Date.now(), value: readDiff(repo) };
+  return diffCache.value;
+}
+
+async function readDiff(repo: string): Promise<Diff> {
+  const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 8000, maxBuffer: 16_000_000 };
   try {
-    const stat = execFileSync('git', ['diff', 'HEAD', '--stat'], opts).trim();
-    const patch = execFileSync('git', ['diff', 'HEAD'], opts);
-    const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], opts)
+    const [stat, patch, others] = await Promise.all([
+      git('git', ['diff', 'HEAD', '--stat'], opts).then((r) => r.stdout.trim()),
+      git('git', ['diff', 'HEAD'], opts).then((r) => r.stdout),
+      git('git', ['ls-files', '--others', '--exclude-standard'], opts).then((r) => r.stdout),
+    ]);
+    const untracked = others
       .split('\n')
       .filter((line) => line && !line.startsWith('.crew/'))
       .join('\n')
@@ -96,7 +114,7 @@ function loginState(login: Login | undefined) {
   };
 }
 
-function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined) {
+function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined, diff: Diff) {
   let config: Config | null = null;
   try {
     config = loadConfig(repo);
@@ -131,8 +149,13 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         goal: run.goal,
         status: run.status,
         mode: run.mode,
+        flow: run.flow,
+        lead: run.lead,
+        check_passed: run.check_passed,
         started_at: run.started_at,
         ended_at: run.ended_at,
+        // The window shows the time in the user's zone; the server runs on their machine.
+        ended_local: run.ended_at ? new Date(run.ended_at).toTimeString().slice(0, 5) : null,
         members: store.listMembers(run.id),
         tasks: store.listTasks(run.id),
         messages: store.messages(run.id, -1),
@@ -140,7 +163,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
         spend: store.spend(run.id),
       },
-      diff: repoDiff(repo),
+      diff,
     };
   } finally {
     store.close();
@@ -161,9 +184,28 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   const logins = new Map<string, Login>();
   let lastLogin: Login | undefined;
 
+  /** One run at a time: a new one, or a finished thread taken up again. */
+  const start = (goal: string, run: ReturnType<typeof runTeam>) => {
+    active = { goal, startedAt: new Date().toISOString() };
+    lastError = null;
+    step('app', dim(`run started: ${goal}`));
+    run
+      .then((result) => ok(`run ${result.runId} finished`))
+      .catch((error: unknown) => {
+        lastError = error instanceof Error ? error.message : String(error);
+        warn(`run failed: ${lastError}`);
+      })
+      .finally(() => {
+        active = null;
+      });
+  };
+
   const server = createServer(async (req, res) => {
-    // Only the window may call: a web page sends an Origin, and DNS rebinding a foreign Host.
-    if (req.headers.origin || !/^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? '')) {
+    // Only the window may call. A web page's fetch sends an Origin; an <img> or a
+    // link sends none, but every current browser marks it with Sec-Fetch-Site;
+    // DNS rebinding shows up as a foreign Host. The window sends none of these.
+    const site = req.headers['sec-fetch-site'];
+    if (req.headers.origin || (site && site !== 'none') || !/^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? '')) {
       json(res, 403, { error: 'forbidden' });
       return;
     }
@@ -171,12 +213,13 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
 
     try {
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        json(res, 200, { ...statePayload(repo, url.searchParams.get('run'), active, lastLogin), error: lastError });
+        const diff = await repoDiff(repo);
+        json(res, 200, { ...statePayload(repo, url.searchParams.get('run'), active, lastLogin, diff), error: lastError });
         return;
       }
 
       if (req.method === 'GET' && url.pathname === '/api/providers') {
-        json(res, 200, { providers: authStatuses(url.searchParams.get('refresh') === '1') });
+        json(res, 200, { providers: await authStatuses(url.searchParams.get('refresh') === '1') });
         return;
       }
 
@@ -188,7 +231,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         invalidateAuth();
-        json(res, 200, { providers: authStatuses(true) });
+        json(res, 200, { providers: await authStatuses(true) });
         return;
       }
 
@@ -196,7 +239,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         const payload = JSON.parse((await readBody(req)) || '{}') as { id?: string };
         removeUserProvider(payload.id ?? '');
         invalidateAuth();
-        json(res, 200, { providers: authStatuses(true) });
+        json(res, 200, { providers: await authStatuses(true) });
         return;
       }
 
@@ -306,7 +349,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `crew cannot sign ${provider} out here` });
           return;
         }
-        json(res, 200, { provider: signOut(provider) });
+        json(res, 200, { provider: await signOut(provider) });
         return;
       }
 
@@ -326,7 +369,8 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 404, { error: 'no run here' });
           return;
         }
-        const members = store.listMembers(run.id).map((m) => m.name);
+        const rows = store.listMembers(run.id);
+        const members = rows.map((m) => m.name);
         // "all" is the group chat: everyone reads it on their next turn.
         const targets = to === 'all' ? members : members.filter((name) => name === to);
         if (!targets.length) {
@@ -334,9 +378,33 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `"${to}" is not in that run` });
           return;
         }
-        for (const name of targets) store.say(run.id, name, body);
+        if (run.status === 'running') {
+          store.say(run.id, targets, body);
+          store.close();
+          json(res, 202, { queued: true, run: run.id, to });
+          return;
+        }
         store.close();
-        json(res, 202, { queued: true, run: run.id, to });
+        // A finished thread is taken up again: same board, same agent sessions.
+        if (active) {
+          json(res, 409, { error: 'a run is already going' });
+          return;
+        }
+        let config: Config;
+        try {
+          config = loadConfig(repo);
+        } catch (error) {
+          json(res, 400, { error: error instanceof Error ? error.message : 'no crew.json' });
+          return;
+        }
+        // The run's own order, which is a relay's order, not crew.json's.
+        config = runConfig(config, rows);
+        if (!config.members.length) {
+          json(res, 400, { error: 'nobody from that run is still in crew.json' });
+          return;
+        }
+        start(run.goal, runTeam({ repo, goal: run.goal, config, resume: { runId: run.id, message: body, to } }));
+        json(res, 202, { continued: true, run: run.id, to });
         return;
       }
 
@@ -378,6 +446,9 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           members?: string[];
           /** Per-member effort for this run, over crew.json's. */
           effort?: Record<string, string>;
+          /** How the crew organises itself; in a relay, `members` is the order. */
+          flow?: Flow;
+          lead?: string;
         };
         const goal = (body.goal ?? '').trim();
         if (!goal) {
@@ -397,7 +468,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         }
 
         if (body.members) {
-          const picked = config.members.filter((m) => body.members?.includes(m.name));
+          const picked = body.members.flatMap((name) => config.members.filter((m) => m.name === name));
           if (!picked.length) {
             json(res, 400, { error: 'pick at least one member of crew.json' });
             return;
@@ -405,21 +476,14 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           config = { ...config, members: picked };
         }
         config = { ...config, members: config.members.map((m) => ({ ...m, effort: body.effort?.[m.name] ?? m.effort })) };
+        try {
+          resolveFlow(config, body.flow, body.lead);
+        } catch (error) {
+          json(res, 400, { error: error instanceof Error ? error.message : 'bad flow' });
+          return;
+        }
 
-        active = { goal, startedAt: new Date().toISOString() };
-        lastError = null;
-        step('app', dim(`run started: ${goal}`));
-
-        runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined })
-          .then((result) => ok(`run ${result.runId} finished`))
-          .catch((error: unknown) => {
-            lastError = error instanceof Error ? error.message : String(error);
-            warn(`run failed: ${lastError}`);
-          })
-          .finally(() => {
-            active = null;
-          });
-
+        start(goal, runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined, flow: body.flow, lead: body.lead }));
         json(res, 202, { started: true });
         return;
       }

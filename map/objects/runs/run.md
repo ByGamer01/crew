@@ -12,16 +12,16 @@ One execution of `crew up "<goal>"`. Three faces, one noun: the `runs` table row
 
 ## Why this shape
 
-Everything a run produced stays in the target repo, inspectable without the program: `crew status/report/log` and the web UI read the same folder and db rows later. The program — never a member — writes the report, so nobody grades their own work (`src/report.ts:8`).
+Everything a run produced stays in the target repo, inspectable without the program: `crew status/report/log` and the web UI read the same folder and db rows later. The program — never a member — writes the report, so nobody grades their own work (`src/report.ts:9`).
 
 ## Shape
 
-- Row: `id` (timestamp `YYYY-MM-DD_HH-MM-SS`), `goal`, `status` (`running` → `done`|`failed`), `started_at`, `ended_at`, `report` — `src/db.ts:33`; `finishRun` at `src/db.ts:115`.
-- Folder: `report.md` (written by `buildReport` — `src/report.ts:22`), `run.json` (id, goal, rounds, members, tasks, messages, failures), `turns/*.md` — `src/run.ts:36`.
-- Status `failed` only when every member's call failed; partial failures finish `done` with a failures list — `src/run.ts:195`.
+- Row: `id` (timestamp `YYYY-MM-DD_HH-MM-SS`), `goal`, `status` (`running` → `done`|`failed`), `started_at`, `ended_at`, `report` — `src/db.ts:96`; `finishRun` at `src/db.ts:276`.
+- Folder: `report.md` (written by `buildReport` — `src/report.ts:24`), `run.json` (id, goal, rounds, members, tasks, messages, failures), `turns/*.md` — `src/run.ts:92`.
+- Status `failed` only when every member's call failed; partial failures finish `done` with a failures list — `src/run.ts:579`.
 - `crew up` again on the same goal is a new run; open tasks from a previous run do not carry over (each run's tasks are scoped by `run_id`).
 
-Citations: `src/db.ts:33`, `src/run.ts:29`, `src/report.ts:22`
+Citations: `src/db.ts:96`, `src/run.ts:54`, `src/report.ts:24`
 
 ## Connected to
 
@@ -31,7 +31,7 @@ Citations: `src/db.ts:33`, `src/run.ts:29`, `src/report.ts:22`
 
 ## If you change this
 
-- **Hits:** the CLI's status/report/log commands (they resolve run ids and paths — `src/cli.ts`), the web server's run list and report route (`src/server.ts:122`, `src/server.ts:127`), the report format, the README's example output.
+- **Hits:** the CLI's status/report/log commands (they resolve run ids and paths — `src/cli.ts`), the web server's run list and report route (`src/server.ts:215`, `src/server.ts:215`), the report format, the README's example output.
 - **Does not hit:** the protocol grammar, providers, the Electron shell (it only forwards a folder argument).
 
 ## Surfaces

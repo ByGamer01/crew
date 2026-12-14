@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -26,6 +25,10 @@ export type BuildContext = {
   session?: string;
   /** How hard the agent should think; lower is cheaper. */
   effort?: string;
+  /** Keep the user's own MCP servers; off by default, they are most of a call's input. */
+  mcp?: boolean;
+  /** false: leave out the user's own settings (hooks, permissions); only the project's apply. */
+  userSettings?: boolean;
 };
 
 export type Usage = {
@@ -41,6 +44,8 @@ export type ParsedOutput = {
   text: string;
   session: string | null;
   usage: Usage | null;
+  /** Why a call that exited cleanly still produced nothing, when the CLI says. */
+  error?: string;
 };
 
 export type Provider = {
@@ -79,7 +84,7 @@ export const PROVIDERS: Provider[] = [
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     // edits: the agent writes files without a prompt but cannot run commands,
     // so it verifies by reading. full: it can also run the tests.
-    build: (prompt, { model, permission, session, effort }) => ({
+    build: (prompt, { model, permission, session, effort, mcp, userSettings }) => ({
       cmd: 'claude',
       args: [
         // --resume replays the conversation instead of paying for a fresh
@@ -87,6 +92,10 @@ export const PROVIDERS: Provider[] = [
         ...(session ? ['--resume', session] : []),
         '-p',
         prompt,
+        // Every MCP server the user installed rides along on each call: measured
+        // at more than half the input of a short call, for tools a crew turn rarely needs.
+        ...(mcp ? [] : ['--strict-mcp-config']),
+        ...(userSettings === false ? ['--setting-sources', 'project,local'] : []),
         ...(permission === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
         ...(model ? ['--model', model] : []),
         ...(effort ? ['--effort', effort] : []),
@@ -130,7 +139,8 @@ export const PROVIDERS: Provider[] = [
       args: [
         'exec',
         '--skip-git-repo-check',
-        ...(permission === 'full' ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+        // `codex exec` is read-only by default: edits needs the workspace sandbox.
+        ...(permission === 'full' ? ['--dangerously-bypass-approvals-and-sandbox'] : permission === 'edits' ? ['--sandbox', 'workspace-write'] : []),
         ...(model ? ['--model', model] : []),
         prompt,
       ],
@@ -353,7 +363,8 @@ export const PROVIDERS: Provider[] = [
     // Escape hatch: `command` is a shell line where {prompt} is replaced by the
     // agent prompt. Keep it last so the built-ins stay the easy path.
     build: (prompt, { command }) => ({
-      cmd: (command ?? 'echo "set command in crew.json"').replace(/\{prompt\}/g, quote(prompt)),
+      // A function, not a string: a string replacement reads $$, $& and $' in the prompt as patterns.
+      cmd: (command ?? 'echo "set command in crew.json"').replace(/\{prompt\}/g, () => quote(prompt)),
       args: [],
       shell: true,
     }),
@@ -371,7 +382,9 @@ const nonEmpty = (value: unknown) => (typeof value === 'string' && value ? value
 function lastJsonObject(stdout: string): Record<string, unknown> | null {
   const text = stdout.trim();
   if (!text) return null;
-  const candidates = [text, ...text.split('\n').reverse()];
+  // Whole output, pretty-printed JSON after a log line, then single lines from the end.
+  const block = text.indexOf('\n{');
+  const candidates = [text, ...(block === -1 ? [] : [text.slice(block + 1)]), ...text.split('\n').reverse()];
   for (const candidate of candidates) {
     const line = candidate.trim();
     if (!line.startsWith('{') || !line.endsWith('}')) continue;
@@ -413,11 +426,19 @@ export function parseOutput(providerId: string, stdout: string): ParsedOutput {
   if (!json) return plain;
   const cost = isNumber(json.total_cost_usd) ? json.total_cost_usd : null;
 
-  if ((providerId === 'claude' || providerId === 'openrouter') && typeof json.result === 'string') {
-    return { text: json.result, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost) };
+  // An error result (max turns, a failed run) has no `result` but was still billed and has a session.
+  if ((providerId === 'claude' || providerId === 'openrouter') && (typeof json.result === 'string' || json.type === 'result')) {
+    const text = typeof json.result === 'string' ? json.result : '';
+    const error = json.is_error === true ? `ended with ${String(json.subtype ?? 'an error')}${text ? `: ${text.slice(0, 200)}` : ''}` : undefined;
+    return { text, session: nonEmpty(json.session_id), usage: usageFrom(json.usage, cost), error };
   }
   if (providerId === 'agy' && typeof json.response === 'string') {
-    return { text: json.response, session: nonEmpty(json.conversation_id), usage: usageFrom(json.usage, cost) };
+    // Headless agy cannot ask for a permission, so a blocked tool ends the turn with nothing said.
+    const denied = Array.isArray(json.denied_actions)
+      ? (json.denied_actions as { display_name?: unknown }[]).map((d) => String(d.display_name ?? 'a tool'))
+      : [];
+    const error = !json.response.trim() && denied.length ? `needed ${denied.join(', ')}, which this seat may not use (permission "edits")` : undefined;
+    return { text: json.response, session: nonEmpty(json.conversation_id), usage: usageFrom(json.usage, cost), error };
   }
   if (providerId === 'gemini' && typeof json.response === 'string') {
     return { text: json.response, session: null, usage: null };
@@ -477,16 +498,6 @@ export function which(bin: string): string | null {
   return null;
 }
 
-export function version(bin: string): string | null {
-  if (!bin) return null;
-  try {
-    const out = execFileSync(bin, ['--version'], { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.trim().split('\n')[0].slice(0, 60);
-  } catch {
-    return null;
-  }
-}
-
 /** Whether the provider's CLI can run here. */
 export function installed(id: string): boolean {
   const provider = getProvider(id);
@@ -539,7 +550,7 @@ function fromSpec(spec: UserProviderSpec): Provider {
     logout: shellLine(spec.logout),
     build: (prompt) =>
       spec.run.includes('{prompt}')
-        ? { cmd: spec.run.replace(/\{prompt\}/g, quote(prompt)), args: [], shell: true }
+        ? { cmd: spec.run.replace(/\{prompt\}/g, () => quote(prompt)), args: [], shell: true }
         : { cmd: spec.run, args: [], shell: true, stdin: prompt },
   };
 }

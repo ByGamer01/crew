@@ -38,6 +38,18 @@ test('status names the run, its members and what is left', () => {
   assert.match(text, /1 in progress/);
 });
 
+test('status names a lead and the last check', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-mcp-'));
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [{ name: 'claude', provider: 'claude' }] }));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  store.createRun('2026-12-13_11-00-00', 'ship it', 'work', 'lead', 'claude');
+  store.setCheck('2026-12-13_11-00-00', false);
+  store.close();
+  const text = mcpCall(repo, 'crew_status', {});
+  assert.match(text, /lead: claude/);
+  assert.match(text, /check failed/);
+});
+
 test('board and mailbox read the same rows the CLI prints', () => {
   const repo = repoWithRun();
   assert.match(mcpCall(repo, 'crew_board', {}), /#1 \[claimed by claude\] fix divide/);
@@ -83,9 +95,13 @@ test('the protocol answers initialize, tools/list and tools/call over stdio', as
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'crew_status', arguments: {} } });
+  // Malformed requests get errors, and the server keeps answering after them.
+  child.stdin.write('null\n');
+  send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: null });
+  send({ jsonrpc: '2.0', id: 5, method: 'ping' });
 
   const deadline = Date.now() + 10_000;
-  while (messages.length < 3 && Date.now() < deadline) {
+  while (!messages.some((m) => m.id === 5) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   child.kill();
@@ -99,4 +115,18 @@ test('the protocol answers initialize, tools/list and tools/call over stdio', as
 
   const call = messages.find((m) => m.id === 3) as { result: { content: Array<{ text: string }> } };
   assert.match(call.result.content[0]?.text ?? '', /make the tests pass/);
+  assert.ok(messages.some((m) => m.id === 4), 'a tools/call without params is answered');
+  assert.deepEqual((messages.find((m) => m.id === 5) as { result: unknown }).result, {});
+});
+
+test('the board on MCP shows a task that waits and one that was dropped', () => {
+  const repo = repoWithRun();
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  const waits = store.addTask('2026-12-13_10-00-00', 'test divide', 'claude', 'claude', false, 1);
+  const dup = store.addTask('2026-12-13_10-00-00', 'fix divide again', null, 'claude');
+  store.dropTask('2026-12-13_10-00-00', dup, 'duplicate of #1', 'claude');
+  store.close();
+  const board = mcpCall(repo, 'crew_board', {});
+  assert.match(board, new RegExp(`#${waits} \\[claimed by claude, waits for #1\\] test divide`));
+  assert.match(board, new RegExp(`#${dup} \\[dropped\\] fix divide again`));
 });

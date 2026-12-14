@@ -21,6 +21,14 @@ enum Tab {
     Changes,
 }
 
+/// How the next run organises itself (see Flow in src/db.ts).
+#[derive(PartialEq, Clone)]
+enum Flow {
+    Peers,
+    Lead(String),
+    Relay,
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum View {
     Chat,
@@ -42,6 +50,9 @@ pub struct AppUi {
     draft: String,
     /// The next run starts in plan mode (propose and debate) instead of work.
     plan: bool,
+    /// How the next run organises itself.
+    flow: Flow,
+    flow_open: bool,
     picker_open: bool,
     /// Members left out of the next run; everyone else joins.
     benched: HashSet<String>,
@@ -88,6 +99,8 @@ impl AppUi {
             tab: Tab::Board,
             draft: String::new(),
             plan: false,
+            flow: Flow::Peers,
+            flow_open: false,
             picker_open: false,
             benched: HashSet::new(),
             effort: HashMap::new(),
@@ -123,6 +136,7 @@ impl AppUi {
         cx.notify();
     }
 
+    /// The run on screen, which the composer writes into: the live one, or a finished one it takes up again.
     fn shown_run(&self) -> Option<&RunDetail> {
         if self.new_thread || self.view == View::Settings {
             None
@@ -141,16 +155,17 @@ impl AppUi {
         self.state.members.iter().filter(|m| !self.benched.contains(&m.name)).collect()
     }
 
-    /// The composer's one action: a goal starts a run; while the crew works,
-    /// the text goes to everyone, or to one peer with "@name ...".
+    /// The composer's one action: in a new chat a goal starts a run; in a chat
+    /// on screen the text goes to everyone, or to one member with "@name ...",
+    /// and a finished chat is taken up again with the same agent sessions.
     fn send(&mut self, cx: &mut Context<Self>) {
         let text = self.draft.trim().to_string();
         if text.is_empty() {
             return;
         }
-        let (path, body) = if let Some(run) = self.live_run() {
+        let (path, body) = if let Some(run) = self.shown_run() {
             let (to, said) = split_mention(&text, &run.members);
-            if said.is_empty() {
+            if said.is_empty() || (run.status != "running" && self.state.active) {
                 return;
             }
             ("/api/say", json!({ "to": to, "body": said, "run": run.id }))
@@ -162,10 +177,17 @@ impl AppUi {
             self.new_thread = false;
             self.selected = None;
             let mode = if self.plan { "plan" } else { "work" };
-            ("/api/runs", json!({ "goal": text, "mode": mode, "members": picked, "effort": self.effort }))
+            let (flow, lead) = match &self.flow {
+                // A lead that was benched since it was chosen cannot lead.
+                Flow::Lead(name) if picked.contains(name) => ("lead", Some(name.clone())),
+                Flow::Relay if picked.len() > 1 => ("relay", None),
+                _ => ("peers", None),
+            };
+            ("/api/runs", json!({ "goal": text, "mode": mode, "members": picked, "effort": self.effort, "flow": flow, "lead": lead }))
         };
         self.draft.clear();
         self.picker_open = false;
+        self.flow_open = false;
         self.post(path, body, Some(text), cx);
         cx.notify();
     }
@@ -182,6 +204,11 @@ impl AppUi {
                 let _ = this.update(cx, |ui, cx| {
                     if ui.draft.is_empty() {
                         ui.draft = text;
+                    }
+                    // A refused new chat stays a new chat: otherwise the window shows the
+                    // latest run and the next Enter writes the goal into it.
+                    if path == "/api/runs" {
+                        ui.new_thread = true;
                     }
                     cx.notify();
                 });
@@ -403,11 +430,25 @@ impl AppUi {
         } else {
             shown.map(|run| {
                 let mut parts = vec![if run.status == "running" { "working".to_string() } else { run.status.clone() }];
+                match run.flow.as_str() {
+                    "lead" => parts.push(format!("lead: {}", run.lead)),
+                    "relay" => parts.push(run.members.join(" → ")),
+                    _ => {}
+                }
+                // shortcut: crew.json's check as it is now, not as it was when this run ran.
+                if let Some(check) = &st.check {
+                    let outcome = match run.check_passed {
+                        Some(true) => " passed",
+                        Some(false) => " failed",
+                        None => "",
+                    };
+                    parts.push(format!("check: {check}{outcome}"));
+                }
                 if let Some(cost) = run.cost_usd {
                     parts.push(format!("${cost:.2}"));
                 }
-                if let Some(ended) = run.ended_at.get(11..16) {
-                    parts.push(ended.to_string());
+                if !run.ended_at.is_empty() {
+                    parts.push(run.ended_at.clone());
                 }
                 let color = match run.status.as_str() {
                     "running" => WARNING,
@@ -475,18 +516,21 @@ impl AppUi {
     fn composer(&self, cx: &mut Context<Self>, window: &Window) -> gpui::AnyElement {
         let st = &self.state;
         let live = self.live_run();
+        let thread = self.shown_run();
         let focus = self.composer_focus.clone();
         let focused = focus.is_focused(window);
-        let placeholder = if st.members.is_empty() {
-            "Pick who joins from the menu below to start"
-        } else if live.is_some() {
+        let placeholder = if live.is_some() {
             "Message the crew · @name talks to one of them"
         } else if st.active {
             "The crew is busy with another run"
+        } else if thread.is_some() {
+            "Continue this chat · @name talks to one of them"
+        } else if st.members.is_empty() {
+            "Pick who joins from the menu below to start"
         } else {
             "Ask the crew anything"
         };
-        let can_send = !self.draft.trim().is_empty() && (live.is_some() || (!st.active && !self.picked().is_empty()));
+        let can_send = !self.draft.trim().is_empty() && (live.is_some() || (!st.active && (thread.is_some() || !self.picked().is_empty())));
 
         let input = div()
             .id("composer-input")
@@ -530,8 +574,9 @@ impl AppUi {
                     .items_center()
                     .gap_1()
                     .child(self.crew_button(cx))
+                    .when(thread.is_none(), |el| el.child(self.flow_button(cx)))
                     .child(div().flex_1())
-                    .when(live.is_none(), |el| {
+                    .when(thread.is_none(), |el| {
                         el.child(toggle("plan", "Plan", self.plan).on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
                             ui.plan = !ui.plan;
                             cx.notify();
@@ -553,12 +598,96 @@ impl AppUi {
                     ),
             )
             .when(self.picker_open, |el| el.child(self.crew_picker(cx)))
+            .when(self.flow_open && thread.is_none(), |el| el.child(self.flow_menu(cx)))
+            .into_any_element()
+    }
+
+    /// How the next run organises itself: as equals, under one lead, or as a relay.
+    fn flow_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let label = match &self.flow {
+            Flow::Peers => "Peers".to_string(),
+            Flow::Lead(name) => format!("Lead: {name}"),
+            Flow::Relay => "Relay".to_string(),
+        };
+        div()
+            .id("flow-button")
+            .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                ui.flow_open = !ui.flow_open;
+                ui.picker_open = false;
+                cx.notify();
+            }))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_lg()
+            .cursor_pointer()
+            .hover(|el| el.bg(RAISED))
+            .when(self.flow_open, |el| el.bg(RAISED))
+            .text_size(px(13.))
+            .text_color(MUTED)
+            .child(label)
+            .child(icon("chevron-down", 14., MUTED))
+            .into_any_element()
+    }
+
+    fn flow_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let picked: Vec<String> = self.picked().iter().map(|m| m.name.clone()).collect();
+        let mut options = vec![(Flow::Peers, "Peers".to_string(), "Equals: each one takes work from the board".to_string())];
+        for name in &picked {
+            options.push((Flow::Lead(name.clone()), format!("Lead: {name}"), format!("{name} plans, hands out the work and reviews it")));
+        }
+        if picked.len() > 1 {
+            options.push((Flow::Relay, "Relay".to_string(), format!("{}, each handing over to the next", picked.join(" → "))));
+        }
+        let rows = options.into_iter().enumerate().map(|(i, (flow, title, about))| {
+            let chosen = self.flow == flow;
+            div()
+                .id(("flow", i))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|el| el.bg(RAISED))
+                .child(div().w(px(14.)).when(chosen, |el| el.child(icon("check", 14., TEXT))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(px(13.)).text_color(TEXT).child(title))
+                        .child(div().text_size(px(11.5)).text_color(MUTED).child(about)),
+                )
+                .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                    ui.flow = flow.clone();
+                    ui.flow_open = false;
+                    cx.notify();
+                }))
+        });
+        div()
+            .absolute()
+            .bottom(px(56.))
+            .left(px(140.))
+            .w(px(340.))
+            .p_1()
+            .bg(SURFACE)
+            .border_1()
+            .border_color(BORDER2)
+            .rounded_xl()
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .child(div().px_2().pt_1().pb_1().text_size(px(11.5)).text_color(MUTED).child("How the crew works"))
+            .children(rows)
             .into_any_element()
     }
 
     /// Where T3 picks a model: the AIs that take this run (or, during a run, the ones in it).
     fn crew_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let in_run: Vec<&Member> = match self.live_run() {
+        let in_run: Vec<&Member> = match self.shown_run() {
             Some(run) => self.state.members.iter().filter(|m| run.members.contains(&m.name)).collect(),
             None => self.picked(),
         };
@@ -594,9 +723,9 @@ impl AppUi {
     }
 
     /// The popover above the composer: who joins the next run and how hard each one thinks.
-    /// During a run it lists the crew instead, and a click starts "@name".
+    /// In a chat it lists that chat's crew instead, and a click starts "@name".
     fn crew_picker(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let live = self.live_run().map(|r| r.members.clone());
+        let live = self.shown_run().map(|r| r.members.clone());
         let rows = self.state.members.iter().filter(|m| live.as_ref().is_none_or(|run| run.contains(&m.name))).map(|m| {
             let name = m.name.clone();
             let on = !self.benched.contains(&m.name);
@@ -867,7 +996,7 @@ impl AppUi {
                 let who = [p.account.clone(), p.plan.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 (if who.is_empty() { "signed in".into() } else { format!("signed in · {who}") }, GOOD)
             }
-            (true, Some(false)) => ("not signed in".to_string(), WARNING),
+            (true, Some(false)) => (p.note.clone().unwrap_or_else(|| "not signed in".into()), WARNING),
             (true, None) => (p.note.clone().unwrap_or_else(|| "installed".into()), MUTED),
         };
         let action = match (p.installed, p.signed_in) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUiServer } from '../src/server.ts';
@@ -61,6 +61,9 @@ test('the window API drives a run to the end', async () => {
       body: JSON.stringify({ goal: 'rm -rf' }),
     });
     assert.equal(fromAPage.status, 403);
+    // An <img src> on a page sends no Origin, but the browser marks it cross-site.
+    const fromAnImage = await fetch(ui.url + '/api/providers?refresh=1', { headers: { 'sec-fetch-site': 'cross-site' } });
+    assert.equal(fromAnImage.status, 403);
 
     const said = await fetch(ui.url + '/api/say', {
       method: 'POST',
@@ -181,5 +184,81 @@ test('a run can take part of the crew, and refuses an empty pick', async () => {
     assert.deepEqual(state.run.members.map((m: any) => m.name), ['ana']);
   } finally {
     await ui.close();
+  }
+});
+
+test('a run can be led by one member, and a finished thread continues where it stopped', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-flow-'));
+  const agent = `node ${join(import.meta.dirname, 'fake-agent.mjs')} {prompt}`;
+  const member = (name: string) => ({ name, provider: 'custom', command: agent });
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [member('ana'), member('bruno'), member('cara')], limits: { maxTurns: 6, timeoutSeconds: 30 } }));
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (path: string, body: unknown) => fetch(ui.url + path, { method: 'POST', body: JSON.stringify(body) });
+  const state = async () => (await (await fetch(ui.url + '/api/state')).json()) as any;
+  try {
+    assert.equal((await post('/api/runs', { goal: 'x', flow: 'lead', lead: 'zoe' })).status, 400);
+    assert.equal((await post('/api/runs', { goal: 'add the guard', flow: 'lead', lead: 'ana' })).status, 202);
+    assert.ok(await until(async () => (await state()).run?.status === 'done'));
+    const led = await state();
+    assert.equal(led.run.flow, 'lead');
+    assert.equal(led.run.lead, 'ana');
+    assert.match(led.run.ended_local, /^\d\d:\d\d$/, "the end time comes in the user's zone");
+    const turns = led.run.turns.length;
+
+    // Writing into a finished thread takes it up again: same run, the lead answers.
+    const again = (await (await post('/api/say', { to: 'all', body: 'also log retries' })).json()) as any;
+    assert.equal(again.continued, true);
+    assert.ok(await until(async () => {
+      const s = await state();
+      return s.run.status === 'done' && s.run.turns.length > turns && !s.active;
+    }));
+    const after = await state();
+    assert.equal(after.runs.length, 1, 'no new run was started');
+    assert.ok(after.run.messages.some((m: any) => m.from_name === 'ana' && m.to_name === 'human'));
+  } finally {
+    await ui.close();
+  }
+});
+
+test("a continued chat keeps each member's effort, unless its provider changed", async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-effort-'));
+  const bin = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const log = join(bin, 'efforts.log');
+  // openrouter runs the same claude binary, so one stub serves both providers.
+  writeFileSync(
+    join(bin, 'claude'),
+    `#!/bin/sh\nfor a in "$@"; do prev_effort=$e; e=$a; [ "$prev_effort" = "--effort" ] && echo "$a" >> ${JSON.stringify(log)}; done\n[ -n "$(printf '%s' "$*" | grep -e '--effort')" ] || echo none >> ${JSON.stringify(log)}\necho '{"result":"\`\`\`crew\\ndone: ok\\n\`\`\`","session_id":"s","total_cost_usd":0,"usage":{}}'\n`,
+    { mode: 0o755 },
+  );
+  const crew = (provider: string) =>
+    writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [{ name: 'ana', provider }], limits: { maxTurns: 1, timeoutSeconds: 30 } }));
+  crew('claude');
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath ?? ''}`;
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (path: string, body: unknown) => fetch(ui.url + path, { method: 'POST', body: JSON.stringify(body) });
+  const idle = async () => {
+    const s = (await (await fetch(ui.url + '/api/state')).json()) as any;
+    return s.run?.status === 'done' && !s.active;
+  };
+  const efforts = () => readFileSync(log, 'utf8').trim().split('\n');
+  try {
+    assert.equal((await post('/api/runs', { goal: 'x', effort: { ana: 'low' } })).status, 202);
+    assert.ok(await until(idle));
+    const first = efforts().length;
+    assert.deepEqual([...new Set(efforts())], ['low']);
+
+    assert.equal((await post('/api/say', { to: 'all', body: 'more' })).status, 202);
+    assert.ok(await until(async () => (await idle()) && efforts().length > first));
+    assert.ok(efforts().slice(first).every((e) => e === 'low'), 'same provider: the run keeps its effort');
+
+    const second = efforts().length;
+    crew('openrouter');
+    assert.equal((await post('/api/say', { to: 'all', body: 'again' })).status, 202);
+    assert.ok(await until(async () => (await idle()) && efforts().length > second));
+    assert.ok(efforts().slice(second).every((e) => e === 'none'), 'a new provider does not get the old level');
+  } finally {
+    await ui.close();
+    process.env.PATH = previousPath;
   }
 });

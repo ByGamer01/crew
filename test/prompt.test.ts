@@ -91,3 +91,65 @@ test('a mode switch is announced in the next prompt', () => {
   assert.match(toPlan, /switched this run to PLANNING mode/);
   assert.doesNotMatch(peerPrompt({ ...base, mode: 'work' }), /switched this run/);
 });
+
+test('the flow tells each member its part: lead, worker or relay stage', () => {
+  const lead = peerPrompt({ ...base, round: 0, flow: { kind: 'lead', lead: 'ana' } });
+  assert.match(lead, /the lead of a crew of 2/);
+  assert.match(lead, /task add for <member>/);
+  assert.doesNotMatch(lead, /no leader/);
+
+  const worker = peerPrompt({ ...base, member: config.members[1], flow: { kind: 'lead', lead: 'ana' } });
+  assert.match(worker, /ana leads this run/);
+  assert.match(worker, /nothing given to you yet/);
+  assert.doesNotMatch(worker, /take something unclaimed/);
+
+  const first = peerPrompt({ ...base, round: 0, flow: { kind: 'relay', order: ['ana', 'bruno'], stage: 0 } });
+  assert.match(first, /relay: ana → bruno/);
+  assert.match(first, /You go first/);
+  assert.match(first, /msg bruno: <what you did/);
+  const last = peerPrompt({ ...base, member: config.members[1], round: 1, flow: { kind: 'relay', order: ['ana', 'bruno'], stage: 1 } });
+  assert.match(last, /You are the last stage/);
+  assert.match(last, /give it back with `task add for <member>/);
+});
+
+test('with a check in crew.json, members are told crew runs it for them', async () => {
+  const { peerPrompt } = await import('../src/prompt.ts');
+  const config = { members: [{ name: 'claude', provider: 'claude' }, { name: 'agy', provider: 'agy', permission: 'full' as const }], check: 'npm test' };
+  const args = { config, goal: 'g', board: '', inbox: '', mine: '', round: 1, maxTurns: 4, mode: 'work' as const, modeChanged: false };
+  for (const flow of [{ kind: 'peers' as const }, { kind: 'lead' as const, lead: 'claude' }]) {
+    const edits = peerPrompt({ ...args, member: config.members[0], flow });
+    assert.match(edits, /crew runs `npm test`/);
+    assert.match(edits, /You cannot run commands: do not try/);
+    assert.doesNotMatch(peerPrompt({ ...args, member: config.members[1], flow }), /You cannot run commands/);
+  }
+  assert.doesNotMatch(peerPrompt({ ...args, config: { members: config.members }, member: config.members[0] }), /crew runs/);
+});
+
+test('task numbers are counted per chat, and the board says which comes next', () => {
+  const store = new Store(':memory:');
+  store.createRun('old', 'earlier');
+  store.addTask('old', 'an earlier task', null);
+  store.addTask('old', 'another', null);
+  store.createRun('new', 'now');
+  assert.match(renderBoard(store, 'new'), /a task added now gets #1/);
+  assert.equal(store.addTask('new', 'first here', null), 1);
+  assert.match(renderBoard(store, 'new'), /a task added now gets #2/);
+  // The same number in two chats points at that chat's own task.
+  assert.equal(store.claimTask('new', 1, 'ana'), true);
+  assert.equal(store.listTasks('old')[0].assignee, null);
+  store.close();
+});
+
+test('working peers open with the first member splitting the goal for the rest', () => {
+  const crew: Config = { members: [{ name: 'ana', provider: 'claude', role: 'review' }, { name: 'bruno', provider: 'agy' }] };
+  const first = peerPrompt({ ...base, config: crew, member: crew.members[0], round: 0 });
+  assert.match(first, /You go first: split it on the board/);
+  assert.match(first, /task add for <member>:`: bruno\./);
+  const second = peerPrompt({ ...base, config: crew, member: crew.members[1], round: 0 });
+  assert.match(second, /ana went first and wrote the split/);
+  assert.match(second, /Do what it handed you/);
+  assert.doesNotMatch(peerPrompt({ ...base, config: crew, member: crew.members[1] }), /went first/);
+  assert.doesNotMatch(peerPrompt({ ...base, config: crew, member: crew.members[1], round: 0, mode: 'plan' }), /went first/);
+  const alone: Config = { members: [{ name: 'ana', provider: 'claude' }] };
+  assert.doesNotMatch(peerPrompt({ ...base, config: alone, member: alone.members[0], round: 0 }), /You go first/);
+});

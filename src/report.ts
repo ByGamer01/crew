@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { MemberConfig } from './config.ts';
-import type { Store, UsageTotals } from './db.ts';
+import { isDropped, type Flow, type Store, type UsageTotals } from './db.ts';
 import { describeUsage } from './providers.ts';
 
 /**
@@ -12,8 +12,9 @@ import { describeUsage } from './providers.ts';
 function gitStat(repo: string) {
   try {
     const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] as const };
-    const status = execFileSync('git', ['status', '--short'], opts).trim();
-    const stat = execFileSync('git', ['diff', '--stat'], opts).trim();
+    // trimEnd: the first column of `status --short` and the indent of `diff --stat` are data.
+    const status = execFileSync('git', ['status', '--short'], opts).trimEnd();
+    const stat = execFileSync('git', ['diff', '--stat'], opts).trimEnd();
     return [status && `Untracked or modified:\n${status}`, stat && `Diff:\n${stat}`].filter(Boolean).join('\n\n');
   } catch {
     return '';
@@ -31,26 +32,33 @@ export function buildReport(args: {
   branchDiffs?: Array<{ member: string; branch: string; stat: string }>;
   spend?: UsageTotals;
   budgetUsd?: number | null;
+  flow?: Flow;
+  lead?: string | null;
+  /** How the project's check ended the last time crew ran it. */
+  check?: { command: string; passed: boolean; after: string } | null;
 }) {
-  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [], spend, budgetUsd = null } = args;
+  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [], spend, budgetUsd = null, flow = 'peers', lead, check = null } = args;
   const done = tasks.filter((t) => t.status === 'done');
   const open = tasks.filter((t) => t.status !== 'done');
   const stat = gitStat(repo);
 
   const taskLine = (t: (typeof tasks)[number]) => {
     const who = t.assignee ?? 'nobody';
-    return `- ${t.status === 'done' ? '[x]' : '[ ]'} #${t.id} ${who}: ${t.title}${t.result ? `\n      → ${t.result.replace(/\n/g, ' ')}` : ''}`;
+    // A dropped duplicate is closed, but it is not work done.
+    const mark = t.status !== 'done' ? '[ ]' : isDropped(t) ? '[-]' : '[x]';
+    return `- ${mark} #${t.id} ${who}: ${t.title}${t.result ? `\n      → ${t.result.replace(/\n/g, ' ')}` : ''}`;
   };
 
   return [
     `# ${goal}`,
     '',
-    `Run \`${new Date().toISOString().slice(0, 16).replace('T', ' ')}\` · ${members.length} peers · ${rounds} round(s) · ${done.length}/${tasks.length} tasks closed`,
+    `Run \`${new Date().toISOString().slice(0, 16).replace('T', ' ')}\` · ${flow === 'lead' ? `${members.length} members, lead: ${lead}` : flow === 'relay' ? `relay ${members.map((m) => m.name).join(' → ')}` : `${members.length} peers`} · ${rounds} round(s) · ${done.length}/${tasks.length} tasks closed`,
     ...(spend && spend.calls
       ? [
-          `Cost \`${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })}\` over ${spend.calls} call(s)${budgetUsd !== null ? ` · budget $${budgetUsd.toFixed(2)}` : ''}.`,
+          `Cost \`${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })}\` over ${spend.calls} call(s)${budgetUsd !== null ? ` · budget $${budgetUsd.toFixed(2)} a pass` : ''}.`,
         ]
       : []),
+    ...(check ? [`Check \`${check.command}\` ${check.passed ? 'passed' : 'FAILED'} after ${check.after}.`] : []),
     '',
     '## Board',
     '',

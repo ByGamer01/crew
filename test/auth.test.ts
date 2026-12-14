@@ -54,10 +54,10 @@ fi
 exit 1
 `;
 
-test('claude is asked about its own session instead of guessing', () => {
+test('claude is asked about its own session instead of guessing', async () => {
   const fake = fakeBin({ claude: claudeScript });
   try {
-    const auth = authStatus('claude');
+    const auth = await authStatus('claude');
     assert.equal(auth.installed, true);
     assert.equal(auth.signedIn, true);
     assert.equal(auth.account, 'ana@example.com');
@@ -68,10 +68,10 @@ test('claude is asked about its own session instead of guessing', () => {
   }
 });
 
-test('agy is signed in when its own status command says so', () => {
+test('agy is signed in when its own status command says so', async () => {
   const fake = fakeBin({ agy: agyScript });
   try {
-    const auth = authStatus('agy');
+    const auth = await authStatus('agy');
     assert.equal(auth.signedIn, true);
     assert.equal(auth.account, 'beto@example.com');
   } finally {
@@ -79,10 +79,10 @@ test('agy is signed in when its own status command says so', () => {
   }
 });
 
-test('a CLI that is not installed is not reported as signed out', () => {
+test('a CLI that is not installed is not reported as signed out', async () => {
   const fake = fakeBin({}, true);
   try {
-    const auth = authStatus('claude');
+    const auth = await authStatus('claude');
     assert.equal(auth.installed, false);
     assert.equal(auth.signedIn, null);
     assert.equal(auth.note, 'not installed');
@@ -91,13 +91,13 @@ test('a CLI that is not installed is not reported as signed out', () => {
   }
 });
 
-test('ollama has no account to sign into, and custom is left alone', () => {
-  const fake = fakeBin({ ollama: '#!/bin/sh\nexit 0\n' });
+test('ollama has no account to sign into, and custom is left alone', async () => {
+  const fake = fakeBin({ ollama: '#!/bin/sh\n[ "$1" = list ] && printf "NAME ID\\nqwen3:4b abc\\n"\nexit 0\n' });
   try {
-    const auth = authStatuses().find((p) => p.id === 'ollama');
+    const auth = (await authStatuses(true)).find((p) => p.id === 'ollama');
     assert.equal(auth?.signedIn, null);
-    assert.match(auth?.note ?? '', /local models/);
-    assert.equal(authStatus('custom').signedIn, null);
+    assert.match(auth?.note ?? '', /local models: qwen3:4b/);
+    assert.equal((await authStatus('custom')).signedIn, null);
     assert.equal(getProvider('ollama')?.login, undefined);
     assert.equal(getProvider('custom')?.login, undefined);
   } finally {
@@ -159,5 +159,16 @@ test('a provider with no sign-in is refused before anything runs', async () => {
     assert.equal(res.status, 400);
   } finally {
     await ui.close();
+  }
+});
+
+test('ollama without a model is not ready, since its first run would download one', async () => {
+  const fake = fakeBin({ ollama: '#!/bin/sh\n[ "$1" = list ] && echo "NAME ID SIZE MODIFIED"\nexit 0\n' });
+  try {
+    const auth = (await authStatuses(true)).find((p) => p.id === 'ollama');
+    assert.equal(auth?.signedIn, false);
+    assert.match(auth?.note ?? '', /no model yet/);
+  } finally {
+    fake.restore();
   }
 });

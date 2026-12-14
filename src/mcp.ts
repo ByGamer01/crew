@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { Store } from './db.ts';
+import { Store, taskLabel } from './db.ts';
 import { loadConfig } from './config.ts';
 
 const VERSION = (() => {
@@ -131,7 +131,7 @@ function status(repo: string, args: Record<string, unknown>): string {
   const lines = [
     `run ${run.id}`,
     `goal: ${run.goal}`,
-    `status: ${run.status} · mode: ${run.mode} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`,
+    `status: ${run.status} · mode: ${run.mode}${run.flow === 'lead' ? ` · lead: ${run.lead}` : run.flow === 'relay' ? ' · relay' : ''} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}${run.check_passed !== null ? ` · check ${run.check_passed ? 'passed' : 'failed'}` : ''}`,
     `rounds: ${rounds} · calls: ${spend.calls} · spent: ${money}`,
     '',
     'members:',
@@ -154,7 +154,8 @@ function board(repo: string, args: Record<string, unknown>): string {
     return run;
   }
   const filter = typeof args.status === 'string' ? args.status : 'all';
-  const tasks = opened.listTasks(run.id).filter((task) => {
+  const all = opened.listTasks(run.id);
+  const tasks = all.filter((task) => {
     if (filter === 'unclaimed') return task.status !== 'done' && !task.assignee;
     if (filter === 'claimed') return task.status !== 'done' && Boolean(task.assignee);
     if (filter === 'done') return task.status === 'done';
@@ -163,7 +164,7 @@ function board(repo: string, args: Record<string, unknown>): string {
   opened.close();
   if (!tasks.length) return `the board is empty (${filter})`;
   return tasks
-    .map((task) => `#${task.id} [${task.status === 'done' ? 'done' : task.assignee ? `claimed by ${task.assignee}` : 'unclaimed'}] ${task.title}${task.result ? `\n    → ${task.result}` : ''}`)
+    .map((task) => `#${task.id} [${taskLabel(task, all)}] ${task.title}${task.result ? `\n    → ${task.result}` : ''}`)
     .join('\n');
 }
 
@@ -201,7 +202,7 @@ function say(repo: string, args: Record<string, unknown>): string {
     opened.close();
     return `"${to}" is not in run ${run.id}; crew_status lists the members`;
   }
-  opened.say(run.id, to, body);
+  opened.say(run.id, [to], body);
   opened.close();
   return run.status === 'running'
     ? `message for ${to} queued in ${run.id}, read at the start of its next turn`
@@ -277,7 +278,13 @@ export function serveMcp(repo: string): void {
       replyError(null, -32700, 'that is not JSON');
       return;
     }
-    const { id = null, method, params = {} } = message;
+    // `null`, an array or a number parse as JSON too; a client mistake must not kill the server.
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      replyError(null, -32600, 'a request is a JSON object');
+      return;
+    }
+    const { id = null, method } = message;
+    const params = message.params && typeof message.params === 'object' ? message.params : {};
     if (id === null && method && method.startsWith('notifications/')) return;
     switch (method) {
       case 'initialize':

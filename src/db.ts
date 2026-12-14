@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Usage } from './providers.ts';
 
 export type MemberRow = {
@@ -8,6 +8,8 @@ export type MemberRow = {
   provider: string;
   model: string | null;
   role: string | null;
+  /** The effort this run used for the member, so a continued run keeps it. */
+  effort?: string | null;
 };
 
 /**
@@ -17,12 +19,27 @@ export type MemberRow = {
  */
 export type RunMode = 'plan' | 'work';
 
+/**
+ * How the crew organises itself. `peers`: equals, nobody assigns. `lead`: one
+ * member plans, hands the work out and reviews what comes back. `relay`: the
+ * members take turns in order, each handing over to the next.
+ */
+export type Flow = 'peers' | 'lead' | 'relay';
+
 export type TaskRow = {
   id: number;
   title: string;
   assignee: string | null;
   status: 'open' | 'done';
   result: string | null;
+  /** Who wrote it on the board; told when someone else closes it. */
+  author: string | null;
+  /** Only `listTasks` reads it: the window places a handed-out task in the chat by it. */
+  created_at?: string;
+  /** 1 when its author handed it to someone else (`task add for`), not when it was claimed. */
+  given?: number;
+  /** The task this one waits for: nobody works it, claims it or is woken for it until that one closes. */
+  after?: number | null;
 };
 
 export type MessageRow = {
@@ -35,7 +52,38 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 10;
+
+const DROPPED = 'dropped by ';
+
+/** A task taken off the board with `task drop`: closed, but not work done. */
+export const isDropped = (t: Pick<TaskRow, 'status' | 'result'>) => t.status === 'done' && (t.result?.startsWith(DROPPED) ?? false);
+
+/** How the board names a task's state: done, dropped, or its owner, and what it waits for. */
+export const taskLabel = (t: TaskRow, tasks: TaskRow[]) => {
+  if (t.status === 'done') return isDropped(t) ? 'dropped' : 'done';
+  const owner = t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
+  const blocker = blockerOf(t, tasks);
+  return blocker ? `${owner}, waits for #${blocker}` : owner;
+};
+
+/** The open task `t` waits for, found in `tasks`, or null when it can be worked. */
+export const blockerOf = (t: TaskRow, tasks: TaskRow[]) =>
+  t.status === 'open' && t.after ? (tasks.find((b) => b.id === t.after && b.status === 'open')?.id ?? null) : null;
+
+/** Columns added after version 4, with defaults, so older databases keep their history. */
+const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
+  ['runs', 'mode', "mode text not null default 'work'"],
+  ['runs', 'flow', "flow text not null default 'peers'"],
+  ['runs', 'lead', 'lead text'],
+  ['runs', 'check_passed', 'check_passed integer'],
+  ['tasks', 'author', 'author text'],
+  ['members', 'session', 'session text'],
+  ['members', 'effort', 'effort text'],
+  ['tasks', 'given', 'given integer not null default 0'],
+  ['tasks', 'after', 'after integer'],
+  ['tasks', 'n', 'n integer'],
+];
 
 const SCHEMA = `
 create table if not exists runs (
@@ -45,7 +93,10 @@ create table if not exists runs (
   started_at text not null,
   ended_at text,
   report text,
-  mode text not null default 'work'
+  mode text not null default 'work',
+  flow text not null default 'peers',
+  lead text,
+  check_passed integer
 );
 create table if not exists members (
   run_id text not null,
@@ -54,6 +105,8 @@ create table if not exists members (
   model text,
   role text,
   turns integer not null default 0,
+  session text,
+  effort text,
   primary key (run_id, name)
 );
 create table if not exists tasks (
@@ -63,6 +116,11 @@ create table if not exists tasks (
   assignee text,
   status text not null default 'open',
   result text,
+  author text,
+  given integer not null default 0,
+  after integer,
+  -- The number agents and people see: counted per run, so every chat starts at #1.
+  n integer,
   created_at text not null
 );
 create table if not exists messages (
@@ -115,6 +173,10 @@ export type RunRow = {
   ended_at: string | null;
   report: string | null;
   mode: RunMode;
+  flow: Flow;
+  lead: string | null;
+  /** 1 or 0: how the project's check ended the last time crew ran it; null if it never ran. */
+  check_passed: number | null;
 };
 
 export type UsageTotals = {
@@ -133,7 +195,13 @@ export class Store {
   private db: DatabaseSync;
 
   constructor(path: string) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    if (path !== ':memory:') {
+      mkdirSync(dirname(path), { recursive: true });
+      // The folder holds prompts, replies and local paths: it ignores itself, so
+      // no `git add -A` (yours or an agent's) commits it, whatever .gitignore says.
+      const ignore = join(dirname(path), '.gitignore');
+      if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
+    }
     // The run, the window's poll, `crew say` and `crew mcp` share this file.
     this.db = new DatabaseSync(path, { timeout: 5000 });
 
@@ -150,16 +218,17 @@ export class Store {
         );
       }
       if (version < SCHEMA_VERSION) {
-        // 4 -> 5 only added `runs.mode` with a default, so the history stays:
-        // an old install keeps its runs instead of being told to delete them.
-        const columns = this.db.prepare('pragma table_info(runs)').all() as Array<{ name: string }>;
-        if (!columns.some((column) => column.name === 'mode')) {
-          this.db.exec("alter table runs add column mode text not null default 'work'");
+        for (const [table, column, ddl] of ADDED_COLUMNS) {
+          const columns = this.db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>;
+          if (!columns.some((c) => c.name === column)) this.db.exec(`alter table ${table} add column ${ddl}`);
         }
+        // Tasks from before per-run numbers keep the number they were shown with.
+        this.db.exec('update tasks set n = id where n is null');
       }
     }
 
     this.db.exec(SCHEMA);
+    this.db.exec('create unique index if not exists tasks_run_n on tasks(run_id, n)');
     this.db.exec(`pragma user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -167,8 +236,23 @@ export class Store {
     this.db.close();
   }
 
-  createRun(id: string, goal: string, mode: RunMode = 'work') {
-    this.db.prepare('insert into runs(id, goal, started_at, mode) values (?, ?, ?, ?)').run(id, goal, now(), mode);
+  createRun(id: string, goal: string, mode: RunMode = 'work', flow: Flow = 'peers', lead: string | null = null) {
+    this.db
+      .prepare('insert into runs(id, goal, started_at, mode, flow, lead) values (?, ?, ?, ?, ?, ?)')
+      .run(id, goal, now(), mode, flow, lead);
+  }
+
+  /** A finished run taken up again: the same thread, board and sessions. */
+  reopenRun(id: string) {
+    this.db.prepare("update runs set status = 'running', ended_at = null where id = ?").run(id);
+  }
+
+  saveSession(runId: string, name: string, session: string) {
+    this.db.prepare('update members set session = ? where run_id = ? and name = ?').run(session, runId, name);
+  }
+
+  setCheck(id: string, passed: boolean) {
+    this.db.prepare('update runs set check_passed = ? where id = ?').run(passed ? 1 : 0, id);
   }
 
   setRunMode(id: string, mode: RunMode) {
@@ -177,7 +261,8 @@ export class Store {
 
   finishRun(id: string, status: 'done' | 'failed', report?: string) {
     this.db
-      .prepare('update runs set status = ?, ended_at = ?, report = ? where id = ?')
+      // A continued run that crashes keeps the report its last pass wrote.
+      .prepare('update runs set status = ?, ended_at = ?, report = coalesce(?, report) where id = ?')
       .run(status, now(), report ?? null, id);
   }
 
@@ -187,7 +272,7 @@ export class Store {
 
   listRuns(limit = 30) {
     return this.db
-      .prepare('select id, goal, status, started_at, ended_at, mode from runs order by started_at desc limit ?')
+      .prepare('select id, goal, status, started_at, ended_at, mode, flow, lead from runs order by started_at desc limit ?')
       .all(limit) as Array<{
         id: string;
         goal: string;
@@ -195,6 +280,8 @@ export class Store {
         started_at: string;
         ended_at: string | null;
         mode: RunMode;
+        flow: Flow;
+        lead: string | null;
       }>;
   }
 
@@ -204,13 +291,13 @@ export class Store {
 
   addMember(runId: string, m: MemberRow) {
     this.db
-      .prepare('insert or replace into members(run_id, name, provider, model, role) values (?, ?, ?, ?, ?)')
-      .run(runId, m.name, m.provider, m.model, m.role);
+      .prepare('insert or replace into members(run_id, name, provider, model, role, effort) values (?, ?, ?, ?, ?, ?)')
+      .run(runId, m.name, m.provider, m.model, m.role, m.effort ?? null);
   }
 
   listMembers(runId: string) {
     return this.db.prepare('select * from members where run_id = ? order by rowid').all(runId) as Array<
-      MemberRow & { turns: number }
+      MemberRow & { turns: number; session: string | null }
     >;
   }
 
@@ -218,40 +305,49 @@ export class Store {
     this.db.prepare('update members set turns = turns + 1 where run_id = ? and name = ?').run(runId, name);
   }
 
-  addTask(runId: string, title: string, assignee: string | null) {
-    const info = this.db
-      .prepare('insert into tasks(run_id, title, assignee, created_at) values (?, ?, ?, ?)')
-      .run(runId, title, assignee, now());
-    return Number(info.lastInsertRowid);
+  /** Returns the task's number in its run, which is the id agents and people use. */
+  addTask(runId: string, title: string, assignee: string | null, author: string | null = null, given = false, after: number | null = null) {
+    const row = this.db
+      .prepare(
+        'insert into tasks(run_id, n, title, assignee, author, given, after, created_at) values (?, (select coalesce(max(n), 0) + 1 from tasks where run_id = ?), ?, ?, ?, ?, ?, ?) returning n',
+      )
+      .get(runId, runId, title, assignee, author, given ? 1 : 0, after, now()) as { n: number };
+    return row.n;
+  }
+
+  /** The id the next task in this run will get. */
+  nextTaskId(runId: string): number {
+    const row = this.db.prepare('select coalesce(max(n), 0) + 1 as next from tasks where run_id = ?').get(runId) as { next: number };
+    return row.next;
   }
 
   listTasks(runId: string) {
     return this.db
-      .prepare('select id, title, assignee, status, result from tasks where run_id = ? order by id')
+      .prepare('select n as id, title, assignee, status, result, author, given, after, created_at from tasks where run_id = ? order by n')
       .all(runId) as TaskRow[];
   }
 
   openTasksFor(runId: string, assignee: string) {
     return this.db
       .prepare(
-        "select id, title, assignee, status, result from tasks where run_id = ? and assignee = ? and status = 'open' order by id",
+        "select n as id, title, assignee, status, result, author from tasks where run_id = ? and assignee = ? and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.n = tasks.after and dep.status = 'open') order by n",
       )
       .all(runId, assignee) as TaskRow[];
   }
 
   unclaimedTasks(runId: string) {
     return this.db
-      .prepare("select id, title, assignee, status, result from tasks where run_id = ? and assignee is null and status = 'open' order by id")
+      .prepare("select n as id, title, assignee, status, result, author from tasks where run_id = ? and assignee is null and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.n = tasks.after and dep.status = 'open') order by n")
       .all(runId) as TaskRow[];
   }
 
   /** First writer wins; claiming your own task again is a no-op that succeeds. */
   claimTask(runId: string, id: number, assignee: string) {
     const task = this.getTask(runId, id);
-    if (!task || task.status !== 'open') return false;
+    if (!task || task.status !== 'open' || this.waitsFor(runId, id) !== null) return false;
     if (task.assignee) return task.assignee === assignee;
     const info = this.db
-      .prepare("update tasks set assignee = ? where run_id = ? and id = ? and assignee is null and status = 'open'")
+      .prepare("update tasks set assignee = ? where run_id = ? and n = ? and assignee is null and status = 'open'")
       .run(assignee, runId, id);
     return Number(info.changes) > 0;
   }
@@ -260,14 +356,35 @@ export class Store {
   completeTask(runId: string, id: number, result: string, by: string) {
     const info = this.db
       .prepare(
-        "update tasks set status = 'done', result = ? where run_id = ? and id = ? and status = 'open' and (assignee is null or assignee = ?)",
+        "update tasks set status = 'done', result = ? where run_id = ? and n = ? and status = 'open' and (assignee is null or assignee = ?)",
       )
       .run(result, runId, id, by);
     return Number(info.changes) > 0;
   }
 
+  /** Takes a duplicate or obsolete task off the board: its author, its owner, or anyone when unowned. */
+  dropTask(runId: string, id: number, reason: string, by: string) {
+    const info = this.db
+      .prepare("update tasks set status = 'done', result = ? where run_id = ? and n = ? and status = 'open' and (assignee is null or assignee = ? or author = ?)")
+      .run(`${DROPPED}${by}${reason ? `: ${reason}` : ''}`, runId, id, by, by);
+    return Number(info.changes) > 0;
+  }
+
+  /** Puts a closed task back on its closer's list, e.g. after the check failed. */
+  reopenTask(runId: string, id: number, assignee: string) {
+    this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and n = ?").run(assignee, runId, id);
+  }
+
+  /** The open task this one waits for, or null when it can be worked. */
+  waitsFor(runId: string, id: number): number | null {
+    const row = this.db
+      .prepare("select dep.n as id from tasks t join tasks dep on dep.run_id = t.run_id and dep.n = t.after where t.run_id = ? and t.n = ? and dep.status = 'open'")
+      .get(runId, id) as { id: number } | undefined;
+    return row?.id ?? null;
+  }
+
   getTask(runId: string, id: number) {
-    return this.db.prepare('select id, title, assignee, status, result from tasks where run_id = ? and id = ?').get(runId, id) as
+    return this.db.prepare('select n as id, title, assignee, status, result, author from tasks where run_id = ? and n = ?').get(runId, id) as
       | TaskRow
       | undefined;
   }
@@ -279,15 +396,17 @@ export class Store {
       .all(runId) as MessageRow[];
   }
 
-  /** A message from the human into a run, read by that member on its next turn. */
-  say(runId: string, to: string, body: string) {
-    this.send(runId, 'you', to, body, null);
+  /** One message from you, stored once per reader under one timestamp, so the chat shows it once. */
+  say(runId: string, to: string[], body: string) {
+    const at = now();
+    for (const name of to) this.send(runId, 'you', name, body, null, at);
   }
 
-  send(runId: string, from: string, to: string, body: string, taskId: number | null = null) {
-    this.db
+  send(runId: string, from: string, to: string, body: string, taskId: number | null = null, at = now()) {
+    const info = this.db
       .prepare('insert into messages(run_id, from_name, to_name, task_id, body, created_at) values (?, ?, ?, ?, ?, ?)')
-      .run(runId, from, to, taskId, body, now());
+      .run(runId, from, to, taskId, body, at);
+    return Number(info.lastInsertRowid);
   }
 
   unreadFor(runId: string, name: string) {

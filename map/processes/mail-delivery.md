@@ -15,21 +15,21 @@ Input is `msg <member> [#<id>]: <text>` directives during any turn. The loop, be
 
 ## Why this shape
 
-Peers run in parallel and cannot interrupt each other, so the mailbox is pull-based and idempotent: marking the batch read *after* the turn (not when read) guarantees a message survives into the next prompt if the call fails (`src/run.ts:179`). Delivery lags by one round by design — the prompt says "messages since your last turn".
+Peers run in parallel and cannot interrupt each other, so the mailbox is pull-based and idempotent: marking the batch read *after* the turn (not when read) guarantees a message survives into the next prompt if the call fails (`src/run.ts:532`). Delivery lags by one round by design — the prompt says "messages since your last turn".
 
 ## Steps
 
-1. `msg` directive → `Store.send` inserts a row addressed by name, optionally tagged with the task — `src/run.ts:115`, `src/db.ts:209`.
-2. Before each member turn: `unreadFor` selects `read = 0` rows for that member — `src/run.ts:166`, `src/db.ts:215`.
-3. `renderInbox` puts them in the prompt — `src/prompt.ts:38`.
-4. After the member's turn: `markRead` flips exactly the batch selected in step 2 — `src/run.ts:179`, `src/db.ts:223`.
+1. `msg` directive → `Store.send` inserts a row addressed by name, optionally tagged with the task — `src/run.ts:374`, `src/db.ts:425`.
+2. Before each member turn: `unreadFor` selects `read = 0` rows for that member — `src/run.ts:200`, `src/db.ts:421`.
+3. `renderInbox` puts them in the prompt — `src/prompt.ts:68`.
+4. After the member's turn: `markRead` flips exactly the batch selected in step 2 — `src/run.ts:532`, `src/db.ts:416`.
 
-Citations: `src/run.ts:115`, `src/run.ts:166`, `src/run.ts:179`
+Citations: `src/run.ts:374`, `src/run.ts:200`, `src/run.ts:532`
 
 ## If you change this
 
 - **Hits:** [message](../objects/mail/message.md) card, the prompt's Inbox section, `crew status`'s unread counts, the web UI's mail view, the report's Conversation section, `test/db.test.ts`.
-- **Does not hit:** task ownership, the stopping rule (mail alone never keeps a round alive — `src/run.ts:152`), providers.
+- **Does not hit:** task ownership, the stopping rule (mail alone never keeps a round alive — `src/run.ts:576`), providers.
 
 ## Surfaces
 

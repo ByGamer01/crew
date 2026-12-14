@@ -70,31 +70,47 @@ export function removeWorktrees(repo: string, list: MemberWorktree[]) {
 }
 
 /** Commits whatever a peer left uncommitted, so its branch has something to land. */
-export function commitWorktrees(repo: string, list: MemberWorktree[], runId: string): Array<{ member: string; committed: boolean }> {
-  const out: Array<{ member: string; committed: boolean }> = [];
+export function commitWorktrees(
+  repo: string,
+  list: MemberWorktree[],
+  runId: string,
+): Array<{ member: string; committed: boolean; error?: string }> {
+  const out: Array<{ member: string; committed: boolean; error?: string }> = [];
   for (const worktree of list) {
-    const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: worktree.path, encoding: 'utf8' }).trim();
-    if (!dirty) {
-      out.push({ member: worktree.member, committed: false });
+    // `crew land --clean` removes the folders while the run still lists them.
+    if (!existsSync(worktree.path)) {
+      out.push({ member: worktree.member, committed: false, error: 'its worktree is gone' });
       continue;
     }
-    execFileSync('git', ['add', '-A'], { cwd: worktree.path, encoding: 'utf8' });
-    execFileSync(
-      'git',
-      [
-        '-c',
-        `user.name=${worktree.member}`,
-        '-c',
-        `user.email=${worktree.member}@crew.local`,
-        'commit',
-        '-qm',
-        `crew: ${worktree.member} on ${runId}`,
-      ],
-      { cwd: worktree.path, encoding: 'utf8' },
-    );
-    out.push({ member: worktree.member, committed: true });
+    // A rejecting commit hook, or signing with no key, must not cost the run its report.
+    try {
+      out.push(commitOne(worktree, runId));
+    } catch (error) {
+      const message = (error as { stderr?: string }).stderr?.trim() || (error instanceof Error ? error.message : String(error));
+      out.push({ member: worktree.member, committed: false, error: message.split('\n').slice(-3).join(' ') });
+    }
   }
   return out;
+}
+
+function commitOne(worktree: MemberWorktree, runId: string) {
+  const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: worktree.path, encoding: 'utf8' }).trim();
+  if (!dirty) return { member: worktree.member, committed: false };
+  execFileSync('git', ['add', '-A'], { cwd: worktree.path, encoding: 'utf8' });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      `user.name=${worktree.member}`,
+      '-c',
+      `user.email=${worktree.member}@crew.local`,
+      'commit',
+      '-qm',
+      `crew: ${worktree.member} on ${runId}`,
+    ],
+    { cwd: worktree.path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  return { member: worktree.member, committed: true };
 }
 
 export type BranchDiff = { member: string; branch: string; stat: string };

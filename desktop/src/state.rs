@@ -27,6 +27,20 @@ pub struct Task {
     pub result: Option<String>,
     pub assignee: Option<String>,
     pub status: String,
+    /// Who wrote it; differs from the assignee when it was handed to a teammate.
+    pub author: Option<String>,
+    /// Handed to the assignee by its author (`task add for`), not claimed.
+    pub given: bool,
+    pub at: String,
+    /// The open task this one waits for (`task add after #N`): nobody works it until that closes.
+    pub waits_for: Option<i64>,
+}
+
+impl Task {
+    /// Taken off the board as a duplicate or obsolete (`task drop`): closed, but not work done.
+    pub fn dropped(&self) -> bool {
+        self.status == "done" && self.result.as_deref().is_some_and(|r| r.starts_with("dropped by "))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -63,6 +77,10 @@ pub struct RunDetail {
     pub goal: String,
     pub status: String,
     pub mode: String,
+    /// "peers", "lead" or "relay"; `lead` names the lead of a lead run.
+    pub flow: String,
+    pub lead: String,
+    /// When the run ended, as HH:MM in the user's own time zone (empty while it runs).
     pub ended_at: String,
     pub members: Vec<String>,
     pub tasks: Vec<Task>,
@@ -72,6 +90,8 @@ pub struct RunDetail {
     pub cost_usd: Option<f64>,
     /// (member, branch) when peers work in their own worktrees.
     pub worktrees: Vec<(String, String)>,
+    /// How the project's check ended the last time crew ran it; None if it never ran.
+    pub check_passed: Option<bool>,
 }
 
 /// A provider CLI signing in: its output so far, and whether it still waits for input.
@@ -87,6 +107,8 @@ pub struct State {
     pub repo: String,
     pub branch: Option<String>,
     pub members: Vec<Member>,
+    /// The command crew runs after rounds that close tasks (crew.json `check`).
+    pub check: Option<String>,
     /// Effort levels per provider id, cheapest first.
     pub efforts: HashMap<String, Vec<String>>,
     pub runs: Vec<RunBrief>,
@@ -151,6 +173,7 @@ pub fn parse_state(v: &Value) -> State {
                 full_access: text(m, "permission") == "full",
             })
             .collect(),
+        check: opt_text(field(v, "config"), "check"),
         efforts: field(v, "efforts")
             .as_object()
             .map(|o| {
@@ -192,12 +215,25 @@ pub fn parse_state(v: &Value) -> State {
 }
 
 fn parse_run(run: &Value) -> RunDetail {
+    let mut detail = parse_run_fields(run);
+    // A task only waits while the one it names is still open.
+    let open: Vec<i64> = detail.tasks.iter().filter(|t| t.status != "done").map(|t| t.id).collect();
+    for t in &mut detail.tasks {
+        t.waits_for = t.waits_for.filter(|id| t.status != "done" && open.contains(id));
+    }
+    detail
+}
+
+fn parse_run_fields(run: &Value) -> RunDetail {
     RunDetail {
         id: text(run, "id"),
         goal: text(run, "goal"),
         status: text(run, "status"),
         mode: text(run, "mode"),
-        ended_at: text(run, "ended_at"),
+        flow: text(run, "flow"),
+        lead: text(run, "lead"),
+        check_passed: field(run, "check_passed").as_i64().map(|n| n == 1),
+        ended_at: text(run, "ended_local"),
         members: array(run, "members").map(|m| text(m, "name")).collect(),
         tasks: array(run, "tasks")
             .map(|t| Task {
@@ -206,6 +242,10 @@ fn parse_run(run: &Value) -> RunDetail {
                 result: opt_text(t, "result"),
                 assignee: opt_text(t, "assignee"),
                 status: text(t, "status"),
+                author: opt_text(t, "author"),
+                given: field(t, "given").as_i64() == Some(1),
+                at: text(t, "created_at"),
+                waits_for: field(t, "after").as_i64(),
             })
             .collect(),
         messages: array(run, "messages")
@@ -248,4 +288,41 @@ pub fn parse_providers(v: &Value) -> Vec<Provider> {
             note: opt_text(p, "note"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_says_how_its_check_ended() {
+        let run = |v: Value| parse_run(&v).check_passed;
+        assert_eq!(run(serde_json::json!({ "check_passed": 1 })), Some(true));
+        assert_eq!(run(serde_json::json!({ "check_passed": 0 })), Some(false));
+        assert_eq!(run(serde_json::json!({ "check_passed": null })), None);
+    }
+
+    #[test]
+    fn a_dropped_task_is_told_apart_from_done_work() {
+        let v = serde_json::json!({ "tasks": [
+            { "id": 1, "status": "done", "result": "dropped by agy: duplicate of #2" },
+            { "id": 2, "status": "done", "result": "added multiply" },
+        ]});
+        let dropped: Vec<bool> = parse_run(&v).tasks.iter().map(Task::dropped).collect();
+        assert_eq!(dropped, vec![true, false]);
+    }
+
+    #[test]
+    fn a_task_waits_only_while_the_one_it_names_is_open() {
+        let tasks = |first: &str| {
+            let v = serde_json::json!({ "tasks": [
+                { "id": 3, "status": first },
+                { "id": 4, "status": "open", "after": 3 },
+                { "id": 5, "status": "done", "after": 3 },
+            ]});
+            parse_run(&v).tasks.iter().map(|t| t.waits_for).collect::<Vec<_>>()
+        };
+        assert_eq!(tasks("open"), vec![None, Some(3), None]);
+        assert_eq!(tasks("done"), vec![None, None, None]);
+    }
 }

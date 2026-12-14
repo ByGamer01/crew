@@ -4,10 +4,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { Store, type RunMode } from './db.ts';
+import { Store, blockerOf, isDropped, type RunMode } from './db.ts';
 import { allProviders, describeUsage, getProvider, installed, which } from './providers.ts';
-import { authStatus, authStatuses, signOut, type ProviderAuth } from './auth.ts';
-import { loadConfig, type Config } from './config.ts';
+import { authStatus, authStatuses, ollamaModels, signOut, type ProviderAuth } from './auth.ts';
+import { guessCheck, loadConfig, resolveFlow, runConfig, type Config } from './config.ts';
 import { dryRunPrompts } from './prompt.ts';
 import { runTeam } from './run.ts';
 import { startUi } from './server.ts';
@@ -23,7 +23,7 @@ const VERSION = (() => {
   }
 })();
 
-const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shared board, mailbox, no captain
+const HELP = `${bold('crew')} ${VERSION} — a crew of local coding agents. Shared board and mailbox; as peers, under a lead, or as a relay
 
 ${bold('Usage')}
   crew init [--force]            write crew.json from the agents installed here
@@ -36,6 +36,7 @@ ${bold('Usage')}
   crew log <run-id> [member]     print the stored turns
   crew land [run-id] [--clean]   merge each member's branch into this checkout
   crew say <member> "<text>"     message a peer mid-run, read on its next turn
+  crew continue "<text>"         take a finished run up again: same board, same agent sessions
   crew mode <plan|work> [run-id] switch a run between planning and working
   crew mcp                       serve the board and mailbox over MCP (stdio)
   crew ui [folder]               open the app: one chat with the whole crew (native window)
@@ -46,6 +47,9 @@ ${bold('up options')}
   --timeout <s>     seconds per agent call (default 900)
   --budget <usd>    stop the run when the agents have spent this much (default: no cap)
   --mode <m>        start the run in plan (propose and debate) or work (claim and execute) mode (default work)
+  --lead <member>   one member plans, hands the work out and reviews what comes back
+  --relay [a,b,c]   the members work one after the other, each handing over to the next
+                    (default order: crew.json)
   --dry-run         print the prompts and exit, calling nothing
   --yes             skip the confirmation
   --worktrees       give every member its own worktree and branch
@@ -55,6 +59,9 @@ ${bold('Examples')}
   crew up "Add rate limiting to the API and a test for it"
   crew up "Fix the failing tests" --turns 2 --yes
   crew up "Rebuild the auth flow" --mode plan
+  crew up "Add rate limiting" --lead claude
+  crew up "Ship the export" --relay claude,gemini,codex
+  crew continue "Also log every retry"
   crew mode work
   crew status
 
@@ -62,7 +69,7 @@ The team works in the current directory. Everything is stored in .crew/.
 `;
 
 /** Flags that take the next token as their value; every other flag is boolean. */
-const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget', 'mode']);
+const VALUE_FLAGS = new Set(['turns', 'timeout', 'port', 'run', 'budget', 'mode', 'lead', 'relay', 'to']);
 
 function args(argv: string[]) {
   const rest: string[] = [];
@@ -72,6 +79,8 @@ function args(argv: string[]) {
     if (arg.startsWith('--')) {
       const [key, inline] = arg.slice(2).split('=');
       if (inline !== undefined) flags[key] = inline;
+      // `--relay` takes an optional order: only a list of names is one, not the goal after it.
+      else if (key === 'relay' && !/^[a-z0-9_-]+(,[a-z0-9_-]+)*$/i.test(argv[i + 1] ?? '')) flags[key] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith('--') && VALUE_FLAGS.has(key)) flags[key] = argv[++i];
       else flags[key] = true;
     } else {
@@ -94,30 +103,58 @@ async function cmdInit(force: boolean) {
     fail('no agent CLI found on PATH. Install one of: ' + allProviders().map((p) => p.bin).filter(Boolean).join(', '));
     process.exit(1);
   }
-  const members = available.slice(0, 3).map((id) => ({ name: id, provider: id }));
+  // A seat that cannot answer costs every round a failed call: leave out what says it is signed out,
+  // and Ollama without a model, since `ollama run` would download one mid-run.
+  const auth = new Map((await authStatuses()).map((a) => [a.id, a]));
+  const left: string[] = [];
+  const members: Config['members'] = [];
+  for (const id of available) {
+    if (members.length === 3) break;
+    if (auth.get(id)?.signedIn === false) {
+      left.push(`${id} (${auth.get(id)?.note ?? `not signed in: crew login ${id}`})`);
+      continue;
+    }
+    // Pinned to a model it has: the default would be downloaded on first use.
+    if (id === 'ollama') {
+      members.push({ name: id, provider: id, model: (await ollamaModels())[0] });
+      continue;
+    }
+    members.push({ name: id, provider: id });
+  }
+  if (!members.length) {
+    fail(`no agent CLI here can answer yet: ${left.join(', ')}`);
+    process.exit(1);
+  }
+  const check = guessCheck(repo);
   const config: Config = {
     members,
+    ...(check ? { check } : {}),
     limits: { maxTurns: 4, timeoutSeconds: 900, maxUsd: 5 },
   };
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
 
   ensureCrewIgnored(repo);
-  ok(`crew.json written with ${members.map((m) => m.name).join(', ')}`);
+  ok(`crew.json written with ${members.map((m) => m.name).join(', ')}${check ? `; crew runs \`${check}\` after closed tasks` : ''}`);
+  if (left.length) line(dim(`left out: ${left.join(', ')}`));
   line(dim('Edit it to rename members, add roles or pin a model, then run `crew up "<goal>"`.'));
 }
+
 
 /** Who each CLI says it is; the account is the CLI's, never a copy crew keeps. */
 function authLabel(auth: ProviderAuth) {
   if (!auth.installed) return 'not installed';
-  if (auth.signedIn === false) return 'not signed in';
+  // The CLI's own words say how to fix it (a key to set, a model to pull).
+  if (auth.signedIn === false) return auth.note ?? 'not signed in';
   if (auth.signedIn === null) return auth.note ?? 'signed in: unknown';
   return [`signed in ${auth.account ?? ''}`.trim(), auth.plan, auth.note].filter(Boolean).join(' · ');
 }
 
-function cmdDoctor() {
+async function cmdDoctor() {
   heading('Agents');
-  for (const auth of authStatuses(true)) {
-    const mark = auth.installed ? green('✓') : dim('·');
+  const statuses = await authStatuses(true);
+  for (const auth of statuses) {
+    // A tick means ready to answer, not just installed.
+    const mark = !auth.installed ? dim('·') : auth.signedIn === false ? cyan('!') : green('✓');
     const detail = auth.installed ? authLabel(auth) : `not installed${auth.install ? ` · ${auth.install}` : ''}`;
     line(`  ${mark} ${auth.id.padEnd(10)} ${dim(auth.version ?? '')} ${dim(`· ${detail}`)}`);
   }
@@ -128,9 +165,10 @@ function cmdDoctor() {
     return;
   }
   const config = loadConfig(repo);
-  line(`  ${config.members.length} peers, no leader`);
+  line(`  ${config.members.length} members${config.flow === 'lead' ? `, lead: ${config.lead ?? config.members[0].name}` : config.flow === 'relay' ? ', as a relay' : ', as peers'}`);
   for (const member of config.members) {
-    const mark = installed(member.provider) ? green('✓') : cyan('?');
+    const ready = statuses.find((a) => a.id === member.provider);
+    const mark = !installed(member.provider) ? cyan('?') : ready?.signedIn === false ? cyan('!') : green('✓');
     line(`  ${mark} ${member.name.padEnd(10)} ${member.provider}${member.model ? ` · ${member.model}` : ''}${member.effort ? ` · effort ${member.effort}` : ''}${member.role ? ` · ${member.role}` : ''}`);
   }
   // Caveman shrinks what an agent reads before the model sees it; it wraps the
@@ -140,11 +178,11 @@ function cmdDoctor() {
   }
 }
 
-function cmdLogin(provider?: string) {
+async function cmdLogin(provider?: string) {
   const known = allProviders().filter((p) => p.id !== 'custom').map((p) => p.id);
   if (!provider) {
     heading('Providers');
-    for (const auth of authStatuses()) {
+    for (const auth of await authStatuses()) {
       const mark = auth.signedIn === true ? green('✓') : auth.installed ? cyan('·') : dim('·');
       line(`  ${mark} ${auth.id.padEnd(10)} ${authLabel(auth)}`);
     }
@@ -165,12 +203,12 @@ function cmdLogin(provider?: string) {
   line(dim('The browser opens and the CLI asks for the code. Nothing leaves this machine.'));
   // stdio inherited: the sign-in prompt belongs to the user's terminal.
   spawnSync(command.cmd, command.args, { stdio: 'inherit', shell: command.shell ?? false });
-  const auth = authStatus(provider);
+  const auth = await authStatus(provider);
   if (auth.signedIn === true) ok(`signed in ${auth.account ?? ''} ${auth.plan ? `(${auth.plan})` : ''}`.trim());
   else warn(`still not signed in${auth.note ? `: ${auth.note}` : ''}`);
 }
 
-function cmdLogout(provider?: string) {
+async function cmdLogout(provider?: string) {
   if (!provider) {
     fail('usage: crew logout <provider>');
     process.exit(1);
@@ -180,7 +218,7 @@ function cmdLogout(provider?: string) {
     fail(`crew cannot sign ${provider} out here`);
     process.exit(1);
   }
-  const auth = signOut(provider);
+  const auth = await signOut(provider);
   if (auth.signedIn === false) ok(`signed out of ${provider}`);
   else warn(`${provider} still reports a session${auth.account ? ` (${auth.account})` : ''}`);
 }
@@ -190,12 +228,31 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     fail('a goal is required: crew up "<goal>"');
     process.exit(1);
   }
-  const config = loadConfig(repo);
+  let config = loadConfig(repo);
   const dry = flags['dry-run'] === true;
   const mode = parseMode(flags.mode, 'work');
+  const lead = typeof flags.lead === 'string' ? flags.lead : undefined;
+  const flow = lead ? 'lead' : flags.relay !== undefined ? 'relay' : undefined;
+  if (typeof flags.relay === 'string') {
+    // The relay runs in the order given; anyone left out sits this run out.
+    const order = flags.relay.split(',').map((name) => name.trim()).filter(Boolean);
+    const unknown = order.filter((name) => !config.members.some((m) => m.name === name));
+    if (unknown.length) {
+      fail(`not in crew.json: ${unknown.join(', ')}`);
+      process.exit(1);
+    }
+    config = { ...config, members: order.map((name) => config.members.find((m) => m.name === name)!) };
+  }
+  let resolved: ReturnType<typeof resolveFlow>;
+  try {
+    resolved = resolveFlow(config, flow, lead);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 
   if (dry) {
-    const prompts = dryRunPrompts({ repo, goal, config, mode });
+    const prompts = dryRunPrompts({ repo, goal, config, mode, flow: resolved.flow, lead: resolved.lead ?? undefined });
     const out = [['first round', prompts.kickoff], ['a working round', prompts.round]]
       .map(([title, body]) => `# ${title}\n\n~~~text\n${body}\n~~~\n`)
       .join('\n');
@@ -218,7 +275,16 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     heading('Team');
     line(`  goal: ${goal}`);
     for (const m of config.members) line(`  · ${m.name} — ${m.provider}${m.model ? ` (${m.model})` : ''}${m.permission ? ` · ${m.permission}` : ''}`);
-    line(dim('  all peers: nobody assigns work, they claim it from the board'));
+    line(
+      dim(
+        resolved.flow === 'lead'
+          ? `  ${resolved.lead} leads: it hands the work out and reviews what comes back`
+          : resolved.flow === 'relay'
+            ? `  relay: ${config.members.map((m) => m.name).join(' → ')}`
+            : '  all peers: nobody assigns work, they claim it from the board',
+      ),
+    );
+    if (config.check) line(dim(`  check: crew runs \`${config.check}\` after rounds that close tasks`));
     line(dim('\nThis runs real agents in this folder and spends real quota.'));
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await rl.question('Continue? [y/N] ');
@@ -238,8 +304,49 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     worktrees: flags.worktrees === true ? true : undefined,
     maxUsd: number(flags.budget),
     mode,
+    flow: resolved.flow,
+    lead: resolved.lead ?? undefined,
   });
+  summarize(result);
+}
 
+/** A finished run taken up again with one more message from you. */
+async function cmdContinue(text: string, flags: Record<string, string | boolean>) {
+  if (!text) {
+    fail('usage: crew continue "<message>" [--run <id>] [--to <member>]');
+    process.exit(1);
+  }
+  const store = openStore();
+  if (!store) process.exit(1);
+  const run = resolveRun(store, flags.run ? String(flags.run) : undefined);
+  if (!run) process.exit(1);
+  const rows = store.listMembers(run.id);
+  const members = rows.map((m) => m.name);
+  store.close();
+  if (run.status === 'running') {
+    fail(`run ${run.id} is still going: use crew say to write into it`);
+    process.exit(1);
+  }
+  const to = typeof flags.to === 'string' ? flags.to : undefined;
+  if (to && !members.includes(to)) {
+    fail(`"${to}" is not in run ${run.id}`);
+    process.exit(1);
+  }
+  const config = loadConfig(repo);
+  const result = await runTeam({
+    repo,
+    goal: run.goal,
+    // The run's own order, which is a relay's order, not crew.json's.
+    config: runConfig(config, rows),
+    maxTurns: number(flags.turns),
+    timeoutSeconds: number(flags.timeout),
+    maxUsd: number(flags.budget),
+    resume: { runId: run.id, message: text, to },
+  });
+  summarize(result);
+}
+
+function summarize(result: Awaited<ReturnType<typeof runTeam>>) {
   heading('Run finished');
   line(`  run:    ${result.runId}`);
   line(`  report: ${result.reportPath}`);
@@ -250,7 +357,16 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     const usage = { input: result.spend.input, output: result.spend.output, cacheRead: result.spend.cacheRead, cacheWrite: result.spend.cacheWrite, costUsd: result.spend.costUsd };
     line(`  spend:  ${describeUsage(usage)} over ${result.spend.calls} call(s)`);
   }
-  if (result.budgetHit) warn('the run stopped on the budget, not because the board was empty');
+  if (result.check) {
+    const text = `check:  \`${result.check.command}\` ${result.check.passed ? 'passed' : 'failed'} after ${result.check.after}`;
+    if (result.check.passed) line(`  ${text}`);
+    else warn(text);
+  }
+  if (result.budgetHit) {
+    // With the board empty, what the budget skipped was a last review or reply, not work.
+    const open = result.tasks.filter((t) => t.status !== 'done').length;
+    warn(open ? `the run stopped on the budget with ${open} task(s) still open` : 'the board is done; the budget skipped the last review');
+  }
   if (result.failures.length) {
     warn(`${result.failures.length} failed call(s)`);
     for (const f of result.failures) line(`  ${f.member}: ${f.error}`);
@@ -318,10 +434,10 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
     fail(`"${who}" is not in run ${run.id}`);
     process.exit(1);
   }
-  store.say(run.id, who, text);
+  store.say(run.id, [who], text);
   store.close();
   ok(`message for ${who} queued in ${run.id}`);
-  if (run.status !== 'running') warn('that run is closed, so nobody will read it');
+  if (run.status !== 'running') warn('that run is closed, so nobody will read it: crew continue takes it up again');
 }
 
 function cmdLand(runId: string | undefined, flags: Record<string, string | boolean>) {
@@ -375,6 +491,9 @@ function cmdStatus(id?: string) {
   heading(`Run ${run.id}`);
   line(`  ${run.goal}`);
   line(`  status: ${run.status} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`);
+  if (run.flow === 'lead') line(`  flow:   ${run.lead} leads`);
+  else if (run.flow === 'relay') line(`  flow:   relay, ${store.listMembers(run.id).map((m) => m.name).join(' → ')}`);
+  if (run.check_passed !== null) line(`  check:  ${run.check_passed ? 'passed' : 'failed'} the last time crew ran it`);
 
   heading('Members');
   const spendByMember = new Map(store.spendByMember(run.id).map((row) => [row.member, row]));
@@ -397,9 +516,11 @@ function cmdStatus(id?: string) {
   const tasks = store.listTasks(run.id);
   if (!tasks.length) line(dim('  (empty)'));
   for (const task of tasks) {
-    const mark = task.status === 'done' ? green('✓') : dim('·');
+    const mark = task.status !== 'done' ? dim('·') : isDropped(task) ? dim('-') : green('✓');
     const who = task.assignee ?? 'unclaimed';
-    line(`  ${mark} #${task.id} ${who.padEnd(10)} ${task.title}${task.result ? dim(` — ${task.result}`) : ''}`);
+    const blocker = blockerOf(task, tasks);
+    const waits = blocker ? dim(` (waits for #${blocker})`) : '';
+    line(`  ${mark} #${task.id} ${who.padEnd(10)} ${task.title}${waits}${task.result ? dim(` — ${task.result}`) : ''}`);
   }
 
   const questions = store.questionsForHuman(run.id);
@@ -445,7 +566,8 @@ function cmdLog(id: string, member?: string) {
     process.exit(1);
   }
   const files = readdirSync(dir)
-    .filter((f) => !member || new RegExp(`^${member}-\\d+\\.md$`).test(f))
+    // A member's turns include its answers to a teammate and what it did after asking.
+    .filter((f) => !member || (f.startsWith(`${member}-`) && /^\d+(-answer-[a-z0-9_-]+|-after)?\.md$/.test(f.slice(member.length + 1))))
     .sort();
   if (!files.length) {
     fail('nothing stored for that filter');
@@ -476,17 +598,17 @@ async function main() {
       await cmdInit(flags.force === true);
       return;
     case 'doctor':
-      cmdDoctor();
+      await cmdDoctor();
       return;
     case 'up':
     case 'run':
       await cmdUp(positional.join(' '), flags);
       return;
     case 'login':
-      cmdLogin(positional[0]);
+      await cmdLogin(positional[0]);
       return;
     case 'logout':
-      cmdLogout(positional[0]);
+      await cmdLogout(positional[0]);
       return;
     case 'status':
       cmdStatus(positional[0]);
@@ -504,11 +626,14 @@ async function main() {
     case 'land':
       cmdLand(positional[0], flags);
       return;
+    case 'continue':
+      await cmdContinue(positional.join(' '), flags);
+      return;
     case 'say':
       cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);
       return;
     case 'mode':
-      cmdMode(positional[0], flags.run ? String(flags.run) : undefined);
+      cmdMode(positional[0], positional[1] ?? (flags.run ? String(flags.run) : undefined));
       return;
     case 'mcp':
       serveMcp(repo);

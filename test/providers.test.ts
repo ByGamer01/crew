@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,6 +78,8 @@ test('resuming passes the session back to the CLI', () => {
   assert.ok(agy.args.includes('c1'));
 
   const fresh = getProvider('claude')!.build('hello', { repo: '.', permission: 'edits' });
+  assert.ok(fresh.args.includes('--strict-mcp-config'), "the user's MCP servers stay out of a crew call");
+  assert.ok(!getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', mcp: true }).args.includes('--strict-mcp-config'));
   assert.ok(!fresh.args.includes('--resume'));
 });
 
@@ -109,4 +112,38 @@ test('an effort the CLI does not know is refused before anything runs', async ()
     }),
     /effort "turbo" is not one of low, medium, high, xhigh, max/,
   );
+});
+
+test('an agy turn blocked on a permission is a failure with its reason, not silence', () => {
+  const out = JSON.stringify({ conversation_id: 'c1', response: '', usage: { input_tokens: 10, output_tokens: 2 }, denied_actions: [{ action: 'command', display_name: 'Bash' }] });
+  const parsed = parseOutput('agy', out);
+  assert.equal(parsed.text, '');
+  assert.match(parsed.error ?? '', /needed Bash/);
+  assert.equal(parseOutput('agy', JSON.stringify({ response: 'done', denied_actions: [{ display_name: 'Bash' }] })).error, undefined);
+});
+
+test('a prompt with $ signs reaches a custom command unchanged', () => {
+  const prompt = "run $'\\n' and $$ and $& please";
+  const inv = getProvider('custom')!.build(prompt, { command: 'printf %s {prompt} >/dev/null; echo after' } as never);
+  const out = execFileSync('sh', ['-c', inv.cmd.replace('>/dev/null; echo after', '')], { encoding: 'utf8' });
+  assert.equal(out, prompt);
+});
+
+test('a claude run that ended in an error still reports its cost and session', () => {
+  const out = JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, session_id: 's1', total_cost_usd: 0.4, usage: { input_tokens: 10, output_tokens: 2 } });
+  const parsed = parseOutput('claude', out);
+  assert.equal(parsed.session, 's1');
+  assert.equal(parsed.usage?.costUsd, 0.4);
+  assert.match(parsed.error ?? '', /error_max_turns/);
+});
+
+test('pretty-printed JSON after a log line is still read', () => {
+  const out = 'Loaded cached credentials.\n{\n  "response": "hello"\n}';
+  assert.equal(parseOutput('gemini', out).text, 'hello');
+});
+
+test('userSettings: false leaves out the user settings in Claude calls, and only then', () => {
+  const claude = getProvider('claude')!;
+  assert.ok(claude.build('go', { userSettings: false }).args.join(' ').includes('--setting-sources project,local'));
+  assert.ok(!claude.build('go', {}).args.includes('--setting-sources'));
 });

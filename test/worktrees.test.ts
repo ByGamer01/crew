@@ -81,3 +81,15 @@ test('without worktrees everybody shares the checkout', async () => {
   assert.ok(existsSync(join(dir, 'ana.txt')));
   assert.ok(existsSync(join(dir, 'bruno.txt')));
 });
+
+test('a commit hook that rejects a branch costs that branch, not the report', async () => {
+  const dir = makeRepo();
+  // Worktrees share the repo's hooks: this one rejects every commit.
+  writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho "lint failed" >&2\nexit 1\n', { mode: 0o755 });
+  const result = await runTeam({ repo: dir, goal: 'write a file each', config });
+
+  assert.ok(existsSync(result.reportPath), 'the run still wrote its report');
+  for (const worktree of result.worktrees) {
+    assert.ok(existsSync(join(worktree.path, `${worktree.member}.txt`)), 'the work stays in the worktree, uncommitted');
+  }
+});

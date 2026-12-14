@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { allProviders, getProvider, userProviderSpecs, version, which, type Command } from './providers.ts';
+import { execFile, spawn } from 'node:child_process';
+import { allProviders, getProvider, userProviderSpecs, which, type Command } from './providers.ts';
 
 /**
  * Whether the CLIs crew drives are signed in, and how to sign them in.
@@ -34,10 +34,23 @@ export type ProviderAuth = {
 
 const TIMEOUT = 8000;
 
-function run(cmd: string, args: string[], shell = false): { out: string; code: number } {
-  const result = spawnSync(cmd, args, { encoding: 'utf8', timeout: TIMEOUT, shell, stdio: ['ignore', 'pipe', 'pipe'] });
-  const out = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
-  return { out, code: result.status ?? 1 };
+/**
+ * Async on purpose: the window's server answers on the same thread, and a dozen
+ * status commands one after another took longer than the window waits.
+ */
+function run(cmd: string, args: string[], shell = false): Promise<{ out: string; code: number }> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { encoding: 'utf8', timeout: TIMEOUT, shell }, (error, stdout, stderr) => {
+      const out = `${stdout ?? ''}${stderr ?? ''}`.trim();
+      const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+      resolve({ out, code });
+    });
+  });
+}
+
+async function version(bin: string): Promise<string | null> {
+  const { out, code } = await run(bin, ['--version']);
+  return code === 0 && out ? out.split('\n')[0].slice(0, 60) : null;
 }
 
 /** The CLIs print their status as text around JSON; take the object out of it. */
@@ -61,17 +74,17 @@ type Probe = Pick<ProviderAuth, 'signedIn' | 'account' | 'plan' | 'note'>;
 const unknown = (out: string): Probe => ({ signedIn: null, account: null, plan: null, note: out.slice(0, 160) || 'no status from the CLI' });
 
 /** Exit 0 means signed in; `pattern` pulls the account out of the output. */
-function exitProbe(bin: string, args: string[], pattern: RegExp): Probe {
-  const { out, code } = run(bin, args);
+async function exitProbe(bin: string, args: string[], pattern: RegExp): Promise<Probe> {
+  const { out, code } = await run(bin, args);
   const account = text(out.match(pattern)?.[1]);
   if (code === 0) return { signedIn: true, account, plan: null, note: null };
   return account ? { signedIn: false, account: null, plan: null, note: null } : unknown(out);
 }
 
 /** Each CLI's own status command. A CLI missing here is reported as installed, status unknown. */
-const PROBES: Record<string, (bin: string) => Probe> = {
-  claude: (bin) => {
-    const { out } = run(bin, ['auth', 'status']);
+const PROBES: Record<string, (bin: string) => Probe | Promise<Probe>> = {
+  claude: async (bin) => {
+    const { out } = await run(bin, ['auth', 'status']);
     const json = jsonIn(out);
     if (!json) return unknown(out);
     const expires = text(json.loginExpiresAt);
@@ -85,18 +98,31 @@ const PROBES: Record<string, (bin: string) => Probe> = {
   agy: (bin) => exitProbe(bin, ['login', '--status'], /Signed in as\s+(.+?)\s*(?:\(|$)/i),
   // `codex login status` wording is not stable; the account is only taken from "Logged in as/with".
   codex: (bin) => exitProbe(bin, ['login', 'status'], /logged in (?:as|with)\s+(.+?)(?:\s|$)/i),
-  ollama: () => ({ signedIn: null, account: null, plan: null, note: 'local models, no account' }),
+  // No account, but no model is as unusable as signed out: `ollama run` would download one mid-run.
+  ollama: async () => {
+    const models = await ollamaModels();
+    return models.length
+      ? { signedIn: null, account: null, plan: null, note: `local models: ${models.join(', ')}` }
+      : { signedIn: false, account: null, plan: null, note: 'no model yet: ollama pull <model>' };
+  },
   // The key lives in the user's environment; crew only checks it is there.
   openrouter: () =>
     process.env.OPENROUTER_API_KEY
       ? { signedIn: true, account: null, plan: null, note: 'key from OPENROUTER_API_KEY' }
       : { signedIn: false, account: null, plan: null, note: 'set OPENROUTER_API_KEY in your environment' },
   // --check exits 0 when a model is usable.
-  openclaw: (bin) => ({ signedIn: run(bin, ['models', 'status', '--check']).code === 0, account: null, plan: null, note: null }),
+  openclaw: async (bin) => ({ signedIn: (await run(bin, ['models', 'status', '--check'])).code === 0, account: null, plan: null, note: null }),
   amp: (bin) => exitProbe(bin, ['account', 'list'], /([^\s@]+@[^\s]+)/),
 };
 
-export function authStatus(id: string): ProviderAuth {
+/** The models Ollama already has, by name. */
+export async function ollamaModels(): Promise<string[]> {
+  const { out, code } = await run('ollama', ['list']);
+  if (code !== 0) return [];
+  return out.split('\n').slice(1).map((l) => l.trim().split(/\s+/)[0]).filter(Boolean);
+}
+
+export async function authStatus(id: string): Promise<ProviderAuth> {
   const provider = getProvider(id);
   const base: ProviderAuth = {
     id,
@@ -117,16 +143,16 @@ export function authStatus(id: string): ProviderAuth {
   if (id === 'custom') return { ...base, installed: true, note: 'your own command, crew cannot check it' };
   const bin = which(provider.bin);
   if (!bin) return { ...base, note: 'not installed' };
-  const installed = { ...base, installed: true, version: provider.user ? null : version(bin) };
+  const installed = { ...base, installed: true, version: provider.user ? null : await version(bin) };
 
   if (provider.user) {
     const status = userProviderSpecs().find((p) => p.id === id)?.status;
     if (!status) return { ...installed, note: 'no status command' };
-    const { out, code } = run(status, [], true);
+    const { out, code } = await run(status, [], true);
     return { ...installed, signedIn: code === 0, account: code === 0 ? text(out.split('\n')[0]) : null };
   }
   const probe = PROBES[id];
-  return probe ? { ...installed, ...probe(bin) } : installed;
+  return probe ? { ...installed, ...(await probe(bin)) } : installed;
 }
 
 /** Runs a sign-in in its own terminal window, for CLIs that ask with menus or hidden input. */
@@ -161,19 +187,19 @@ export function openUrl(url: string) {
 }
 
 /** Every provider crew knows about, installed ones first, with its own answer about being signed in. */
-export function authStatuses(force = false): ProviderAuth[] {
+export async function authStatuses(force = false): Promise<ProviderAuth[]> {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache.list;
-  const list = allProviders()
-    .filter((p) => p.id !== 'custom')
-    .map((p) => authStatus(p.id))
-    .sort((a, b) => Number(b.installed) - Number(a.installed));
+  // All at once: the slowest CLI sets the wait, not the sum of them.
+  const list = (await Promise.all(allProviders().filter((p) => p.id !== 'custom').map((p) => authStatus(p.id)))).sort(
+    (a, b) => Number(b.installed) - Number(a.installed),
+  );
   cache = { at: Date.now(), list };
   return list;
 }
 
-export function signOut(id: string): ProviderAuth {
+export async function signOut(id: string): Promise<ProviderAuth> {
   const command = getProvider(id)?.logout;
-  if (command) run(command.cmd, command.args, command.shell);
+  if (command) await run(command.cmd, command.args, command.shell);
   invalidateAuth();
   return authStatus(id);
 }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,7 +76,7 @@ test('the run stops when the board is empty, even with rounds left', async () =>
   const store = new Store(join(repo, '.crew', 'crew.db'));
   const ana = store.listMembers(result.runId).find((m) => m.name === 'ana');
   assert.equal(ana?.turns, 2, 'one turn to write the board, one to close the task');
-  assert.equal(result.rounds, 1);
+  assert.equal(result.rounds, 2, 'the first look, then the round that closed it');
   assert.equal(result.tasks[0].status, 'done');
   store.close();
 });
@@ -177,7 +178,7 @@ test('the budget stops the run before it spends more', async () => {
 
     // One call at $0.60 already crosses the $0.50 cap: no second round.
     assert.equal(result.budgetHit, true);
-    assert.equal(result.rounds, 0);
+    assert.equal(result.rounds, 1);
     assert.equal(result.spend.calls, 1);
     assert.equal(result.spend.costUsd, 0.6);
 
@@ -304,4 +305,191 @@ test('a plan-mode run proposes without owning anything', async () => {
   assert.ok(result.tasks.every((t) => t.assignee === null), 'proposals belong to nobody');
   assert.ok(result.tasks.every((t) => t.status === 'open'), 'nothing is closed in plan mode');
   assert.ok(result.messages.some((m) => m.body.includes('retry idea') || m.body.includes('agreed')), 'peers debate in plan mode');
+});
+
+test('an empty reply is a failed call, so the member is tried again instead of muted', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-empty-'));
+  const result = await runTeam({
+    repo,
+    goal: 'one small thing',
+    config: { members: [{ name: 'ana', provider: 'custom', command: 'true' }], limits: { maxTurns: 2, timeoutSeconds: 30 } },
+  });
+  assert.ok(result.failures.every((f) => f.error === 'replied with nothing'));
+  // Round 0, then both rounds: the unclaimed goal keeps it called, never muted.
+  assert.equal(result.failures.length, 3);
+});
+
+test('a member asked while its own turn runs answers in a fresh conversation', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-busy-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const log = join(dir, 'calls.log');
+  // A Claude stand-in: ana asks bruno in round 1 while bruno's own round-1 call is still running.
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const prompt = args[args.indexOf('-p') + 1];
+const me = process.env.CREW_MEMBER;
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : '-';
+const say = (result, session) => console.log(JSON.stringify({ result, session_id: session, total_cost_usd: 0, usage: {} }));
+if (prompt.includes('is waiting for your answer')) {
+  fs.appendFileSync(${JSON.stringify(log)}, me + ' answer resume=' + resume + '\\n');
+  say('bruno says yes', 'answer-' + me);
+} else if (prompt.includes('first round')) {
+  say('\`\`\`crew\\ntask add: ' + me + ' work\\ndone: looked\\n\`\`\`', 'main-' + me);
+} else if (me === 'ana' && !prompt.includes('Answers to what you asked')) {
+  setTimeout(() => say('\`\`\`crew\\nask bruno: ready?\\ndone: asked\\n\`\`\`', 'main-ana'), 100);
+} else {
+  setTimeout(() => say('\`\`\`crew\\ndone: worked\\n\`\`\`', 'main-' + me), me === 'bruno' ? 1500 : 0);
+}
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'talk while working',
+      config: { members: [{ name: 'ana', provider: 'claude' }, { name: 'bruno', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+    });
+    assert.equal(readFileSync(log, 'utf8').trim(), 'bruno answer resume=-', 'the answer did not reuse the busy session');
+    const store = new Store(join(repo, '.crew', 'crew.db'));
+    const bruno = store.listMembers(result.runId).find((m) => m.name === 'bruno');
+    store.close();
+    assert.equal(bruno?.session, 'main-bruno', "bruno's own conversation was not replaced by the answer's");
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('an answer before a member\'s first turn does not become its conversation', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-early-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const log = join(dir, 'calls.log');
+  // ana leads and asks bruno before bruno has had a turn of its own.
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const prompt = args[args.indexOf('-p') + 1];
+const me = process.env.CREW_MEMBER;
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : '-';
+const answering = prompt.includes('is waiting for your answer');
+fs.appendFileSync(${JSON.stringify(log)}, [me, answering ? 'answer' : 'turn', 'resume=' + resume, prompt.includes('Protocol rules:') ? 'rules' : 'norules'].join(' ') + '\\n');
+const say = (result, session) => console.log(JSON.stringify({ result, session_id: session, total_cost_usd: 0, usage: {} }));
+if (answering) say('yes', 'answer-' + me);
+else if (me === 'ana' && prompt.includes('first round') && !prompt.includes('Answers to what you asked')) say('\`\`\`crew\\nask bruno: ready?\\ndone: asked\\n\`\`\`', 'main-ana');
+else if (me === 'ana' && prompt.includes('Answers to what you asked')) say('\`\`\`crew\\ntask add for bruno: do it\\ndone: handed\\n\`\`\`', 'main-ana');
+else say('\`\`\`crew\\ndone: worked\\n\`\`\`', 'main-' + me);
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    await runTeam({
+      repo,
+      goal: 'ask early',
+      config: { members: [{ name: 'ana', provider: 'claude' }, { name: 'bruno', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+      flow: 'lead',
+      lead: 'ana',
+    });
+    const bruno = readFileSync(log, 'utf8').trim().split('\n').filter((l) => l.startsWith('bruno '));
+    assert.deepEqual(bruno, ['bruno answer resume=- norules', 'bruno turn resume=- rules'], "bruno's first turn starts its own conversation, with the rules");
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('one failed call among good ones does not mark the run failed', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-flaky-'));
+  const counter = join(repo, 'calls');
+  // Fails its first call, then works: a timeout or a hiccup, not a failed run.
+  const command = `n=$(cat ${counter} 2>/dev/null || echo 0); echo $((n+1)) > ${counter}; [ "$n" = 0 ] && exit 1; printf '%s\\n' '\`\`\`crew' 'task add: x' 'done: ok' '\`\`\`'`;
+  const result = await runTeam({
+    repo,
+    goal: 'flaky',
+    config: { members: [{ name: 'ana', provider: 'custom', command }], limits: { maxTurns: 2, timeoutSeconds: 30 } },
+  });
+  assert.equal(result.failures.length, 1);
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  assert.equal(store.getRun(result.runId)?.status, 'done');
+  store.close();
+});
+
+test('peers of one round cannot cross the budget together', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-together-'));
+  const { dir } = stubClaude(); // every call costs $0.60
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'three at once',
+      config: {
+        members: ['a', 'b', 'c'].map((name) => ({ name, provider: 'claude' })),
+        limits: { maxTurns: 2, timeoutSeconds: 30 },
+      },
+      maxUsd: 2.5,
+    });
+    // Round 0: three unpriced calls, $1.80. Round 1: each expects $0.60 and $2.50 holds
+    // only one more; checked one by one before any paid, all three would have run.
+    assert.equal(result.spend.calls, 4);
+    assert.ok((result.spend.costUsd ?? 0) <= 2.5, `spent ${result.spend.costUsd}`);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('peers that add and close in the same block close their own task, not a guessed id', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ownclose-'));
+  // Both add and close at once, as two real peers did; a guessed "#1" would be one member's only.
+  const command = `printf '%s\\n' '\`\`\`crew' "task add: $CREW_MEMBER part" "task done: $CREW_MEMBER did it" 'done: ok' '\`\`\`'`;
+  const result = await runTeam({
+    repo,
+    goal: 'split it',
+    config: { members: [{ name: 'ana', provider: 'custom', command }, { name: 'bruno', provider: 'custom', command }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+  });
+  assert.deepEqual(result.tasks.map((t) => [t.title, t.assignee, t.status, t.result]).sort(), [
+    ['ana part', 'ana', 'done', 'ana did it'],
+    ['bruno part', 'bruno', 'done', 'bruno did it'],
+  ]);
+});
+
+test('a dropped task is news for whoever was working it', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-drop-'));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  store.close();
+  // ana hands a task to bruno, then drops it in the same block: bruno must hear.
+  const ana = `printf '%s\\n' '\`\`\`crew' 'task add for bruno: write it' 'task drop #1: not needed after all' 'done: ok' '\`\`\`'`;
+  const result = await runTeam({
+    repo,
+    goal: 'drop it',
+    config: { members: [{ name: 'ana', provider: 'custom', command: ana }, { name: 'bruno', provider: 'custom', command: 'true' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+    flow: 'lead',
+    lead: 'ana',
+  });
+  const dropped = result.tasks.find((t) => t.title === 'write it');
+  assert.match(dropped?.result ?? '', /dropped by ana/);
+  const after = new Store(join(repo, '.crew', 'crew.db'));
+  assert.ok(after.messages(result.runId).some((m) => m.to_name === 'bruno' && /dropped #/.test(m.body)));
+  after.close();
+});
+
+test('the report marks a dropped task apart and keeps git status columns', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-report-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+  git('init', '-q');
+  writeFileSync(join(repo, 'a.txt'), 'one\n');
+  git('add', '-A');
+  git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-qm', 'init');
+  // Edits a tracked file, adds a task, then drops it as a duplicate.
+  const command = `printf 'two\\n' >> a.txt; printf '%s\\n' '\`\`\`crew' 'task add unowned: a duplicate' 'task drop #1: duplicate' 'done: ok' '\`\`\`'`;
+  const result = await runTeam({ repo, goal: 'drop it', config: { members: [{ name: 'ana', provider: 'custom', command }], limits: { maxTurns: 1, timeoutSeconds: 30 } } });
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.match(report, /- \[-\] #1 nobody: a duplicate/);
+  assert.match(report, /^ M a\.txt$/m, 'the leading space of a modified file is kept');
 });
