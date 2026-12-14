@@ -133,3 +133,13 @@ test('the board says which id the next task gets, since ids run across runs', ()
   assert.match(renderBoard(store, 'new'), /a task added now gets #2/);
   store.close();
 });
+
+test('peers starting together are told how to split the goal, and only then', () => {
+  const crew: Config = { members: [{ name: 'ana', provider: 'claude', role: 'review' }, { name: 'bruno', provider: 'agy' }] };
+  const first = peerPrompt({ ...base, config: crew, member: crew.members[1], round: 0 });
+  assert.match(first, /ana \(review\) start this round too/);
+  assert.match(first, /whoever comes first in this order takes it: ana, bruno/);
+  assert.doesNotMatch(peerPrompt({ ...base, config: crew, member: crew.members[1] }), /start this round too/);
+  const alone: Config = { members: [{ name: 'ana', provider: 'claude' }] };
+  assert.doesNotMatch(peerPrompt({ ...base, config: alone, member: alone.members[0], round: 0 }), /start this round too/);
+});
