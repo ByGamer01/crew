@@ -84,6 +84,11 @@ test('work mode keeps the claiming instructions', () => {
   assert.doesNotMatch(prompt, /PLANNING phase/);
 });
 
+test('peers learn the run ends with the board, so a review goes on it', () => {
+  assert.match(peerPrompt({ ...base, mode: 'work' }), /run ends once every task on the board is closed/);
+  assert.doesNotMatch(peerPrompt({ ...base, round: 0, mode: 'plan' }), /run ends once every task/);
+});
+
 test('a mode switch is announced in the next prompt', () => {
   const toWork = peerPrompt({ ...base, mode: 'work', modeChanged: true });
   assert.match(toWork, /switched this run to WORK mode/);
