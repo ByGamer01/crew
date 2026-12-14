@@ -418,3 +418,27 @@ test('one failed call among good ones does not mark the run failed', async () =>
   assert.equal(store.getRun(result.runId)?.status, 'done');
   store.close();
 });
+
+test('peers of one round cannot cross the budget together', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-together-'));
+  const { dir } = stubClaude(); // every call costs $0.60
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'three at once',
+      config: {
+        members: ['a', 'b', 'c'].map((name) => ({ name, provider: 'claude' })),
+        limits: { maxTurns: 2, timeoutSeconds: 30 },
+      },
+      maxUsd: 2.5,
+    });
+    // Round 0: three unpriced calls, $1.80. Round 1: each expects $0.60 and $2.50 holds
+    // only one more; checked one by one before any paid, all three would have run.
+    assert.equal(result.spend.calls, 4);
+    assert.ok((result.spend.costUsd ?? 0) <= 2.5, `spent ${result.spend.costUsd}`);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});

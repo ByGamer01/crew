@@ -132,6 +132,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const lastModeSent = new Map<string, RunMode>();
     // shortcut: the budget is per pass (a start or one follow-up), so a chat that hit it can still be continued; the report shows the whole run's cost.
     let spentUsd = 0;
+    // What the calls still running are expected to cost: a parallel round checks
+    // every member before any of them has paid.
+    let pending = 0;
     let budgetHit = false;
     let rounds = 0;
     /** Turns already taken in this run, so a continued run numbers on from where it stopped. */
@@ -161,11 +164,11 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       if (budgetUsd === null) return false;
       const expected = lastCost.get(member.name);
       if (expected === undefined) {
-        if (spentUsd < budgetUsd) return false;
+        if (spentUsd + pending < budgetUsd) return false;
         noteBudgetHit();
         return true;
       }
-      if (spentUsd + expected <= budgetUsd) return false;
+      if (spentUsd + pending + expected <= budgetUsd) return false;
       noteBudgetHit();
       return true;
     };
@@ -266,13 +269,19 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       // that prompt had no protocol rules, and its real turn would then skip them.
       const own = !busy.has(member.name) && !(part.startsWith('-answer') && !sessions.has(member.name));
       if (own) busy.add(member.name);
+      // Reserved before the first await, so the next member checked this round sees it.
+      const hold = lastCost.get(member.name) ?? 0;
+      pending += hold;
       const call = await invoke({
         repo: cwdFor(member),
         member,
         prompt,
         timeoutSeconds,
         session: own ? (sessions.get(member.name) ?? null) : null,
-      }).finally(() => own && busy.delete(member.name));
+      }).finally(() => {
+        pending -= hold;
+        if (own) busy.delete(member.name);
+      });
       rememberRecap(member.name, others);
       if (call.session && own) {
         sessions.set(member.name, call.session);
