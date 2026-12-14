@@ -1,12 +1,10 @@
-import { exec } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { Store, type RunMode, type UsageTotals } from './db.ts';
 import { parseDirectives } from './protocol.ts';
 import { resolveFlow, type MemberConfig, type RunOptions } from './config.ts';
 import { peerPrompt, renderBoard, renderInbox, type FlowView } from './prompt.ts';
-import { invoke, type Call } from './invoke.ts';
+import { invoke, runShell, type Call } from './invoke.ts';
 import { describeUsage, getProvider } from './providers.ts';
 import { buildReport } from './report.ts';
 import {
@@ -419,10 +417,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
      */
     /** The check's failure output, or null when it passes. */
     const check = (cwd: string) =>
-      promisify(exec)(config.check as string, { cwd, timeout: timeoutSeconds * 1000, maxBuffer: 16 * 1024 * 1024 }).then(
-        () => null,
-        (e: { stdout?: string; stderr?: string; message: string }) =>
-          `${e.stdout ?? ''}${e.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n') || e.message,
+      runShell(config.check as string, cwd, timeoutSeconds * 1000).then(({ ok, output }) =>
+        ok ? null : output.trim().split('\n').slice(-40).join('\n') || 'failed with no output',
       );
     // A check that keeps failing for reasons outside the task (a broken test
     // elsewhere, a typo in the command) must not reopen it forever.

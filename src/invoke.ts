@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { getProvider, parseOutput, which, type Usage } from './providers.ts';
 import type { MemberConfig } from './config.ts';
 
@@ -70,8 +70,7 @@ export function invoke(args: {
     const parsed = () => parseOutput(provider.id, out);
 
     const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 5000);
+      if (child.pid) killTree(child.pid);
       finish({ ...parsed(), text: out, error: `timed out after ${args.timeoutSeconds}s`, exitCode: null });
     }, args.timeoutSeconds * 1000);
 
@@ -93,5 +92,73 @@ export function invoke(args: {
 
     if (inv.stdin) child.stdin.end(inv.stdin);
     else child.stdin.end();
+  });
+}
+
+/**
+ * Stops a process and everything it started. Killing only the child left a
+ * shell's own children (a custom command, a CLI's tools) editing the repo
+ * into the next round.
+ */
+export function killTree(pid: number) {
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    } catch {
+      /* already gone */
+    }
+    return;
+  }
+  // Listed once, before anything dies: an orphan's parent becomes init and the tree is lost.
+  const children = new Map<number, number[]>();
+  try {
+    for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).split('\n')) {
+      const [child, parent] = line.trim().split(/\s+/).map(Number);
+      if (child) children.set(parent, [...(children.get(parent) ?? []), child]);
+    }
+  } catch {
+    /* no ps: the child alone */
+  }
+  const tree: number[] = [];
+  const walk = (p: number) => {
+    tree.push(p);
+    for (const c of children.get(p) ?? []) walk(c);
+  };
+  walk(pid);
+  const signal = (sig: NodeJS.Signals) => {
+    for (const p of tree) {
+      try {
+        process.kill(p, sig);
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  signal('SIGTERM');
+  setTimeout(() => signal('SIGKILL'), 5000).unref();
+}
+
+/** Runs a shell command; resolves with its output and whether it passed. A timeout kills its whole tree. */
+export function runShell(command: string, cwd: string, timeoutMs: number): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, { cwd, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    const keep = (d: string) => {
+      output = (output + d).slice(-64 * 1024);
+    };
+    child.stdout.setEncoding('utf8').on('data', keep);
+    child.stderr.setEncoding('utf8').on('data', keep);
+    const timer = setTimeout(() => {
+      if (child.pid) killTree(child.pid);
+      keep(`\ntimed out after ${Math.round(timeoutMs / 1000)}s`);
+    }, timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ ok: false, output: e.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0, output });
+    });
   });
 }
