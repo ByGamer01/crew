@@ -24,7 +24,7 @@ Setup should cost one command and tell the truth: the team cannot run a CLI that
 3. Write `{ members, limits: { maxTurns: 4, timeoutSeconds: 900 } }` — `src/cli.ts:111`.
 4. `doctor`: Agents section via `describe` per provider — `src/cli.ts:126`; Config section re-loads `crew.json` and re-checks each member — `src/cli.ts:133`.
 
-Citations: `src/cli.ts:93`, `src/cli.ts:99`, `src/auth.ts:99`
+Citations: `src/cli.ts:93`, `src/cli.ts:99`, `src/auth.ts:112`
 
 ## If you change this
 
