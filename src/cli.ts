@@ -123,9 +123,9 @@ function authLabel(auth: ProviderAuth) {
   return [`signed in ${auth.account ?? ''}`.trim(), auth.plan, auth.note].filter(Boolean).join(' · ');
 }
 
-function cmdDoctor() {
+async function cmdDoctor() {
   heading('Agents');
-  for (const auth of authStatuses(true)) {
+  for (const auth of await authStatuses(true)) {
     const mark = auth.installed ? green('✓') : dim('·');
     const detail = auth.installed ? authLabel(auth) : `not installed${auth.install ? ` · ${auth.install}` : ''}`;
     line(`  ${mark} ${auth.id.padEnd(10)} ${dim(auth.version ?? '')} ${dim(`· ${detail}`)}`);
@@ -149,11 +149,11 @@ function cmdDoctor() {
   }
 }
 
-function cmdLogin(provider?: string) {
+async function cmdLogin(provider?: string) {
   const known = allProviders().filter((p) => p.id !== 'custom').map((p) => p.id);
   if (!provider) {
     heading('Providers');
-    for (const auth of authStatuses()) {
+    for (const auth of await authStatuses()) {
       const mark = auth.signedIn === true ? green('✓') : auth.installed ? cyan('·') : dim('·');
       line(`  ${mark} ${auth.id.padEnd(10)} ${authLabel(auth)}`);
     }
@@ -174,12 +174,12 @@ function cmdLogin(provider?: string) {
   line(dim('The browser opens and the CLI asks for the code. Nothing leaves this machine.'));
   // stdio inherited: the sign-in prompt belongs to the user's terminal.
   spawnSync(command.cmd, command.args, { stdio: 'inherit', shell: command.shell ?? false });
-  const auth = authStatus(provider);
+  const auth = await authStatus(provider);
   if (auth.signedIn === true) ok(`signed in ${auth.account ?? ''} ${auth.plan ? `(${auth.plan})` : ''}`.trim());
   else warn(`still not signed in${auth.note ? `: ${auth.note}` : ''}`);
 }
 
-function cmdLogout(provider?: string) {
+async function cmdLogout(provider?: string) {
   if (!provider) {
     fail('usage: crew logout <provider>');
     process.exit(1);
@@ -189,7 +189,7 @@ function cmdLogout(provider?: string) {
     fail(`crew cannot sign ${provider} out here`);
     process.exit(1);
   }
-  const auth = signOut(provider);
+  const auth = await signOut(provider);
   if (auth.signedIn === false) ok(`signed out of ${provider}`);
   else warn(`${provider} still reports a session${auth.account ? ` (${auth.account})` : ''}`);
 }
@@ -565,17 +565,17 @@ async function main() {
       await cmdInit(flags.force === true);
       return;
     case 'doctor':
-      cmdDoctor();
+      await cmdDoctor();
       return;
     case 'up':
     case 'run':
       await cmdUp(positional.join(' '), flags);
       return;
     case 'login':
-      cmdLogin(positional[0]);
+      await cmdLogin(positional[0]);
       return;
     case 'logout':
-      cmdLogout(positional[0]);
+      await cmdLogout(positional[0]);
       return;
     case 'status':
       cmdStatus(positional[0]);

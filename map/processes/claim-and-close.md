@@ -15,7 +15,7 @@ Input is a reply's directives; movement is one `apply` pass per turn applying ea
 
 ## Why this shape
 
-Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:307`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:316`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
+Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:313`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:322`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
 
 ## Steps
 
@@ -25,7 +25,7 @@ Ownership is enforced by guarded SQL updates, not by the agents' good behaviour:
 4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:335`.
 5. `done` directive: parsed, no-op — `src/run.ts:328`.
 
-Citations: `src/run.ts:310`, `src/db.ts:302`, `src/db.ts:313`
+Citations: `src/run.ts:310`, `src/db.ts:308`, `src/db.ts:319`
 
 ## If you change this
 

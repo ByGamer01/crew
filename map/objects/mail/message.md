@@ -17,11 +17,11 @@ Peers are separate CLI processes that cannot see each other; the mailbox is the 
 ## Shape
 
 - Columns: `id`, `run_id`, `from_name`, `to_name`, `task_id` (nullable), `body`, `read` (0|1), `created_at` — `src/db.ts:102`.
-- Written by `Store.send` (`src/db.ts:345`), only via the `msg` directive applied in the loop (`src/run.ts:345`).
-- Read cycle: `unreadFor` selects `read = 0` for one member (`src/db.ts:352`); the loop marks exactly that batch read after the member's turn (`src/run.ts:462`) — mail sent during a round is first seen the next round.
+- Written by `Store.send` (`src/db.ts:351`), only via the `msg` directive applied in the loop (`src/run.ts:345`).
+- Read cycle: `unreadFor` selects `read = 0` for one member (`src/db.ts:358`); the loop marks exactly that batch read after the member's turn (`src/run.ts:462`) — mail sent during a round is first seen the next round.
 - `to_name` is not validated against the member list: a typo'd addressee's mail simply sits unread; the parser only checks the shape — `src/protocol.ts:35`.
 
-Citations: `src/db.ts:102`, `src/db.ts:345`, `src/db.ts:352`, `src/run.ts:462`
+Citations: `src/db.ts:102`, `src/db.ts:351`, `src/db.ts:358`, `src/run.ts:462`
 
 ## Connected to
 

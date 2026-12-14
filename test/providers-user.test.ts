@@ -11,7 +11,7 @@ import { createUiServer } from '../src/server.ts';
 // Every test here writes the user's providers file into a scratch home.
 process.env.CREW_HOME = mkdtempSync(join(tmpdir(), 'crew-home-'));
 
-test('a provider of your own is saved, runs its command and reports its status', () => {
+test('a provider of your own is saved, runs its command and reports its status', async () => {
   const bin = mkdtempSync(join(tmpdir(), 'crew-mine-'));
   const agent = join(bin, 'my-agent');
   writeFileSync(agent, '#!/bin/sh\necho "ok"\n', { mode: 0o755 });
@@ -25,7 +25,7 @@ test('a provider of your own is saved, runs its command and reports its status',
     assert.equal(call.shell, true);
     assert.equal(call.cmd, `${agent} --print 'it'\\''s here'`);
 
-    const auth = authStatus('mine');
+    const auth = await authStatus('mine');
     assert.equal(auth.installed, true);
     assert.equal(auth.signedIn, true);
     assert.equal(auth.account, 'pat@example.com');

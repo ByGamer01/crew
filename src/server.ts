@@ -195,7 +195,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/providers') {
-        json(res, 200, { providers: authStatuses(url.searchParams.get('refresh') === '1') });
+        json(res, 200, { providers: await authStatuses(url.searchParams.get('refresh') === '1') });
         return;
       }
 
@@ -207,7 +207,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         invalidateAuth();
-        json(res, 200, { providers: authStatuses(true) });
+        json(res, 200, { providers: await authStatuses(true) });
         return;
       }
 
@@ -215,7 +215,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         const payload = JSON.parse((await readBody(req)) || '{}') as { id?: string };
         removeUserProvider(payload.id ?? '');
         invalidateAuth();
-        json(res, 200, { providers: authStatuses(true) });
+        json(res, 200, { providers: await authStatuses(true) });
         return;
       }
 
@@ -325,7 +325,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `crew cannot sign ${provider} out here` });
           return;
         }
-        json(res, 200, { provider: signOut(provider) });
+        json(res, 200, { provider: await signOut(provider) });
         return;
       }
 
