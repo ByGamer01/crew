@@ -29,7 +29,7 @@ The program is only the scrum master: it never decides what the work is, and it 
 5. An `ask` puts the question to that teammate at once, in its own conversation, and resumes the asker in the same round with the answer; once per turn — `src/run.ts:379`.
 6. With a `check` command in crew.json, crew runs it after a round that closed tasks; a failure reopens them for their closer with the output — `src/run.ts:475`.
 7. Closing a task someone else wrote sends its author `closed #id: result` — how a lead hears back — `src/run.ts:344`.
-8. Write `report.md` and `run.json`; finish `failed` only if *every* member failed — `src/run.ts:555`.
+8. Write `report.md` and `run.json`; finish `failed` only if no call got through — `src/run.ts:560`.
 
 Citations: `src/run.ts:54`, `src/run.ts:476`, `src/run.ts:496`
 
