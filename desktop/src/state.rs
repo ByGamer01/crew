@@ -36,6 +36,13 @@ pub struct Task {
     pub waits_for: Option<i64>,
 }
 
+impl Task {
+    /// Taken off the board as a duplicate or obsolete (`task drop`): closed, but not work done.
+    pub fn dropped(&self) -> bool {
+        self.status == "done" && self.result.as_deref().is_some_and(|r| r.starts_with("dropped by "))
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Message {
     pub from: String,
@@ -293,6 +300,16 @@ mod tests {
         assert_eq!(run(serde_json::json!({ "check_passed": 1 })), Some(true));
         assert_eq!(run(serde_json::json!({ "check_passed": 0 })), Some(false));
         assert_eq!(run(serde_json::json!({ "check_passed": null })), None);
+    }
+
+    #[test]
+    fn a_dropped_task_is_told_apart_from_done_work() {
+        let v = serde_json::json!({ "tasks": [
+            { "id": 1, "status": "done", "result": "dropped by agy: duplicate of #2" },
+            { "id": 2, "status": "done", "result": "added multiply" },
+        ]});
+        let dropped: Vec<bool> = parse_run(&v).tasks.iter().map(Task::dropped).collect();
+        assert_eq!(dropped, vec![true, false]);
     }
 
     #[test]

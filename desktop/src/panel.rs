@@ -9,17 +9,18 @@ fn note(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div().py_2().text_size(px(12.)).text_color(MUTED).child(text.into())
 }
 
-/// The run's tasks: unclaimed, waiting, in progress, done. Empty sections are left out.
+/// The run's tasks: unclaimed, waiting, in progress, done, dropped. Empty sections are left out.
 pub fn board(run: &RunDetail) -> gpui::AnyElement {
     if run.tasks.is_empty() {
         return note("no tasks on the board yet").into_any_element();
     }
     let open = |t: &&Task| t.status != "done" && t.waits_for.is_none();
-    let sections: [(&str, Vec<&Task>); 4] = [
+    let sections: [(&str, Vec<&Task>); 5] = [
         ("Unclaimed", run.tasks.iter().filter(open).filter(|t| t.assignee.is_none()).collect()),
         ("Waiting", run.tasks.iter().filter(|t| t.waits_for.is_some()).collect()),
         ("In progress", run.tasks.iter().filter(open).filter(|t| t.assignee.is_some()).collect()),
-        ("Done", run.tasks.iter().filter(|t| t.status == "done").collect()),
+        ("Done", run.tasks.iter().filter(|t| t.status == "done" && !t.dropped()).collect()),
+        ("Dropped", run.tasks.iter().filter(|t| t.dropped()).collect()),
     ];
     div()
         .flex()
