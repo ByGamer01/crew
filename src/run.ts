@@ -196,9 +196,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
     /** Everything a member needs this round, built once so the turn and the bookkeeping agree. */
     const promptFor = (member: MemberConfig, round: number, stage?: number) => {
-      const kickoff = round === 0 && !resumed;
-      const unread = kickoff ? [] : store.unreadFor(runId, member.name);
-      const mine = kickoff ? [] : store.openTasksFor(runId, member.name);
+      // In round 0 whoever went first may already have written to this member.
+      const unread = store.unreadFor(runId, member.name);
+      const mine = store.openTasksFor(runId, member.name);
       const others = freshRecap(member.name);
       const tree = treeFor(member);
       // A resumed session already carries the rules; repeating them is paid input.

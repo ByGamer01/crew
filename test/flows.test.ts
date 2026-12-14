@@ -207,4 +207,7 @@ test('working peers open with the first member alone; the rest start from its bo
   const prompt = (who: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', `${who}-00.md`), 'utf8');
   assert.match(prompt('bruno'), /ana went first and wrote the split/);
   assert.match(prompt('cara'), /ana went first/);
+  // What the opener wrote reaches them now, not a round later.
+  assert.match(prompt('bruno'), /Inbox[^\n]*\n[^\n]*the design is in DESIGN\.md/);
+  assert.match(prompt('cara'), /Your open tasks:\n- #\d+ document the guard/);
 });
