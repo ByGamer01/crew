@@ -150,7 +150,7 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
 
 ## How it works
 
-1. **First look.** Every member reads the repository and writes the work it is taking (`task add:`), leaves work for anyone (`task add unowned:`), or hands it to a teammate (`task add for codex:`). The plan is what the team wrote.
+1. **First look.** Every member reads the repository and writes the work it is taking (`task add:`), leaves work for anyone (`task add unowned:`), or hands it to a teammate (`task add for codex:`). Work that has to wait says so (`task add after #3:`): nobody claims it, and its owner is not woken for it, until #3 is closed. The plan is what the team wrote.
 2. **Rounds.** Every member with something to do or mail to read gets one turn, all in parallel. A turn is one CLI call whose prompt carries the board, its own tasks, its inbox and one line per teammate saying what they did last. The next turn continues the same CLI conversation (`--resume`), so nobody re-reads the repo from scratch.
 3. **The protocol.** A CLI cannot call back into crew, so each reply ends with a block crew parses:
 
@@ -159,6 +159,7 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
    task claim 3
    task done 3: added the guard in src/pay.ts and covered it
    task add for codex: cover the 402 path with a test
+   task add for agy after #4: document the 402 response once the test is in
    msg agy #3: reuse the guard, do not write a second one
    ask codex: which test covers the 402 path today?
    msg human: should reduced VAT rates be set per product?
@@ -279,7 +280,7 @@ Use the same provider twice with different roles for two seats on one subscripti
 - Rounds are synchronous: a fast peer waits for the slow one.
 - With worktrees on, peers do not see each other's edits while they work.
 - The budget prices a call with that member's last one, so a call that suddenly costs more can cross it by the difference.
-- The board is flat: no task dependencies yet.
+- A task waits for one other task at most, and the window's panel does not mark it as waiting yet (the board in the prompts and `crew status` does).
 
 ## Development
 

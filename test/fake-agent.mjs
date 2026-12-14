@@ -24,7 +24,11 @@ if (prompt.includes('Answers to what you asked')) {
   process.exit(0);
 }
 
-if (prompt.includes('the lead of a crew')) {
+if (prompt.includes('the lead of a crew') && prompt.includes('test once it exists')) {
+  // The tests must wait for the guard: the board says which id the guard's task gets.
+  const next = Number(/gets #(\d+)/.exec(prompt)?.[1]);
+  if (prompt.includes('first round')) lines.push('task add for bruno: write the guard', `task add for cara after #${next}: test the guard`);
+} else if (prompt.includes('the lead of a crew')) {
   if (prompt.includes('first round')) {
     lines.push('task add for bruno: write the guard', 'task add for cara: test the guard');
   } else if (prompt.includes('closed #1:') && !prompt.includes('- #3 ')) {

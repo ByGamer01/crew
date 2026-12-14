@@ -48,3 +48,13 @@ test("crew log for one member shows its answers and what it did after asking", (
   for (const f of ['ana-00.md', 'ana-01-after.md', 'ana-01-answer-bruno.md']) assert.match(out, new RegExp(f));
   assert.doesNotMatch(out, /bruno-00|ana-bob/);
 });
+
+test('crew status marks a task that waits for another', () => {
+  const dir = repo();
+  const store = new Store(join(dir, '.crew', 'crew.db'));
+  store.createRun('2026-01-01_00-00-00', 'goal', 'work');
+  const first = store.addTask('2026-01-01_00-00-00', 'write the guard', 'ana');
+  store.addTask('2026-01-01_00-00-00', 'test the guard', 'bruno', 'ana', true, first);
+  store.close();
+  assert.match(crew(dir, 'status'), new RegExp(`test the guard \\(waits for #${first}\\)`));
+});

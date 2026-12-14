@@ -25,6 +25,7 @@ const PROTOCOL_RULES = [
   '  task add: <a task you are taking; it becomes yours>',
   '  task add unowned: <work for whoever wants it>',
   '  task add for <member>: <a task you hand to that teammate>',
+  '  task add after #<id>: <work that can only start once that task is closed> (also with for <member> or unowned)',
   '  task claim <id>',
   '  task done <id>: <what you changed>',
   '  msg <member>: <message>',
@@ -49,7 +50,9 @@ export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   const hidden = Math.max(0, done.length - doneLimit);
   const shown = tasks.filter((t) => t.status !== 'done' || done.indexOf(t) >= hidden);
   const line = (t: (typeof tasks)[number]) => {
-    const who = t.status === 'done' ? 'done' : t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
+    const blocker = t.status === 'open' && t.after ? tasks.find((b) => b.id === t.after && b.status === 'open') : undefined;
+    const owner = t.assignee ? `claimed by ${t.assignee}` : 'unclaimed';
+    const who = t.status === 'done' ? 'done' : blocker ? `${owner}, waits for #${blocker.id}` : owner;
     return `- #${t.id} [${who}] ${t.title}${t.result ? ` — ${t.result}` : ''}`;
   };
   return [

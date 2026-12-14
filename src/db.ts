@@ -38,6 +38,8 @@ export type TaskRow = {
   created_at?: string;
   /** 1 when its author handed it to someone else (`task add for`), not when it was claimed. */
   given?: number;
+  /** The task this one waits for: nobody works it, claims it or is woken for it until that one closes. */
+  after?: number | null;
 };
 
 export type MessageRow = {
@@ -50,7 +52,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /** Columns added after version 4, with defaults, so older databases keep their history. */
 const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
@@ -62,6 +64,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['members', 'session', 'session text'],
   ['members', 'effort', 'effort text'],
   ['tasks', 'given', 'given integer not null default 0'],
+  ['tasks', 'after', 'after integer'],
 ];
 
 const SCHEMA = `
@@ -97,6 +100,7 @@ create table if not exists tasks (
   result text,
   author text,
   given integer not null default 0,
+  after integer,
   created_at text not null
 );
 create table if not exists messages (
@@ -278,10 +282,10 @@ export class Store {
     this.db.prepare('update members set turns = turns + 1 where run_id = ? and name = ?').run(runId, name);
   }
 
-  addTask(runId: string, title: string, assignee: string | null, author: string | null = null, given = false) {
+  addTask(runId: string, title: string, assignee: string | null, author: string | null = null, given = false, after: number | null = null) {
     const info = this.db
-      .prepare('insert into tasks(run_id, title, assignee, author, given, created_at) values (?, ?, ?, ?, ?, ?)')
-      .run(runId, title, assignee, author, given ? 1 : 0, now());
+      .prepare('insert into tasks(run_id, title, assignee, author, given, after, created_at) values (?, ?, ?, ?, ?, ?, ?)')
+      .run(runId, title, assignee, author, given ? 1 : 0, after, now());
     return Number(info.lastInsertRowid);
   }
 
@@ -293,28 +297,28 @@ export class Store {
 
   listTasks(runId: string) {
     return this.db
-      .prepare('select id, title, assignee, status, result, author, given, created_at from tasks where run_id = ? order by id')
+      .prepare('select id, title, assignee, status, result, author, given, after, created_at from tasks where run_id = ? order by id')
       .all(runId) as TaskRow[];
   }
 
   openTasksFor(runId: string, assignee: string) {
     return this.db
       .prepare(
-        "select id, title, assignee, status, result, author from tasks where run_id = ? and assignee = ? and status = 'open' order by id",
+        "select id, title, assignee, status, result, author from tasks where run_id = ? and assignee = ? and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.id = tasks.after and dep.status = 'open') order by id",
       )
       .all(runId, assignee) as TaskRow[];
   }
 
   unclaimedTasks(runId: string) {
     return this.db
-      .prepare("select id, title, assignee, status, result, author from tasks where run_id = ? and assignee is null and status = 'open' order by id")
+      .prepare("select id, title, assignee, status, result, author from tasks where run_id = ? and assignee is null and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.id = tasks.after and dep.status = 'open') order by id")
       .all(runId) as TaskRow[];
   }
 
   /** First writer wins; claiming your own task again is a no-op that succeeds. */
   claimTask(runId: string, id: number, assignee: string) {
     const task = this.getTask(runId, id);
-    if (!task || task.status !== 'open') return false;
+    if (!task || task.status !== 'open' || this.waitsFor(runId, id) !== null) return false;
     if (task.assignee) return task.assignee === assignee;
     const info = this.db
       .prepare("update tasks set assignee = ? where run_id = ? and id = ? and assignee is null and status = 'open'")
@@ -335,6 +339,14 @@ export class Store {
   /** Puts a closed task back on its closer's list, e.g. after the check failed. */
   reopenTask(runId: string, id: number, assignee: string) {
     this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and id = ?").run(assignee, runId, id);
+  }
+
+  /** The open task this one waits for, or null when it can be worked. */
+  waitsFor(runId: string, id: number): number | null {
+    const row = this.db
+      .prepare("select dep.id from tasks t join tasks dep on dep.run_id = t.run_id and dep.id = t.after where t.run_id = ? and t.id = ? and dep.status = 'open'")
+      .get(runId, id) as { id: number } | undefined;
+    return row?.id ?? null;
   }
 
   getTask(runId: string, id: number) {

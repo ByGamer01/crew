@@ -23,7 +23,7 @@
 
 export type Directive =
   | { kind: 'msg'; to: string; taskId: number | null; body: string }
-  | { kind: 'task-add'; title: string; unowned: boolean; for: string | null }
+  | { kind: 'task-add'; title: string; unowned: boolean; for: string | null; after?: number }
   | { kind: 'task-claim'; id: number }
   | { kind: 'task-done'; id: number; result: string }
   | { kind: 'done'; summary: string }
@@ -87,7 +87,11 @@ function parseBlock(body: string): Directive[] {
 
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.trimEnd();
-    const trimmed = line.trim();
+    let trimmed = line.trim();
+    // `task add [for x | unowned] after #3: …` waits for #3; the rest parses as a plain add.
+    const waits = /^(task\s+add\b[^:]*?)\s+after\s+#?(\d+)\s*:/i.exec(trimmed);
+    const after = waits ? Number(waits[2]) : undefined;
+    if (waits) trimmed = `${waits[1]}:${trimmed.slice(waits[0].length)}`;
 
     if (!trimmed) {
       if (current?.kind === 'msg') current.body += '\n';
@@ -117,14 +121,14 @@ function parseBlock(body: string): Directive[] {
 
     const addFor = ADD_FOR.exec(trimmed);
     if (addFor) {
-      current = { kind: 'task-add', title: addFor[2].trim(), unowned: false, for: addFor[1].toLowerCase() };
+      current = { kind: 'task-add', title: addFor[2].trim(), unowned: false, for: addFor[1].toLowerCase(), ...(after ? { after } : {}) };
       out.push(current);
       continue;
     }
 
     const add = ADD.exec(trimmed);
     if (add) {
-      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]), for: null };
+      current = { kind: 'task-add', title: add[2].trim(), unowned: Boolean(add[1]), for: null, ...(after ? { after } : {}) };
       out.push(current);
       continue;
     }

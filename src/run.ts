@@ -337,12 +337,20 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
               if (config.members.some((m) => m.name === d.for)) owner = d.for;
               else step(member.name, dim(`"${d.for}" is not in the crew; the task stays with ${member.name}`));
             }
-            store.addTask(runId, d.title, owner, member.name, owner !== null && owner !== member.name);
+            // Only a task already on this board can be waited for, which also rules out cycles.
+            let after = d.after ?? null;
+            if (after !== null && !store.getTask(runId, after)) {
+              step(member.name, dim(`#${after} does not exist; "${d.title}" does not wait`));
+              after = null;
+            }
+            const id = store.addTask(runId, d.title, owner, member.name, owner !== null && owner !== member.name, after);
+            if (after !== null) step(member.name, dim(`#${id} waits for #${after}`));
             step(member.name, dim(owner && owner !== member.name ? `→ ${owner}: ${d.title}` : `added task${owner ? '' : ' (unowned)'}: ${d.title}`));
             break;
           }
           case 'task-claim':
             if (store.claimTask(runId, d.id, member.name)) step(member.name, dim(`claimed #${d.id}`));
+            else if (store.waitsFor(runId, d.id) !== null) step(member.name, dim(`#${d.id} waits for #${store.waitsFor(runId, d.id)}`));
             else step(member.name, dim(`could not claim #${d.id} (already taken or closed)`));
             break;
           case 'task-done': {

@@ -19,7 +19,7 @@ Every member uses the same line forms to add, claim, close and hand out work and
 - Only the last ```` ```crew ```` block counts; a fenced sample inside it stays part of it — `src/protocol.ts:61`.
 - `Directive` union: `msg`, `task-add` (with `unowned` and `for`), `task-claim`, `task-done`, `done`, `ask` — `src/protocol.ts:24`.
 - Line forms: `task add:`, `task add unowned:`, `task add for <member>:` (also `task add @<member>:`), `task claim <id>`, `task done <id>:` (also `<id> done:`), `msg <member> [#<id>]:`, `ask <member>:` (answered within the round — `src/protocol.ts:45`), `done:` — `src/protocol.ts:34`, `src/protocol.ts:40`.
-- Continuation lines wrap onto the current `msg` / `task-done` / `done` but are dropped after a claim or an add; empty directives are filtered out at the end — `src/protocol.ts:157`.
+- Continuation lines wrap onto the current `msg` / `task-done` / `done` but are dropped after a claim or an add; empty directives are filtered out at the end — `src/protocol.ts:169`.
 
 Citations: `src/protocol.ts:24`, `src/protocol.ts:61`, `src/protocol.ts:51`
 

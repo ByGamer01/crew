@@ -164,3 +164,17 @@ test('with worktrees, the check passes only if it passes in every checkout', asy
 test('a lead that is not in the crew is refused before anything runs', async () => {
   await assert.rejects(runTeam({ repo: repo(), goal: 'x', config: crew('ana'), flow: 'lead', lead: 'zoe' }), /not in the crew/);
 });
+
+test('a task that waits for another is not worked, or woken for, until that one closes', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'write the guard, and its test once it exists', config: crew('ana', 'bruno', 'cara'), flow: 'lead', lead: 'ana' });
+  const { turns } = turnsOf(dir, result.runId);
+  // bruno writes the guard in round 1; cara is woken only after that, in round 2.
+  assert.ok(turns.includes('bruno@1'), turns.join(' '));
+  assert.ok(!turns.includes('cara@1'), `cara waited: ${turns.join(' ')}`);
+  assert.ok(turns.includes('cara@2'), turns.join(' '));
+  assert.deepEqual(result.tasks.map((t) => [t.title, t.assignee, t.status]), [
+    ['write the guard', 'bruno', 'done'],
+    ['test the guard', 'cara', 'done'],
+  ]);
+});

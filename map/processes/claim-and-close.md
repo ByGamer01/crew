@@ -15,17 +15,17 @@ Input is a reply's directives; movement is one `apply` pass per turn applying ea
 
 ## Why this shape
 
-Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:320`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:329`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
+Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:324`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:337`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
 
 ## Steps
 
 1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:328`.
 2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:334`.
-3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:345`.
-4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:349`.
-5. `done` directive: parsed, no-op — `src/run.ts:342`.
+3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:355`.
+4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:358`.
+5. `done` directive: parsed, no-op — `src/run.ts:350`.
 
-Citations: `src/run.ts:324`, `src/db.ts:315`, `src/db.ts:326`
+Citations: `src/run.ts:324`, `src/db.ts:327`, `src/db.ts:334`
 
 ## If you change this
 
