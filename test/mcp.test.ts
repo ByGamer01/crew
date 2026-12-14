@@ -38,6 +38,18 @@ test('status names the run, its members and what is left', () => {
   assert.match(text, /1 in progress/);
 });
 
+test('status names a lead and the last check', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-mcp-'));
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [{ name: 'claude', provider: 'claude' }] }));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  store.createRun('2026-12-13_11-00-00', 'ship it', 'work', 'lead', 'claude');
+  store.setCheck('2026-12-13_11-00-00', false);
+  store.close();
+  const text = mcpCall(repo, 'crew_status', {});
+  assert.match(text, /lead: claude/);
+  assert.match(text, /check failed/);
+});
+
 test('board and mailbox read the same rows the CLI prints', () => {
   const repo = repoWithRun();
   assert.match(mcpCall(repo, 'crew_board', {}), /#1 \[claimed by claude\] fix divide/);
