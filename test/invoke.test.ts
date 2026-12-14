@@ -8,7 +8,7 @@ import { invoke, runShell } from '../src/invoke.ts';
 
 // A shell that starts another shell, as a custom command or a CLI's tool does:
 // the inner one writes the file only if it outlives the outer one's timeout.
-const lingering = (marker: string) => `sh -c 'sleep 2; touch ${marker}'; true`;
+const lingering = (marker: string) => `sh -c 'sleep 1; touch ${marker}'; true`;
 
 test('a timed-out call takes the processes it started down with it', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'crew-kill-'));
@@ -17,20 +17,20 @@ test('a timed-out call takes the processes it started down with it', { skip: pro
     member: { name: 'ana', provider: 'custom', command: lingering(marker) },
     prompt: 'go',
     repo: dir,
-    timeoutSeconds: 0.5,
+    timeoutSeconds: 0.3,
   });
   assert.match(call.error ?? '', /timed out/);
-  await sleep(2500);
+  await sleep(1300);
   assert.ok(!existsSync(marker), 'the shell child was killed with the shell');
 });
 
 test('a timed-out check takes the processes it started down with it', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'crew-kill-'));
   const marker = join(dir, 'still-running');
-  const result = await runShell(lingering(marker), dir, 500);
+  const result = await runShell(lingering(marker), dir, 300);
   assert.equal(result.ok, false);
   assert.match(result.output, /timed out/);
-  await sleep(2500);
+  await sleep(1300);
   assert.ok(!existsSync(marker));
 });
 
