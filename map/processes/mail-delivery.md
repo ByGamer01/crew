@@ -15,21 +15,21 @@ Input is `msg <member> [#<id>]: <text>` directives during any turn. The loop, be
 
 ## Why this shape
 
-Peers run in parallel and cannot interrupt each other, so the mailbox is pull-based and idempotent: marking the batch read *after* the turn (not when read) guarantees a message survives into the next prompt if the call fails (`src/run.ts:455`). Delivery lags by one round by design — the prompt says "messages since your last turn".
+Peers run in parallel and cannot interrupt each other, so the mailbox is pull-based and idempotent: marking the batch read *after* the turn (not when read) guarantees a message survives into the next prompt if the call fails (`src/run.ts:462`). Delivery lags by one round by design — the prompt says "messages since your last turn".
 
 ## Steps
 
-1. `msg` directive → `Store.send` inserts a row addressed by name, optionally tagged with the task — `src/run.ts:346`, `src/db.ts:337`.
-2. Before each member turn: `unreadFor` selects `read = 0` rows for that member — `src/run.ts:191`, `src/db.ts:344`.
+1. `msg` directive → `Store.send` inserts a row addressed by name, optionally tagged with the task — `src/run.ts:348`, `src/db.ts:345`.
+2. Before each member turn: `unreadFor` selects `read = 0` rows for that member — `src/run.ts:193`, `src/db.ts:352`.
 3. `renderInbox` puts them in the prompt — `src/prompt.ts:59`.
-4. After the member's turn: `markRead` flips exactly the batch selected in step 2 — `src/run.ts:455`, `src/db.ts:352`.
+4. After the member's turn: `markRead` flips exactly the batch selected in step 2 — `src/run.ts:462`, `src/db.ts:360`.
 
-Citations: `src/run.ts:346`, `src/run.ts:191`, `src/run.ts:455`
+Citations: `src/run.ts:348`, `src/run.ts:193`, `src/run.ts:462`
 
 ## If you change this
 
 - **Hits:** [message](../objects/mail/message.md) card, the prompt's Inbox section, `crew status`'s unread counts, the web UI's mail view, the report's Conversation section, `test/db.test.ts`.
-- **Does not hit:** task ownership, the stopping rule (mail alone never keeps a round alive — `src/run.ts:492`), providers.
+- **Does not hit:** task ownership, the stopping rule (mail alone never keeps a round alive — `src/run.ts:499`), providers.
 
 ## Surfaces
 

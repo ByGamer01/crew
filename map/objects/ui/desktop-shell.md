@@ -30,10 +30,10 @@ One crate, one file per job:
 
 - The chat: messages and turns merged by time (`chat_entries`, `desktop/src/chat.rs:163`), each peer under its own name and provider icon, a message to everyone shown once (`timeline`, `desktop/src/chat.rs:17`). What the peers did and told each other folds into one "worked · N steps" row per stretch, unfolded on click; questions for you and failures stay in view (`fold_work`, `desktop/src/chat.rs:113`).
 - The composer starts a run in a new chat and writes into the chat on screen otherwise: plain text to everyone (`to: "all"`), `@name …` to one; a finished chat is taken up again (`send`, `desktop/src/app.rs:165`; `thread_run`, `desktop/src/app.rs:153`).
-- The flow button picks *Peers*, *Lead: <member>* or *Relay* for the next run (`flow_button`, `desktop/src/app.rs:600`; `flow_menu`, `desktop/src/app.rs:629`); the header shows a run's flow.
-- The crew picker sends `members` and `effort` with `POST /api/runs`: who joins, and how hard each one thinks (`crew_picker`, `desktop/src/app.rs:721`; `picked`, `desktop/src/app.rs:158`).
-- Providers (the gear) lists `/api/providers`, installed first, each under its logo (Lobe Icons, MIT, in `desktop/icons/logos/` — `provider_mark`, `desktop/src/theme.rs:123`), and drives `/api/install`, `/api/login`, `/api/login/input` and `/api/logout`; a sign-in that needs a terminal opens one, the others show their output, open the link and take the code (`settings`, `desktop/src/app.rs:932`; `provider_row`, `desktop/src/app.rs:986`; `login_card`, `desktop/src/app.rs:1167`). *Add your own* posts a provider to `/api/providers` (`add_provider_form`, `desktop/src/app.rs:1060`).
-- The crew picker also lists installed CLIs that have no seat yet; a click posts `/api/members` (`desktop/src/app.rs:845`).
+- The flow button picks *Peers*, *Lead: <member>* or *Relay* for the next run (`flow_button`, `desktop/src/app.rs:605`; `flow_menu`, `desktop/src/app.rs:634`); the header shows a run's flow.
+- The crew picker sends `members` and `effort` with `POST /api/runs`: who joins, and how hard each one thinks (`crew_picker`, `desktop/src/app.rs:726`; `picked`, `desktop/src/app.rs:158`).
+- Providers (the gear) lists `/api/providers`, installed first, each under its logo (Lobe Icons, MIT, in `desktop/icons/logos/` — `provider_mark`, `desktop/src/theme.rs:123`), and drives `/api/install`, `/api/login`, `/api/login/input` and `/api/logout`; a sign-in that needs a terminal opens one, the others show their output, open the link and take the code (`settings`, `desktop/src/app.rs:937`; `provider_row`, `desktop/src/app.rs:991`; `login_card`, `desktop/src/app.rs:1172`). *Add your own* posts a provider to `/api/providers` (`add_provider_form`, `desktop/src/app.rs:1065`).
+- The crew picker also lists installed CLIs that have no seat yet; a click posts `/api/members` (`desktop/src/app.rs:850`).
 - macOS: the window is created hidden, loses AppKit's open animation and comes forward after its first frame, or after 300 ms, asking for focus as it shows, so Stage Manager centres it instead of leaving it in its side strip (`show_without_animation`, `desktop/src/main.rs:133`).
 - Takes the repo from the first non-flag argv or `CREW_REPO`; with neither it prints usage and exits 2, so agents never run in `/` or `$HOME` (`desktop/src/main.rs:24`).
 - Spawns the CLI at `../src/cli.ts` relative to the crate (overridable with `CREW_CLI`) — `cli_path`, `desktop/src/server.rs:80`; the child command line is `serve --port 0` — `desktop/src/server.rs:100`.
@@ -42,7 +42,7 @@ One crate, one file per job:
 - A poller fetches `/api/state` about once a second, or right after a POST, and holds the view weakly so closing the window ends it — `poll_loop`, `desktop/src/main.rs:162`.
 - The server is its own process-group leader (`process_group(0)`, `desktop/src/server.rs:92`); dropping it signals the whole group, SIGTERM then SIGKILL, so the agents die with the window — `impl Drop for Server`, `desktop/src/server.rs:46`. The server also exits when its stdin pipe closes, which covers a killed window.
 - `--smoke`: spawn the server, check one `/api/state` round-trip, print `SMOKE_OK`/`SMOKE_FAIL`, exit without a window — `desktop/src/main.rs:22`.
-- Started via `crew ui <folder>` (or `crew desktop`), which looks for `desktop/target/release/crew-desktop`, then the debug build — `cmdDesktop`, `src/cli.ts:339`.
+- Started via `crew ui <folder>` (or `crew desktop`), which looks for `desktop/target/release/crew-desktop`, then the debug build — `cmdDesktop`, `src/cli.ts:345`.
 
 Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:163`, `desktop/src/main.rs:133`
 
@@ -55,7 +55,7 @@ Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:163`, `desktop/src/
 
 ## If you change this
 
-- **Hits:** the JSON-line contract (both sides change together: `desktop/src/server.rs:100` and `startUi` in `src/server.ts:492`), the payload fields `state.rs` reads, `crew ui`/`crew serve` in `src/cli.ts`, the `desktop` and `desktop:smoke` npm scripts, `desktop/rust-toolchain.toml`.
+- **Hits:** the JSON-line contract (both sides change together: `desktop/src/server.rs:100` and `startUi` in `src/server.ts:493`), the payload fields `state.rs` reads, `crew ui`/`crew serve` in `src/cli.ts`, the `desktop` and `desktop:smoke` npm scripts, `desktop/rust-toolchain.toml`.
 - **Does not hit:** the round loop, the protocol, the db.
 
 ## Surfaces

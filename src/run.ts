@@ -449,6 +449,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           for (const name of to) if (config.members.some((m) => m.name === name)) store.send(runId, 'check', name, note, c.id);
         }
       }
+      store.setCheck(runId, lastCheck.passed);
     };
 
     const turn = async (member: MemberConfig, round: number, stage?: number) => {

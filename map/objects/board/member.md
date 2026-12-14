@@ -17,7 +17,7 @@ A member is only: a name the others see, the provider that runs it, an optional 
 ## Shape
 
 - `MemberConfig`: `name`, `provider`, optional `model`, `role`, `command` (custom provider only), `permission` (`edits` default | `full`) — `src/config.ts:6`.
-- `members` table: `run_id`, `name`, `provider`, `model`, `role`, `turns` (bumped per turn — `src/db.ts:159`); primary key `(run_id, name)` — `src/db.ts:45`.
+- `members` table: `run_id`, `name`, `provider`, `model`, `role`, `turns` (bumped per turn — `src/db.ts:163`); primary key `(run_id, name)` — `src/db.ts:45`.
 - `loadConfig` refuses a `crew.json` with zero members or a lead outside the crew; a crew 0.1 `leader` becomes a lead run — `src/config.ts:94`.
 - The child process gets the member identity in its environment: `CREW_MEMBER`, `CREW_PROVIDER` (`src/invoke.ts:51`).
 
@@ -32,7 +32,7 @@ Citations: `src/config.ts:6`, `src/db.ts:45`, `src/invoke.ts:51`
 
 ## If you change this
 
-- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderTeam`, role sentence); [provider](../providers/provider.md) lookup in `src/invoke.ts`; `crew doctor` and `crew init` output (`src/cli.ts`); the run loop's member iteration and muted set (`src/run.ts:46`, `src/run.ts:103`); the report header.
+- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderTeam`, role sentence); [provider](../providers/provider.md) lookup in `src/invoke.ts`; `crew doctor` and `crew init` output (`src/cli.ts`); the run loop's member iteration and muted set (`src/run.ts:48`, `src/run.ts:105`); the report header.
 - **Does not hit:** the [directive](../protocol/directive.md) grammar (names appear in `msg` lines but parsing does not know members), the db schema for tasks/messages.
 
 ## Surfaces

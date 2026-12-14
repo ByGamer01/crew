@@ -133,6 +133,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         mode: run.mode,
         flow: run.flow,
         lead: run.lead,
+        check_passed: run.check_passed,
         started_at: run.started_at,
         ended_at: run.ended_at,
         members: store.listMembers(run.id),

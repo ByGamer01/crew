@@ -50,13 +50,14 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 /** Columns added after version 4, with defaults, so older databases keep their history. */
 const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['runs', 'mode', "mode text not null default 'work'"],
   ['runs', 'flow', "flow text not null default 'peers'"],
   ['runs', 'lead', 'lead text'],
+  ['runs', 'check_passed', 'check_passed integer'],
   ['tasks', 'author', 'author text'],
   ['members', 'session', 'session text'],
   ['members', 'effort', 'effort text'],
@@ -73,7 +74,8 @@ create table if not exists runs (
   report text,
   mode text not null default 'work',
   flow text not null default 'peers',
-  lead text
+  lead text,
+  check_passed integer
 );
 create table if not exists members (
   run_id text not null,
@@ -149,6 +151,8 @@ export type RunRow = {
   mode: RunMode;
   flow: Flow;
   lead: string | null;
+  /** 1 or 0: how the project's check ended the last time crew ran it; null if it never ran. */
+  check_passed: number | null;
 };
 
 export type UsageTotals = {
@@ -212,6 +216,10 @@ export class Store {
 
   saveSession(runId: string, name: string, session: string) {
     this.db.prepare('update members set session = ? where run_id = ? and name = ?').run(session, runId, name);
+  }
+
+  setCheck(id: string, passed: boolean) {
+    this.db.prepare('update runs set check_passed = ? where id = ?').run(passed ? 1 : 0, id);
   }
 
   setRunMode(id: string, mode: RunMode) {

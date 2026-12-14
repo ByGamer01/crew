@@ -80,31 +80,8 @@ pub struct RunDetail {
     pub cost_usd: Option<f64>,
     /// (member, branch) when peers work in their own worktrees.
     pub worktrees: Vec<(String, String)>,
-}
-
-impl RunDetail {
-    /// How the project's check ended the last time crew ran it, read from its mail.
-    // shortcut: reads the last check message only; with worktrees one round can send several, upgrade by storing the outcome per run.
-    pub fn check_passed(&self) -> Option<bool> {
-        let last = self.messages.iter().rev().find(|m| m.from == "check")?;
-        Some(last.body.contains("` passed after"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_last_check_message_decides() {
-        let msg = |body: &str| Message { from: "check".into(), body: body.into(), ..Message::default() };
-        let mut run = RunDetail::default();
-        assert_eq!(run.check_passed(), None);
-        run.messages = vec![msg("`npm test` failed after #1 was closed, so it is open again"), msg("`npm test` passed after #1 was closed.")];
-        assert_eq!(run.check_passed(), Some(true));
-        run.messages.push(msg("`npm test` still fails after #1 was closed 3 times"));
-        assert_eq!(run.check_passed(), Some(false));
-    }
+    /// How the project's check ended the last time crew ran it; None if it never ran.
+    pub check_passed: Option<bool>,
 }
 
 /// A provider CLI signing in: its output so far, and whether it still waits for input.
@@ -235,6 +212,7 @@ fn parse_run(run: &Value) -> RunDetail {
         mode: text(run, "mode"),
         flow: text(run, "flow"),
         lead: text(run, "lead"),
+        check_passed: field(run, "check_passed").as_i64().map(|n| n == 1),
         ended_at: text(run, "ended_at"),
         members: array(run, "members").map(|m| text(m, "name")).collect(),
         tasks: array(run, "tasks")
@@ -289,4 +267,17 @@ pub fn parse_providers(v: &Value) -> Vec<Provider> {
             note: opt_text(p, "note"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_says_how_its_check_ended() {
+        let run = |v: Value| parse_run(&v).check_passed;
+        assert_eq!(run(serde_json::json!({ "check_passed": 1 })), Some(true));
+        assert_eq!(run(serde_json::json!({ "check_passed": 0 })), Some(false));
+        assert_eq!(run(serde_json::json!({ "check_passed": null })), None);
+    }
 }

@@ -155,6 +155,8 @@ test('with worktrees, the check passes only if it passes in every checkout', asy
   config.members[2].env = { FAKE_SLOW: '1' };
   const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
   assert.equal(result.check?.passed, false);
+  // The window reads it from the run, not from the last message.
+  assert.equal(turnsOf(dir, result.runId).run?.check_passed, 0);
 });
 
 test('a lead that is not in the crew is refused before anything runs', async () => {
