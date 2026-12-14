@@ -115,6 +115,39 @@ spend:  $1.84 · 512.0k in (430.0k cached) / 3.1k out over 6 call(s)
 
 `crew up --dry-run` writes the exact prompts to `.crew/prompts.md` and calls nothing. `crew login` and `crew logout <cli>` do from the terminal what Providers does in the window.
 
+### Recipes
+
+**One model directs the others.** Claude plans, hands Gemini the code and Codex the tests, and reviews each result in its own conversation. With a `check`, crew runs the tests for them and sends the failures back.
+
+```json
+{
+  "members": [
+    { "name": "claude", "provider": "claude", "role": "lead and review" },
+    { "name": "agy", "provider": "agy", "role": "implementation" },
+    { "name": "codex", "provider": "codex", "role": "tests" }
+  ],
+  "flow": "lead",
+  "lead": "claude",
+  "check": "npm test"
+}
+```
+
+A real run of this on a two-bug project (Claude leading Antigravity):
+
+```
+claude      round 0…   → agy: fix add() and make divide() throw on zero
+agy         round 1…   closed #1
+check       `node --test` passed after #1
+claude      round 2…   reviewed: both fixes correct, goal met
+spend:  $0.70 over 3 Claude calls
+```
+
+**A pipeline.** `crew up "..." --relay agy,claude`: Antigravity builds, then Claude reviews and documents, each reading what the one before handed over.
+
+**A quick second opinion mid-turn.** Any member can write `ask agy: should divide(1, 0) throw?`; Antigravity answers in its own conversation and the asker goes on in the same round with the answer.
+
+**Keep going later.** Write into a finished chat (or `crew continue "..."`): the same board and the same CLI conversations pick it up; in a lead run, the lead gets it.
+
 ## How it works
 
 1. **First look.** Every member reads the repository and writes the work it is taking (`task add:`), leaves work for anyone (`task add unowned:`), or hands it to a teammate (`task add for codex:`). The plan is what the team wrote.
