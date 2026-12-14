@@ -523,7 +523,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const questionsForHuman = store.questionsForHuman(runId);
     if (worktrees.length) {
       const committed = commitWorktrees(repo, worktrees, runId);
-      for (const c of committed) step(c.member, dim(c.committed ? 'changes committed on its branch' : 'no changes'));
+      for (const c of committed) {
+        if (c.error) warn(`${c.member}: its changes were not committed (${c.error})`);
+        else step(c.member, dim(c.committed ? 'changes committed on its branch' : 'no changes'));
+      }
     }
 
     const branchDiffs = worktrees.map((w) => diffBranch(repo, w.base, w.branch, w.member));
