@@ -31,7 +31,7 @@ Citations: `src/db.ts:53`, `src/db.ts:68`, `src/db.ts:281`
 
 ## If you change this
 
-- **Hits:** every consumer — the round loop (`src/run.ts`), `crew status/report/log` (`src/cli.ts`), `statePayload` in the web server (`src/server.ts:51`), `test/db.test.ts`; the schema version and the v0.1 refusal message; the web UI's assumptions about fields.
+- **Hits:** every consumer — the round loop (`src/run.ts`), `crew status/report/log` (`src/cli.ts`), `statePayload` in the web server (`src/server.ts:69`), `test/db.test.ts`; the schema version and the v0.1 refusal message; the web UI's assumptions about fields.
 - **Does not hit:** the [protocol](../protocol/directive.md) grammar, [providers](../providers/provider.md), prompts, the Electron shell.
 
 ## Surfaces

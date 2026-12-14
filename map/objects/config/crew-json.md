@@ -20,7 +20,7 @@ Per-repo plain JSON because the factory is configured once and read at every run
 - `check`: a shell command crew runs after a round that closed tasks, so tests run even when no member may run commands; `crew init` drafts it with `guessCheck` — `src/config.ts:37`.
 - `resolveFlow` picks the run's flow and lead (a run's `--lead`/`--relay` or the window's choice over crew.json) and refuses a lead outside the crew — `src/config.ts:67`.
 - `loadConfig` throws if the file is missing, has no members or names a lead that is not one — `src/config.ts:94`.
-- Read by: the CLI (`crew up`, `doctor`), the web server (`statePayload` tries and shows null — `src/server.ts:51`), the loop.
+- Read by: the CLI (`crew up`, `doctor`), the web server (`statePayload` tries and shows null — `src/server.ts:69`), the loop.
 - Example: `crew.example.json` at the repo root.
 
 Citations: `src/config.ts:26`, `src/config.ts:67`, `src/config.ts:94`

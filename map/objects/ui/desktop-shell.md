@@ -55,7 +55,7 @@ Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:163`, `desktop/src/
 
 ## If you change this
 
-- **Hits:** the JSON-line contract (both sides change together: `desktop/src/server.rs:100` and `startUi` in `src/server.ts:499`), the payload fields `state.rs` reads, `crew ui`/`crew serve` in `src/cli.ts`, the `desktop` and `desktop:smoke` npm scripts, `desktop/rust-toolchain.toml`.
+- **Hits:** the JSON-line contract (both sides change together: `desktop/src/server.rs:100` and `startUi` in `src/server.ts:518`), the payload fields `state.rs` reads, `crew ui`/`crew serve` in `src/cli.ts`, the `desktop` and `desktop:smoke` npm scripts, `desktop/rust-toolchain.toml`.
 - **Does not hit:** the round loop, the protocol, the db.
 
 ## Surfaces

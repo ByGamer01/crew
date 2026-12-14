@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Store, type Flow, type RunMode } from './db.ts';
 import { addMember, loadConfig, resolveFlow, type Config } from './config.ts';
 import { runTeam } from './run.ts';
@@ -39,13 +40,30 @@ function json(res: ServerResponse, status: number, payload: unknown) {
   res.end(body);
 }
 
-/** The working-tree diff the window shows; null outside a git repo. */
-function repoDiff(repo: string) {
-  const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] as const, maxBuffer: 16_000_000 };
+type Diff = { stat: string; untracked: string; patch: string; truncated: boolean } | null;
+const git = promisify(execFile);
+
+/**
+ * The working-tree diff the window shows; null outside a git repo. Async and
+ * shared between polls: on a large repo the three commands take a second, and
+ * the window asks every second on the thread that also runs the chat.
+ */
+let diffCache: { repo: string; at: number; value: Promise<Diff> } | null = null;
+function repoDiff(repo: string): Promise<Diff> {
+  if (diffCache?.repo === repo && Date.now() - diffCache.at < 2000) return diffCache.value;
+  diffCache = { repo, at: Date.now(), value: readDiff(repo) };
+  return diffCache.value;
+}
+
+async function readDiff(repo: string): Promise<Diff> {
+  const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 8000, maxBuffer: 16_000_000 };
   try {
-    const stat = execFileSync('git', ['diff', 'HEAD', '--stat'], opts).trim();
-    const patch = execFileSync('git', ['diff', 'HEAD'], opts);
-    const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], opts)
+    const [stat, patch, others] = await Promise.all([
+      git('git', ['diff', 'HEAD', '--stat'], opts).then((r) => r.stdout.trim()),
+      git('git', ['diff', 'HEAD'], opts).then((r) => r.stdout),
+      git('git', ['ls-files', '--others', '--exclude-standard'], opts).then((r) => r.stdout),
+    ]);
+    const untracked = others
       .split('\n')
       .filter((line) => line && !line.startsWith('.crew/'))
       .join('\n')
@@ -96,7 +114,7 @@ function loginState(login: Login | undefined) {
   };
 }
 
-function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined) {
+function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined, diff: Diff) {
   let config: Config | null = null;
   try {
     config = loadConfig(repo);
@@ -145,7 +163,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
         spend: store.spend(run.id),
       },
-      diff: repoDiff(repo),
+      diff,
     };
   } finally {
     store.close();
@@ -195,7 +213,8 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
 
     try {
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        json(res, 200, { ...statePayload(repo, url.searchParams.get('run'), active, lastLogin), error: lastError });
+        const diff = await repoDiff(repo);
+        json(res, 200, { ...statePayload(repo, url.searchParams.get('run'), active, lastLogin, diff), error: lastError });
         return;
       }
 
