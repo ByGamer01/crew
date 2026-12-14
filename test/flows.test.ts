@@ -115,12 +115,15 @@ test("the project's check reopens a task it fails, and the closer fixes it", asy
 
 test('a check that never passes reopens a task twice, then leaves it to a human', async () => {
   const dir = repo();
-  const result = await runTeam({ repo: dir, goal: 'make it pass', config: { ...crew('ana'), check: 'exit 1' }, flow: 'lead', lead: 'ana' });
+  const result = await runTeam({ repo: dir, goal: 'make it pass', config: { ...crew('ana'), check: 'printf "add %s\\n" broken; exit 1' }, flow: 'lead', lead: 'ana' });
 
   assert.ok(result.tasks.every((t) => t.status === 'done'));
   assert.ok(result.messages.some((m) => m.from_name === 'check' && m.body.includes('stays closed for a human')));
   // Closed in rounds 1-3, reopened only twice; round 4 is the lead reading the final failure.
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2', 'ana@3', 'ana@4']);
+  // The failure that stands is in the report once, for the human it was left to.
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.equal(report.split('add broken').length - 1, 1);
 });
 
 test('a follow-up for a member who left crew.json is refused, not swallowed', async () => {

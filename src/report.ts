@@ -38,6 +38,7 @@ export function buildReport(args: {
   check?: { command: string; passed: boolean; after: string } | null;
 }) {
   const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [], spend, budgetUsd = null, flow = 'peers', lead, check = null } = args;
+  const lastFailure = messages.filter((m) => m.from_name === 'check' && m.body.includes('\n')).at(-1)?.body.split('\n').slice(1).join('\n');
   const done = tasks.filter((t) => t.status === 'done');
   const open = tasks.filter((t) => t.status !== 'done');
   const stat = gitStat(repo);
@@ -59,6 +60,8 @@ export function buildReport(args: {
         ]
       : []),
     ...(check ? [`Check \`${check.command}\` ${check.passed ? 'passed' : 'FAILED'} after ${check.after}.`] : []),
+    // The conversation shows one line per check note, so a failure that stands gets its output once here.
+    ...(check && !check.passed && lastFailure ? ['', '~~~', lastFailure, '~~~'] : []),
     '',
     '## Board',
     '',
