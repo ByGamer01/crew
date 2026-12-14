@@ -61,6 +61,9 @@ test('the window API drives a run to the end', async () => {
       body: JSON.stringify({ goal: 'rm -rf' }),
     });
     assert.equal(fromAPage.status, 403);
+    // An <img src> on a page sends no Origin, but the browser marks it cross-site.
+    const fromAnImage = await fetch(ui.url + '/api/providers?refresh=1', { headers: { 'sec-fetch-site': 'cross-site' } });
+    assert.equal(fromAnImage.status, 403);
 
     const said = await fetch(ui.url + '/api/say', {
       method: 'POST',

@@ -181,8 +181,11 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   };
 
   const server = createServer(async (req, res) => {
-    // Only the window may call: a web page sends an Origin, and DNS rebinding a foreign Host.
-    if (req.headers.origin || !/^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? '')) {
+    // Only the window may call. A web page's fetch sends an Origin; an <img> or a
+    // link sends none, but every current browser marks it with Sec-Fetch-Site;
+    // DNS rebinding shows up as a foreign Host. The window sends none of these.
+    const site = req.headers['sec-fetch-site'];
+    if (req.headers.origin || (site && site !== 'none') || !/^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? '')) {
       json(res, 403, { error: 'forbidden' });
       return;
     }
