@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Usage } from './providers.ts';
 
 export type MemberRow = {
@@ -171,7 +171,13 @@ export class Store {
   private db: DatabaseSync;
 
   constructor(path: string) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    if (path !== ':memory:') {
+      mkdirSync(dirname(path), { recursive: true });
+      // The folder holds prompts, replies and local paths: it ignores itself, so
+      // no `git add -A` (yours or an agent's) commits it, whatever .gitignore says.
+      const ignore = join(dirname(path), '.gitignore');
+      if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
+    }
     // The run, the window's poll, `crew say` and `crew mcp` share this file.
     this.db = new DatabaseSync(path, { timeout: 5000 });
 

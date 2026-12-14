@@ -277,7 +277,13 @@ export function serveMcp(repo: string): void {
       replyError(null, -32700, 'that is not JSON');
       return;
     }
-    const { id = null, method, params = {} } = message;
+    // `null`, an array or a number parse as JSON too; a client mistake must not kill the server.
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      replyError(null, -32600, 'a request is a JSON object');
+      return;
+    }
+    const { id = null, method } = message;
+    const params = message.params && typeof message.params === 'object' ? message.params : {};
     if (id === null && method && method.startsWith('notifications/')) return;
     switch (method) {
       case 'initialize':

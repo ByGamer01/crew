@@ -95,9 +95,13 @@ test('the protocol answers initialize, tools/list and tools/call over stdio', as
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'crew_status', arguments: {} } });
+  // Malformed requests get errors, and the server keeps answering after them.
+  child.stdin.write('null\n');
+  send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: null });
+  send({ jsonrpc: '2.0', id: 5, method: 'ping' });
 
   const deadline = Date.now() + 10_000;
-  while (messages.length < 3 && Date.now() < deadline) {
+  while (!messages.some((m) => m.id === 5) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   child.kill();
@@ -111,4 +115,6 @@ test('the protocol answers initialize, tools/list and tools/call over stdio', as
 
   const call = messages.find((m) => m.id === 3) as { result: { content: Array<{ text: string }> } };
   assert.match(call.result.content[0]?.text ?? '', /make the tests pass/);
+  assert.ok(messages.some((m) => m.id === 4), 'a tools/call without params is answered');
+  assert.deepEqual((messages.find((m) => m.id === 5) as { result: unknown }).result, {});
 });

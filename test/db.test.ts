@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
@@ -140,4 +141,13 @@ test('a message limit keeps the newest, in order', () => {
   for (let i = 1; i <= 5; i++) s.send('r1', 'ana', 'bruno', `m${i}`, null);
   assert.deepEqual(s.messages('r1', 2).map((m) => m.body), ['m4', 'm5']);
   s.close();
+});
+
+test('the .crew folder keeps itself out of git', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ignore-'));
+  execFileSync('git', ['init', '-q'], { cwd: repo });
+  new Store(join(repo, '.crew', 'crew.db')).close();
+  writeFileSync(join(repo, '.crew', 'runs.md'), 'a prompt with /Users/someone/secret');
+  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(status.trim(), '', 'nothing under .crew shows up for git');
 });
