@@ -131,6 +131,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     /** The mode each member was last prompted with, to announce switches in the next prompt. */
     const lastModeSent = new Map<string, RunMode>();
     // shortcut: the budget is per pass (a start or one follow-up), so a chat that hit it can still be continued; the report shows the whole run's cost.
+    let checkBefore: string | null = null;
     let spentUsd = 0;
     // What the calls still running are expected to cost: a parallel round checks
     // every member before any of them has paid.
@@ -223,6 +224,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           rules: !resumes,
           mode,
           modeChanged,
+          checkBefore,
         }),
       };
     };
@@ -487,6 +489,12 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const parallel = (members: MemberConfig[], round: number) =>
       Promise.allSettled(members.map((m) => turn(m, round))).then(reportRejected);
     const leader = config.members.find((m) => m.name === lead);
+
+    // A check that already fails is news for the first round: the team should not take it for its own.
+    if (!resumed && config.check) {
+      checkBefore = await check(repo);
+      if (checkBefore) step('check', dim(`\`${config.check}\` already fails before the run; the first round is told`));
+    }
 
     let next = offset + 1;
     if (resumed) {

@@ -12,16 +12,16 @@ What every member sees each round, built by `peerPrompt`: identity, the shared g
 
 ## Why this shape
 
-The prompt is the product's social contract in text: who decides the work, stay inside your files, don't push, you may disagree. Because instructions and protocol rules are shipped together (and the rules dropped only for a resumed session that already has them), an agent cannot drift out of compliance over a long run — and `crew up --dry-run` shows exactly what would be sent, for the chosen flow (`dryRunPrompts`, `src/prompt.ts:260`).
+The prompt is the product's social contract in text: who decides the work, stay inside your files, don't push, you may disagree. Because instructions and protocol rules are shipped together (and the rules dropped only for a resumed session that already has them), an agent cannot drift out of compliance over a long run — and `crew up --dry-run` shows exactly what would be sent, for the chosen flow (`dryRunPrompts`, `src/prompt.ts:269`).
 
 ## Shape
 
 - `FlowView`: `{kind:'peers'}`, `{kind:'lead', lead}`, `{kind:'relay', order, stage?}` — `src/prompt.ts:12`.
-- `peerPrompt` args: config, goal, member, board, inbox, mine, round, maxTurns, mode, modeChanged, flow — `src/prompt.ts:85`; the flow's opening line and stage line — `src/prompt.ts:118`; its instructions — `src/prompt.ts:145`.
+- `peerPrompt` args: config, goal, member, board, inbox, mine, round, maxTurns, mode, modeChanged, flow — `src/prompt.ts:85`; the flow's opening line and stage line — `src/prompt.ts:120`; its instructions — `src/prompt.ts:153`.
 - `PROTOCOL_RULES`: the line forms, "exactly one block", "never invent ids" — `src/prompt.ts:21`.
 - Renders: `renderBoard` (`src/prompt.ts:46`), `renderInbox` (`src/prompt.ts:68`), `renderTeam` (`src/prompt.ts:75`).
 
-Citations: `src/prompt.ts:85`, `src/prompt.ts:21`, `src/prompt.ts:260`
+Citations: `src/prompt.ts:85`, `src/prompt.ts:21`, `src/prompt.ts:269`
 
 ## Connected to
 
@@ -31,7 +31,7 @@ Citations: `src/prompt.ts:85`, `src/prompt.ts:21`, `src/prompt.ts:260`
 
 ## If you change this
 
-- **Hits:** agent behaviour first (wording is behaviour here); the `--dry-run` output; the kickoff-vs-round and plan-vs-work branches of the loop; the muted-member rule (a member that ignores the block is muted — `src/run.ts:324`); `test/run.test.ts`, `test/prompt.test.ts` and `test/fake-agent.mjs` match on prompt substrings ('first round', 'PLANNING', 'the lead of a crew', 'You go first').
+- **Hits:** agent behaviour first (wording is behaviour here); the `--dry-run` output; the kickoff-vs-round and plan-vs-work branches of the loop; the muted-member rule (a member that ignores the block is muted — `src/run.ts:326`); `test/run.test.ts`, `test/prompt.test.ts` and `test/fake-agent.mjs` match on prompt substrings ('first round', 'PLANNING', 'the lead of a crew', 'You go first').
 - **Does not hit:** the parser, the db, the window.
 
 ## Surfaces

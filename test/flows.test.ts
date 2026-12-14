@@ -178,3 +178,12 @@ test('a task that waits for another is not worked, or woken for, until that one 
     ['test the guard', 'cara', 'done'],
   ]);
 });
+
+test('a check that already fails before the run is shown to the first round only', async () => {
+  const dir = repo();
+  const config = { ...crew('ana'), check: 'echo "old failure in add()"; exit 1', limits: { maxTurns: 2, timeoutSeconds: 30 } };
+  const result = await runTeam({ repo: dir, goal: 'write the guard', config });
+  const turn = (n: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', `ana-${n}.md`), 'utf8').split('## reply')[0];
+  assert.match(turn('00'), /already fails[\s\S]*old failure in add\(\)/);
+  assert.doesNotMatch(turn('01'), /already fails/);
+});

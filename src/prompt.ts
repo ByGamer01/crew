@@ -98,6 +98,8 @@ export function peerPrompt(args: {
   /** The human switched the mode since this peer's last turn. */
   modeChanged?: boolean;
   flow?: FlowView;
+  /** The check's failure output from before anyone started; shown in the first round. */
+  checkBefore?: string | null;
 }) {
   const { config, goal, member, board, inbox, mine, round, maxTurns } = args;
   const mode = args.mode ?? 'work';
@@ -130,8 +132,14 @@ export function peerPrompt(args: {
   const check = config.check
     ? `- crew runs \`${config.check}\` after every round in which tasks were closed; a failure reopens the task for whoever closed it, with the output.${member.permission === 'full' ? '' : ' You cannot run commands: do not try, crew runs it for you.'}`
     : '';
+  // Otherwise the team reads failures that were there before as its own, and crew reopens tasks for them.
+  const failingBefore =
+    kickoff && check && args.checkBefore
+      ? `- Before anyone started, \`${config.check}\` already fails. These failures are not caused by this run; fix them only if the goal asks for it:\n~~~text\n${args.checkBefore.split('\n').slice(-15).join('\n')}\n~~~`
+      : '';
   const shared = [
     ...(check ? [check] : []),
+    ...(failingBefore ? [failingBefore] : []),
     "- If a decision is the human's (scope, taste, a destructive action), ask with `msg human: <question>` and keep working on something else meanwhile.",
     '- You are allowed to disagree. If a task is wrong or duplicated, say so in a message and explain why.',
     "- If you cannot go on without a teammate's answer, `ask <member>: <question>`: they answer this round and you continue with it. Do not decide what depends on the answer in the same block: ask, end with `done:`, and act once you have it. A plain `msg` is read on their next turn.",
@@ -234,6 +242,7 @@ export function peerPrompt(args: {
           ]
         : []),
       planning ? '' : check,
+      planning ? '' : failingBefore,
       '- Keep it short: a couple of lines and the block. Every word you write is paid for by whoever runs the crew. Code, commands and paths stay exact.',
     ]
       .filter((line) => line !== '')
