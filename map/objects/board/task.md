@@ -12,16 +12,16 @@ A unit of claimable work on the shared board; code name `TaskRow`, lives in the 
 
 ## Why this shape
 
-Ownership is the whole point of the board: what a member writes with `task add:` becomes theirs, claiming is first-writer-wins, and only the owner closes. That is what keeps peers from grading each other's or their own work without meaning to — the program, not a member, decides what "closed" means (`src/db.ts:351`).
+Ownership is the whole point of the board: what a member writes with `task add:` becomes theirs, claiming is first-writer-wins, and only the owner closes. That is what keeps peers from grading each other's or their own work without meaning to — the program, not a member, decides what "closed" means (`src/db.ts:369`).
 
 ## Shape
 
-- Columns: `id` (autoincrement, the id agents quote), `run_id`, `title`, `assignee` (null = unowned, free for anyone), `status` (`open`|`done`), `result` (what the closer says it changed), `created_at` — `src/db.ts:117`.
-- Claim: succeeds if the task is open and unassigned; re-claiming your own is a no-op that succeeds; `update … where assignee is null` makes concurrent first claims lose cleanly — `src/db.ts:327`.
-- Close: only the assignee (or anyone, if unowned) closes an open task; one `update` guarded by `status = 'open' and (assignee is null or assignee = ?)` — `src/db.ts:351`.
-- Created only via the `task-add` directive applied in the run loop (`src/run.ts:329`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:563`).
+- Columns: `id` (autoincrement, internal), `n` (the number agents quote, counted per run so every chat starts at #1), `run_id`, `title`, `assignee` (null = unowned, free for anyone), `status` (`open`|`done`), `result` (what the closer says it changed), `created_at` — `src/db.ts:112`.
+- Claim: succeeds if the task is open and unassigned; re-claiming your own is a no-op that succeeds; `update … where assignee is null` makes concurrent first claims lose cleanly — `src/db.ts:350`.
+- Close: only the assignee (or anyone, if unowned) closes an open task; one `update` guarded by `status = 'open' and (assignee is null or assignee = ?)` — `src/db.ts:359`.
+- Created only via the `task-add` directive applied in the run loop (`src/run.ts:329`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:548`).
 
-Citations: `src/db.ts:117`, `src/db.ts:298`, `src/db.ts:327`, `src/db.ts:351`
+Citations: `src/db.ts:119`, `src/db.ts:304`, `src/db.ts:328`, `src/db.ts:369`
 
 ## Connected to
 
@@ -32,7 +32,7 @@ Citations: `src/db.ts:117`, `src/db.ts:298`, `src/db.ts:327`, `src/db.ts:351`
 
 ## If you change this
 
-- **Hits:** [directive](../protocol/directive.md) grammar and its parser; the round loop's `apply` (`src/run.ts:329`); [peer-prompt](../protocol/peer-prompt.md) (renders the board, teaches the ids); [store](store.md) queries (`openTasksFor`, `unclaimedTasks` — `src/db.ts:329`, `src/db.ts:313`); the report and the web UI board view; `test/db.test.ts`, `test/run.test.ts`.
+- **Hits:** [directive](../protocol/directive.md) grammar and its parser; the round loop's `apply` (`src/run.ts:329`); [peer-prompt](../protocol/peer-prompt.md) (renders the board, teaches the ids); [store](store.md) queries (`openTasksFor`, `unclaimedTasks` — `src/db.ts:347`, `src/db.ts:325`); the report and the web UI board view; `test/db.test.ts`, `test/run.test.ts`.
 - **Does not hit:** [providers](../providers/provider.md), `src/invoke.ts`, the Electron shell.
 
 ## Surfaces

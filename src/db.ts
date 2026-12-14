@@ -52,7 +52,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const DROPPED = 'dropped by ';
 
@@ -82,6 +82,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['members', 'effort', 'effort text'],
   ['tasks', 'given', 'given integer not null default 0'],
   ['tasks', 'after', 'after integer'],
+  ['tasks', 'n', 'n integer'],
 ];
 
 const SCHEMA = `
@@ -118,6 +119,8 @@ create table if not exists tasks (
   author text,
   given integer not null default 0,
   after integer,
+  -- The number agents and people see: counted per run, so every chat starts at #1.
+  n integer,
   created_at text not null
 );
 create table if not exists messages (
@@ -219,10 +222,13 @@ export class Store {
           const columns = this.db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>;
           if (!columns.some((c) => c.name === column)) this.db.exec(`alter table ${table} add column ${ddl}`);
         }
+        // Tasks from before per-run numbers keep the number they were shown with.
+        this.db.exec('update tasks set n = id where n is null');
       }
     }
 
     this.db.exec(SCHEMA);
+    this.db.exec('create unique index if not exists tasks_run_n on tasks(run_id, n)');
     this.db.exec(`pragma user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -299,36 +305,39 @@ export class Store {
     this.db.prepare('update members set turns = turns + 1 where run_id = ? and name = ?').run(runId, name);
   }
 
+  /** Returns the task's number in its run, which is the id agents and people use. */
   addTask(runId: string, title: string, assignee: string | null, author: string | null = null, given = false, after: number | null = null) {
-    const info = this.db
-      .prepare('insert into tasks(run_id, title, assignee, author, given, after, created_at) values (?, ?, ?, ?, ?, ?, ?)')
-      .run(runId, title, assignee, author, given ? 1 : 0, after, now());
-    return Number(info.lastInsertRowid);
+    const row = this.db
+      .prepare(
+        'insert into tasks(run_id, n, title, assignee, author, given, after, created_at) values (?, (select coalesce(max(n), 0) + 1 from tasks where run_id = ?), ?, ?, ?, ?, ?, ?) returning n',
+      )
+      .get(runId, runId, title, assignee, author, given ? 1 : 0, after, now()) as { n: number };
+    return row.n;
   }
 
-  /** The id the next task will get. Ids are shared by every run in the repo, so a fresh board does not start at #1. */
-  nextTaskId(): number {
-    const row = this.db.prepare("select seq from sqlite_sequence where name = 'tasks'").get() as { seq: number } | undefined;
-    return (row?.seq ?? 0) + 1;
+  /** The id the next task in this run will get. */
+  nextTaskId(runId: string): number {
+    const row = this.db.prepare('select coalesce(max(n), 0) + 1 as next from tasks where run_id = ?').get(runId) as { next: number };
+    return row.next;
   }
 
   listTasks(runId: string) {
     return this.db
-      .prepare('select id, title, assignee, status, result, author, given, after, created_at from tasks where run_id = ? order by id')
+      .prepare('select n as id, title, assignee, status, result, author, given, after, created_at from tasks where run_id = ? order by n')
       .all(runId) as TaskRow[];
   }
 
   openTasksFor(runId: string, assignee: string) {
     return this.db
       .prepare(
-        "select id, title, assignee, status, result, author from tasks where run_id = ? and assignee = ? and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.id = tasks.after and dep.status = 'open') order by id",
+        "select n as id, title, assignee, status, result, author from tasks where run_id = ? and assignee = ? and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.n = tasks.after and dep.status = 'open') order by n",
       )
       .all(runId, assignee) as TaskRow[];
   }
 
   unclaimedTasks(runId: string) {
     return this.db
-      .prepare("select id, title, assignee, status, result, author from tasks where run_id = ? and assignee is null and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.id = tasks.after and dep.status = 'open') order by id")
+      .prepare("select n as id, title, assignee, status, result, author from tasks where run_id = ? and assignee is null and status = 'open' and not exists (select 1 from tasks dep where dep.run_id = tasks.run_id and dep.n = tasks.after and dep.status = 'open') order by n")
       .all(runId) as TaskRow[];
   }
 
@@ -338,7 +347,7 @@ export class Store {
     if (!task || task.status !== 'open' || this.waitsFor(runId, id) !== null) return false;
     if (task.assignee) return task.assignee === assignee;
     const info = this.db
-      .prepare("update tasks set assignee = ? where run_id = ? and id = ? and assignee is null and status = 'open'")
+      .prepare("update tasks set assignee = ? where run_id = ? and n = ? and assignee is null and status = 'open'")
       .run(assignee, runId, id);
     return Number(info.changes) > 0;
   }
@@ -347,7 +356,7 @@ export class Store {
   completeTask(runId: string, id: number, result: string, by: string) {
     const info = this.db
       .prepare(
-        "update tasks set status = 'done', result = ? where run_id = ? and id = ? and status = 'open' and (assignee is null or assignee = ?)",
+        "update tasks set status = 'done', result = ? where run_id = ? and n = ? and status = 'open' and (assignee is null or assignee = ?)",
       )
       .run(result, runId, id, by);
     return Number(info.changes) > 0;
@@ -356,26 +365,26 @@ export class Store {
   /** Takes a duplicate or obsolete task off the board: its author, its owner, or anyone when unowned. */
   dropTask(runId: string, id: number, reason: string, by: string) {
     const info = this.db
-      .prepare("update tasks set status = 'done', result = ? where run_id = ? and id = ? and status = 'open' and (assignee is null or assignee = ? or author = ?)")
+      .prepare("update tasks set status = 'done', result = ? where run_id = ? and n = ? and status = 'open' and (assignee is null or assignee = ? or author = ?)")
       .run(`${DROPPED}${by}${reason ? `: ${reason}` : ''}`, runId, id, by, by);
     return Number(info.changes) > 0;
   }
 
   /** Puts a closed task back on its closer's list, e.g. after the check failed. */
   reopenTask(runId: string, id: number, assignee: string) {
-    this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and id = ?").run(assignee, runId, id);
+    this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and n = ?").run(assignee, runId, id);
   }
 
   /** The open task this one waits for, or null when it can be worked. */
   waitsFor(runId: string, id: number): number | null {
     const row = this.db
-      .prepare("select dep.id from tasks t join tasks dep on dep.run_id = t.run_id and dep.id = t.after where t.run_id = ? and t.id = ? and dep.status = 'open'")
+      .prepare("select dep.n as id from tasks t join tasks dep on dep.run_id = t.run_id and dep.n = t.after where t.run_id = ? and t.n = ? and dep.status = 'open'")
       .get(runId, id) as { id: number } | undefined;
     return row?.id ?? null;
   }
 
   getTask(runId: string, id: number) {
-    return this.db.prepare('select id, title, assignee, status, result, author from tasks where run_id = ? and id = ?').get(runId, id) as
+    return this.db.prepare('select n as id, title, assignee, status, result, author from tasks where run_id = ? and n = ?').get(runId, id) as
       | TaskRow
       | undefined;
   }

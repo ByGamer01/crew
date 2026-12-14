@@ -185,3 +185,29 @@ test('a task is dropped by its author, its owner, or anyone when unowned', () =>
   assert.match(s.getTask('r1', free)?.result ?? '', /dropped by cara: duplicate/);
   s.close();
 });
+
+test('tasks from before per-chat numbers keep theirs; a new chat starts at #1', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-migrate-n-'));
+  const path = join(dir, 'crew.db');
+  const before = new Store(path);
+  before.createRun('r1', 'first chat');
+  before.addTask('r1', 'one', null);
+  before.createRun('r2', 'second chat');
+  before.addTask('r2', 'two', null);
+  before.addTask('r2', 'three', null, null, false, 2);
+  before.close();
+  // A schema 9 database: one id across every run, no per-run number.
+  const raw = new DatabaseSync(path);
+  raw.exec('drop index tasks_run_n');
+  raw.exec('alter table tasks drop column n');
+  raw.exec('pragma user_version = 9');
+  raw.close();
+
+  const after = new Store(path);
+  assert.deepEqual(after.listTasks('r2').map((t) => t.id), [2, 3], 'old numbers stay what agents and messages used');
+  assert.equal(after.waitsFor('r2', 3), 2, 'a wait still points at its task');
+  assert.equal(after.addTask('r2', 'four', null), 4);
+  after.createRun('r3', 'third chat');
+  assert.equal(after.addTask('r3', 'fresh', null), 1);
+  after.close();
+});

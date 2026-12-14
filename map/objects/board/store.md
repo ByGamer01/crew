@@ -16,12 +16,12 @@ One SQLite file in the target repo is the board, the mailbox and the run log at 
 
 ## Shape
 
-- Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead`, and `check_passed`, how the last check ended — `src/db.ts:94`; `Flow` at `src/db.ts:27`), `members` (with the CLI `session` each one resumes and the run's `effort`), `tasks` (with the `author` who wrote it and `given` when it was handed over — `src/db.ts:29`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
+- Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead`, and `check_passed`, how the last check ended — `src/db.ts:96`; `Flow` at `src/db.ts:27`), `members` (with the CLI `session` each one resumes and the run's `effort`), `tasks` (with the `author` who wrote it and `given` when it was handed over — `src/db.ts:29`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
 - `SCHEMA_VERSION = 9`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:53`, `src/db.ts:79`.
-- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:377`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:248`, `src/db.ts:252`.
-- Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:202`.
+- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:395`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:252`, `src/db.ts:264`.
+- Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:208`.
 
-Citations: `src/db.ts:53`, `src/db.ts:94`, `src/db.ts:298`
+Citations: `src/db.ts:53`, `src/db.ts:96`, `src/db.ts:309`
 
 ## Connected to
 

@@ -46,7 +46,7 @@ const PROTOCOL_RULES = [
 export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   const tasks = store.listTasks(runId);
   // Agents add a task and close it in the same block; without this they guess #1.
-  const next = `(a task added now gets #${store.nextTaskId()}, or a later one if a teammate adds first: close a task you add in this block with \`task done:\`, no id)`;
+  const next = `(a task added now gets #${store.nextTaskId(runId)}, or a later one if a teammate adds first: close a task you add in this block with \`task done:\`, no id)`;
   if (!tasks.length) return `(nothing on the board yet)\n${next}`;
   const done = tasks.filter((t) => t.status === 'done');
   const hidden = Math.max(0, done.length - doneLimit);

@@ -125,12 +125,18 @@ test('with a check in crew.json, members are told crew runs it for them', async 
   assert.doesNotMatch(peerPrompt({ ...args, config: { members: config.members }, member: config.members[0] }), /crew runs/);
 });
 
-test('the board says which id the next task gets, since ids run across runs', () => {
+test('task numbers are counted per chat, and the board says which comes next', () => {
   const store = new Store(':memory:');
   store.createRun('old', 'earlier');
   store.addTask('old', 'an earlier task', null);
+  store.addTask('old', 'another', null);
   store.createRun('new', 'now');
+  assert.match(renderBoard(store, 'new'), /a task added now gets #1/);
+  assert.equal(store.addTask('new', 'first here', null), 1);
   assert.match(renderBoard(store, 'new'), /a task added now gets #2/);
+  // The same number in two chats points at that chat's own task.
+  assert.equal(store.claimTask('new', 1, 'ana'), true);
+  assert.equal(store.listTasks('old')[0].assignee, null);
   store.close();
 });
 
