@@ -72,7 +72,11 @@ export function buildReport(args: {
     '## Conversation',
     '',
     ...(messages.length
-      ? messages.map((m) => `- ${m.task_id ? `[task #${m.task_id}] ` : ''}**${m.from_name} → ${m.to_name}**: ${m.body.replace(/\n/g, ' ')}`)
+      ? messages.map((m) => {
+          // A failed check repeats its output for every reopened task; the mailbox keeps it whole.
+          const body = m.from_name === 'check' ? m.body.split('\n')[0] : m.body;
+          return `- ${m.task_id ? `[task #${m.task_id}] ` : ''}**${m.from_name} → ${m.to_name}**: ${body.replace(/\n/g, ' ')}`;
+        })
       : ['(nobody wrote to anybody)']),
     '',
     ...(branchDiffs.length

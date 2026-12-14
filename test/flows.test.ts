@@ -107,7 +107,10 @@ test("the project's check reopens a task it fails, and the closer fixes it", asy
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2']);
   assert.deepEqual(result.check, { command: config.check, passed: true, after: '#1, #2' });
   // The report says how the check ended, for whoever reads it in the morning.
-  assert.match(readFileSync(result.reportPath, 'utf8'), /Check `test -f fixed.*` passed after #\d/);
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.match(report, /Check `test -f fixed.*` passed after #\d/);
+  // The failure output stays in the mailbox, not pasted once per reopened task.
+  assert.match(report, /failed after #1 was closed, so it is open again for ana:\n/);
 });
 
 test('a check that never passes reopens a task twice, then leaves it to a human', async () => {
