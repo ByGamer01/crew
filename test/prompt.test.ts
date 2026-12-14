@@ -134,12 +134,16 @@ test('the board says which id the next task gets, since ids run across runs', ()
   store.close();
 });
 
-test('peers starting together are told how to split the goal, and only then', () => {
+test('working peers open with the first member splitting the goal for the rest', () => {
   const crew: Config = { members: [{ name: 'ana', provider: 'claude', role: 'review' }, { name: 'bruno', provider: 'agy' }] };
-  const first = peerPrompt({ ...base, config: crew, member: crew.members[1], round: 0 });
-  assert.match(first, /ana \(review\) start this round too/);
-  assert.match(first, /whoever comes first in this order takes it: ana, bruno/);
-  assert.doesNotMatch(peerPrompt({ ...base, config: crew, member: crew.members[1] }), /start this round too/);
+  const first = peerPrompt({ ...base, config: crew, member: crew.members[0], round: 0 });
+  assert.match(first, /You go first: split it on the board/);
+  assert.match(first, /task add for <member>:`: bruno\./);
+  const second = peerPrompt({ ...base, config: crew, member: crew.members[1], round: 0 });
+  assert.match(second, /ana went first and wrote the split/);
+  assert.match(second, /Do what it handed you/);
+  assert.doesNotMatch(peerPrompt({ ...base, config: crew, member: crew.members[1] }), /went first/);
+  assert.doesNotMatch(peerPrompt({ ...base, config: crew, member: crew.members[1], round: 0, mode: 'plan' }), /went first/);
   const alone: Config = { members: [{ name: 'ana', provider: 'claude' }] };
-  assert.doesNotMatch(peerPrompt({ ...base, config: alone, member: alone.members[0], round: 0 }), /start this round too/);
+  assert.doesNotMatch(peerPrompt({ ...base, config: alone, member: alone.members[0], round: 0 }), /You go first/);
 });

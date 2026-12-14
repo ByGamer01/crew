@@ -195,3 +195,13 @@ test('in a relay every stage hears that the check already failed, on its first t
   const prompt = (f: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', f), 'utf8').split('## reply')[0];
   assert.match(prompt('bruno-01.md'), /already fails[\s\S]*old failure/);
 });
+
+test('working peers open with the first member alone; the rest start from its board', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config: crew('ana', 'bruno', 'cara') });
+  const { turns } = turnsOf(dir, result.runId);
+  assert.equal(turns[0], 'ana@0', 'the opener finishes before anyone else starts');
+  const prompt = (who: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', `${who}-00.md`), 'utf8');
+  assert.match(prompt('bruno'), /ana went first and wrote the split/);
+  assert.match(prompt('cara'), /ana went first/);
+});

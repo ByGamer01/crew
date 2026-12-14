@@ -534,7 +534,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       rounds = next;
     } else {
       // Round 0: the lead alone, or everybody, reads the repo and writes the work on the board.
-      await parallel(flow === 'lead' ? [leader as MemberConfig] : config.members, 0);
+      // Working peers started together each wrote down the whole goal, blind to the others:
+      // the first one splits it, and the rest start from that board.
+      const [opener, ...rest] = config.members;
+      if (flow === 'lead') await parallel([leader as MemberConfig], 0);
+      else if (store.getRun(runId)?.mode !== 'plan' && rest.length) {
+        await turn(opener, 0);
+        await parallel(rest, 0);
+      } else await parallel(config.members, 0);
       rounds = 1;
       if (!store.listTasks(runId).length) {
         warn(`nobody wrote a task on the board; falling back to the goal${flow === 'lead' ? `, for ${lead}` : ', unclaimed'}`);

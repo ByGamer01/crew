@@ -179,7 +179,7 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
 
 | Flow | First look | Then |
 |---|---|---|
-| `peers` | everyone, each taking the part that fits its role (crew.json's order breaks ties, since nobody sees the others' first entries) | whoever has work, mail or something free to claim |
+| `peers` | the first member in crew.json splits the goal on the board, then the rest start from it (in plan mode, everyone at once) | whoever has work, mail or something free to claim |
 | `lead` | the lead alone, who hands the work out | workers are woken by what they were given; each closed task goes back to the lead, who reviews it in the same conversation and hands out fixes; the run ends when the lead adds nothing more |
 | `relay` | the first member | each member in turn, reading what the one before handed over; the last one reviews and can give work back; anything left open is then worked as peers |
 

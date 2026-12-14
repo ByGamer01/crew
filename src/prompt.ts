@@ -112,6 +112,9 @@ export function peerPrompt(args: {
   const before = flow.kind === 'relay' && stage !== undefined ? flow.order[stage - 1] : undefined;
   const after = flow.kind === 'relay' && stage !== undefined ? flow.order[stage + 1] : undefined;
   const n = config.members.length;
+  // Working peers open with one member splitting the goal; the rest start from its board.
+  const opener = flow.kind === 'peers' && !planning && kickoff && n > 1 ? config.members[0].name : null;
+  const opening = opener === member.name;
   // Peers start together blind to each other's board entries; without a split they all write down the same work.
   const roster = config.members
     .filter((m) => m.name !== member.name)
@@ -131,7 +134,9 @@ export function peerPrompt(args: {
       : kickoff
         ? planning
           ? 'This is the first round of the PLANNING phase: the board is empty and nobody has proposed anything yet.'
-          : 'This is the first round: the board is still empty.'
+          : opener && !opening
+            ? `This is the first round: ${opener} went first and wrote the split of the goal on the board.`
+            : 'This is the first round: the board is still empty.'
         : `Round ${round} of at most ${maxTurns}.`;
   // Without it an agent that may not run commands burns a turn trying to run the tests.
   const check = config.check
@@ -223,7 +228,11 @@ export function peerPrompt(args: {
           ? '- Read the repository enough to understand what the goal needs. Propose the work as `task add unowned:` lines — proposals only: in planning nobody owns or executes anything.'
           : '- React to the proposals on the board and in your inbox: agree, disagree, refine. Add work nobody wrote down with `task add unowned:`.'
         : kickoff
-          ? `- Read the repository enough to know what this goal needs. Then write the parts YOU are taking with \`task add:\` (one per file you will touch; what you add is yours).${roster ? `\n- ${roster} start this round too, on the same goal, and cannot see what you write until the next round. So write down only the work you take, not theirs: the part that fits your speciality, and where two of you could take the same part, whoever comes first in this order takes it: ${config.members.map((m) => m.name).join(', ')}.` : ''}`
+          ? opening
+            ? `- Read the repository enough to know what this goal needs. You go first: split it on the board. Write the part YOU take with \`task add:\` (one per file you will touch), and hand each other part to whoever suits it with \`task add for <member>:\`: ${roster}. They start right after you, from this board.`
+            : opener
+              ? `- Read the board first: ${opener} split the goal there. Do what it handed you (\`task claim <id>\`, then the work), take unclaimed parts that fit you, and add only work nobody wrote down.`
+              : '- Read the repository enough to know what this goal needs. Then write the parts YOU are taking with `task add:` (one per file you will touch; what you add is yours). If you spot work that belongs to someone else, write it as `task add unowned:` so they can take it.'
           : '- Take unclaimed work from the board with `task claim <id>`, do your own tasks in the repository, and close each one with `task done <id>: <result>`. Only the owner closes a task.',
       planning
         ? '- Give your point of view in your reply: the approach you would take, what is risky, what you think the others are getting wrong. Be concrete; disagreement is the point of planning.'
