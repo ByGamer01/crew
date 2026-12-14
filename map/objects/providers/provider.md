@@ -16,22 +16,22 @@ Each agent CLI has its own print-mode, permission, model and effort flags, so th
 
 ## Shape
 
-- Claude Code calls start with `--strict-mcp-config` unless the member sets `"mcp": true`: the user's own MCP servers were more than half the input of a short call — `src/providers.ts:93`.
+- Claude Code calls start with `--strict-mcp-config` unless the member sets `"mcp": true`: the user's own MCP servers were more than half the input of a short call — `src/providers.ts:95`.
 
-- `PROVIDERS` (`src/providers.ts:69`): `claude`, `agy`, `codex`, `ollama`, then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:153`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
-- An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:52`).
-- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:419`).
-- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:508`), `allProviders` = built-ins then the user's (`src/providers.ts:544`), `saveUserProvider` validates the id and the run line (`src/providers.ts:549`).
+- `PROVIDERS` (`src/providers.ts:71`): `claude`, `agy`, `codex`, `ollama`, then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:156`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
+- An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:53`).
+- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:422`).
+- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:511`), `allProviders` = built-ins then the user's (`src/providers.ts:547`), `saveUserProvider` validates the id and the run line (`src/providers.ts:552`).
 - Sign-in status is each CLI's own status command, one probe per id (`PROBES`, `src/auth.ts:72`); a CLI with no documented probe shows as installed, status unknown. Sign-ins that ask with menus or hidden input open a terminal window (`openInTerminal`, `src/auth.ts:159`).
 - `permission`: `edits` (default) writes files but runs no commands; `full` may also run them. CLIs that document no edits-only switch say so in a `shortcut:` comment.
-- `which` walks `PATH` (`src/providers.ts:475`); `installed` powers `crew doctor` (`src/providers.ts:499`).
+- `which` walks `PATH` (`src/providers.ts:478`); `installed` powers `crew doctor` (`src/providers.ts:502`).
 
-Citations: `src/providers.ts:69`, `src/providers.ts:544`, `src/auth.ts:72`
+Citations: `src/providers.ts:71`, `src/providers.ts:547`, `src/auth.ts:72`
 
 ## Connected to
 
 - **owned-by:** a [member](../board/member.md) config names one by `id`.
-- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:95`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:107`).
+- **joins:** `src/invoke.ts` builds the child from it; `crew init` drafts a team from the installed ones (`src/cli.ts:95`); the window's crew picker adds a seat for any installed one (`addMember`, `src/config.ts:112`).
 - **looks-like-but-is-not:** OpenRouter is not a CLI: its entry is Claude Code with a different endpoint.
 
 ## If you change this

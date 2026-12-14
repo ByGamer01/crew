@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -32,4 +32,20 @@ test('a timed-out check takes the processes it started down with it', { skip: pr
   assert.match(result.output, /timed out/);
   await sleep(2500);
   assert.ok(!existsSync(marker));
+});
+
+test('a CLI that prints its JSON on stderr is still read', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stderr-'));
+  writeFileSync(join(dir, 'claude'), `#!/bin/sh\necho '{"type":"result","result":"done here","session_id":"s9","total_cost_usd":0.05,"usage":{}}' >&2\n`, { mode: 0o755 });
+  const previous = process.env.PATH;
+  process.env.PATH = `${dir}:${previous ?? ''}`;
+  try {
+    const call = await invoke({ member: { name: 'ana', provider: 'claude' }, prompt: 'go', repo: dir, timeoutSeconds: 10 });
+    assert.equal(call.error, null);
+    assert.equal(call.text, 'done here');
+    assert.equal(call.session, 's9');
+    assert.equal(call.usage?.costUsd, 0.05);
+  } finally {
+    process.env.PATH = previous;
+  }
 });

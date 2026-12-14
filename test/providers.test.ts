@@ -141,3 +141,9 @@ test('pretty-printed JSON after a log line is still read', () => {
   const out = 'Loaded cached credentials.\n{\n  "response": "hello"\n}';
   assert.equal(parseOutput('gemini', out).text, 'hello');
 });
+
+test('userSettings: false leaves out the user settings in Claude calls, and only then', () => {
+  const claude = getProvider('claude')!;
+  assert.ok(claude.build('go', { userSettings: false }).args.join(' ').includes('--setting-sources project,local'));
+  assert.ok(!claude.build('go', {}).args.includes('--setting-sources'));
+});

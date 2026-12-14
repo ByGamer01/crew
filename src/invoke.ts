@@ -40,6 +40,7 @@ export function invoke(args: {
     session: args.session ?? undefined,
     effort: args.member.effort,
     mcp: args.member.mcp,
+    userSettings: args.member.userSettings,
   });
 
   return new Promise((resolve) => {
@@ -67,7 +68,8 @@ export function invoke(args: {
       resolve(result);
     };
 
-    const parsed = () => parseOutput(provider.id, out);
+    // Some CLI versions print their JSON result on stderr; read it there when stdout is empty.
+    const parsed = () => parseOutput(provider.id, out.trim() ? out : err);
 
     const timer = setTimeout(() => {
       if (running(child)) killTree(child.pid as number);

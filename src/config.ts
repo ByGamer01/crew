@@ -16,6 +16,11 @@ export type MemberConfig = {
   /** Claude Code only: keep your own MCP servers in this member's calls (off by default: they cost input). */
   mcp?: boolean;
   /**
+   * Claude Code only: false leaves out your own settings (hooks, permissions,
+   * plugins) in this member's calls; the project's still apply. On by default.
+   */
+  userSettings?: boolean;
+  /**
    * Extra environment for this member's CLI, merged over the parent's. This is
    * how a seat is pointed at a local model: an OpenAI- or Anthropic-compatible
    * server on 127.0.0.1 needs only its base URL, and the CLI keeps working.

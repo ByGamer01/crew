@@ -19,7 +19,7 @@ The program is only the scrum master: it never decides what the work is, and it 
 
 ## Steps
 
-1. Resolve limits, the flow and the lead (`resolveFlow`, `src/config.ts:80`); a resumed run keeps its own flow, goal and stored sessions — `src/run.ts:76`, `src/run.ts:104`.
+1. Resolve limits, the flow and the lead (`resolveFlow`, `src/config.ts:85`); a resumed run keeps its own flow, goal and stored sessions — `src/run.ts:76`, `src/run.ts:104`.
 2. Turns already taken set the numbering offset, so a follow-up continues after them — `src/run.ts:143`.
 3. Start — `src/run.ts:522`:
    - resume: your message goes to the member you named, else the lead in a lead run, else everyone;

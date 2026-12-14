@@ -259,6 +259,7 @@ The flags for OpenCode and everything below it come from each CLI's documentatio
 
 - **`permission`**: `edits` (the default) reads and writes files. `full` may also run commands, so it can run the tests itself.
 - **`mcp`** (Claude Code): crew starts each call without your own MCP servers, which were more than half the input of a short call when measured. `"mcp": true` keeps them for that member.
+- **`userSettings`** (Claude Code): `false` starts that member's calls without your own Claude settings (hooks, permissions, plugins), keeping the project's. Context your hooks add to every session is paid on every call; measured on a trivial call, $0.19 with them and $0.06 without.
 - **`env`**: extra environment for one member. Point a CLI at a model on your own machine with `"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"` (for example [Strata](https://github.com/Niko1221/Strata) or llama.cpp's server) and that seat costs nothing.
 - **`maxTurns`** is a safety limit, not a knob: rounds exist to move the board, so a run usually ends long before it.
 

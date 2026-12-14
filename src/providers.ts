@@ -27,6 +27,8 @@ export type BuildContext = {
   effort?: string;
   /** Keep the user's own MCP servers; off by default, they are most of a call's input. */
   mcp?: boolean;
+  /** false: leave out the user's own settings (hooks, permissions); only the project's apply. */
+  userSettings?: boolean;
 };
 
 export type Usage = {
@@ -82,7 +84,7 @@ export const PROVIDERS: Provider[] = [
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     // edits: the agent writes files without a prompt but cannot run commands,
     // so it verifies by reading. full: it can also run the tests.
-    build: (prompt, { model, permission, session, effort, mcp }) => ({
+    build: (prompt, { model, permission, session, effort, mcp, userSettings }) => ({
       cmd: 'claude',
       args: [
         // --resume replays the conversation instead of paying for a fresh
@@ -93,6 +95,7 @@ export const PROVIDERS: Provider[] = [
         // Every MCP server the user installed rides along on each call: measured
         // at more than half the input of a short call, for tools a crew turn rarely needs.
         ...(mcp ? [] : ['--strict-mcp-config']),
+        ...(userSettings === false ? ['--setting-sources', 'project,local'] : []),
         ...(permission === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
         ...(model ? ['--model', model] : []),
         ...(effort ? ['--effort', effort] : []),
