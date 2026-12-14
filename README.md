@@ -280,7 +280,7 @@ Use the same provider twice with different roles for two seats on one subscripti
 - Rounds are synchronous: a fast peer waits for the slow one.
 - With worktrees on, peers do not see each other's edits while they work.
 - The budget prices a call with that member's last one, so a call that suddenly costs more can cross it by the difference.
-- A task waits for one other task at most, and the window's panel does not mark it as waiting yet (the board in the prompts and `crew status` does).
+- A task waits for one other task at most.
 
 ## Development
 

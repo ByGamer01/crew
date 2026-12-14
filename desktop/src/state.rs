@@ -32,6 +32,8 @@ pub struct Task {
     /// Handed to the assignee by its author (`task add for`), not claimed.
     pub given: bool,
     pub at: String,
+    /// The open task this one waits for (`task add after #N`): nobody works it until that closes.
+    pub waits_for: Option<i64>,
 }
 
 #[derive(Clone, Default)]
@@ -206,6 +208,16 @@ pub fn parse_state(v: &Value) -> State {
 }
 
 fn parse_run(run: &Value) -> RunDetail {
+    let mut detail = parse_run_fields(run);
+    // A task only waits while the one it names is still open.
+    let open: Vec<i64> = detail.tasks.iter().filter(|t| t.status != "done").map(|t| t.id).collect();
+    for t in &mut detail.tasks {
+        t.waits_for = t.waits_for.filter(|id| t.status != "done" && open.contains(id));
+    }
+    detail
+}
+
+fn parse_run_fields(run: &Value) -> RunDetail {
     RunDetail {
         id: text(run, "id"),
         goal: text(run, "goal"),
@@ -226,6 +238,7 @@ fn parse_run(run: &Value) -> RunDetail {
                 author: opt_text(t, "author"),
                 given: field(t, "given").as_i64() == Some(1),
                 at: text(t, "created_at"),
+                waits_for: field(t, "after").as_i64(),
             })
             .collect(),
         messages: array(run, "messages")
@@ -280,5 +293,19 @@ mod tests {
         assert_eq!(run(serde_json::json!({ "check_passed": 1 })), Some(true));
         assert_eq!(run(serde_json::json!({ "check_passed": 0 })), Some(false));
         assert_eq!(run(serde_json::json!({ "check_passed": null })), None);
+    }
+
+    #[test]
+    fn a_task_waits_only_while_the_one_it_names_is_open() {
+        let tasks = |first: &str| {
+            let v = serde_json::json!({ "tasks": [
+                { "id": 3, "status": first },
+                { "id": 4, "status": "open", "after": 3 },
+                { "id": 5, "status": "done", "after": 3 },
+            ]});
+            parse_run(&v).tasks.iter().map(|t| t.waits_for).collect::<Vec<_>>()
+        };
+        assert_eq!(tasks("open"), vec![None, Some(3), None]);
+        assert_eq!(tasks("done"), vec![None, None, None]);
     }
 }

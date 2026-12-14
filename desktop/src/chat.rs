@@ -366,6 +366,7 @@ mod tests {
             author: Some(author.into()),
             given: author != assignee,
             at: "2026-01-01T00:00:01Z".into(),
+            waits_for: None,
         };
         // A task claude wrote unowned and agy claimed: author and assignee differ, but nobody handed it over.
         let claimed = Task { given: false, ..task("claude", "agy") };
