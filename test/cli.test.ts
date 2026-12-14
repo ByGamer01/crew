@@ -71,3 +71,13 @@ test('crew init leaves out a CLI that is signed out, and Ollama without a model'
   assert.deepEqual(members, ['codex']);
   assert.match(out, /left out: .*claude \(not signed in.*ollama \(no model yet/);
 });
+
+test('crew status marks a dropped task apart from done work', () => {
+  const dir = repo();
+  const store = new Store(join(dir, '.crew', 'crew.db'));
+  store.createRun('2026-01-01_00-00-00', 'goal', 'work');
+  const id = store.addTask('2026-01-01_00-00-00', 'a duplicate', null, 'ana');
+  store.dropTask('2026-01-01_00-00-00', id, 'duplicate', 'ana');
+  store.close();
+  assert.match(crew(dir, 'status'), new RegExp(`- #${id} unclaimed`));
+});

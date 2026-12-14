@@ -519,7 +519,7 @@ function cmdStatus(id?: string) {
   const tasks = store.listTasks(run.id);
   if (!tasks.length) line(dim('  (empty)'));
   for (const task of tasks) {
-    const mark = task.status === 'done' ? green('✓') : dim('·');
+    const mark = task.status !== 'done' ? dim('·') : task.result?.startsWith('dropped by ') ? dim('-') : green('✓');
     const who = task.assignee ?? 'unclaimed';
     const waits = task.status === 'open' && task.after && tasks.some((t) => t.id === task.after && t.status === 'open') ? dim(` (waits for #${task.after})`) : '';
     line(`  ${mark} #${task.id} ${who.padEnd(10)} ${task.title}${waits}${task.result ? dim(` — ${task.result}`) : ''}`);
