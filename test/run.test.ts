@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -476,4 +477,19 @@ test('a dropped task is news for whoever was working it', async () => {
   const after = new Store(join(repo, '.crew', 'crew.db'));
   assert.ok(after.messages(result.runId).some((m) => m.to_name === 'bruno' && /dropped #/.test(m.body)));
   after.close();
+});
+
+test('the report marks a dropped task apart and keeps git status columns', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-report-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+  git('init', '-q');
+  writeFileSync(join(repo, 'a.txt'), 'one\n');
+  git('add', '-A');
+  git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-qm', 'init');
+  // Edits a tracked file, adds a task, then drops it as a duplicate.
+  const command = `printf 'two\\n' >> a.txt; printf '%s\\n' '\`\`\`crew' 'task add unowned: a duplicate' 'task drop #1: duplicate' 'done: ok' '\`\`\`'`;
+  const result = await runTeam({ repo, goal: 'drop it', config: { members: [{ name: 'ana', provider: 'custom', command }], limits: { maxTurns: 1, timeoutSeconds: 30 } } });
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.match(report, /- \[-\] #1 nobody: a duplicate/);
+  assert.match(report, /^ M a\.txt$/m, 'the leading space of a modified file is kept');
 });

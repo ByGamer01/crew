@@ -12,8 +12,9 @@ import { describeUsage } from './providers.ts';
 function gitStat(repo: string) {
   try {
     const opts = { cwd: repo, encoding: 'utf8' as const, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] as const };
-    const status = execFileSync('git', ['status', '--short'], opts).trim();
-    const stat = execFileSync('git', ['diff', '--stat'], opts).trim();
+    // trimEnd: the first column of `status --short` and the indent of `diff --stat` are data.
+    const status = execFileSync('git', ['status', '--short'], opts).trimEnd();
+    const stat = execFileSync('git', ['diff', '--stat'], opts).trimEnd();
     return [status && `Untracked or modified:\n${status}`, stat && `Diff:\n${stat}`].filter(Boolean).join('\n\n');
   } catch {
     return '';
@@ -43,7 +44,9 @@ export function buildReport(args: {
 
   const taskLine = (t: (typeof tasks)[number]) => {
     const who = t.assignee ?? 'nobody';
-    return `- ${t.status === 'done' ? '[x]' : '[ ]'} #${t.id} ${who}: ${t.title}${t.result ? `\n      → ${t.result.replace(/\n/g, ' ')}` : ''}`;
+    // A dropped duplicate is closed, but it is not work done.
+    const mark = t.status !== 'done' ? '[ ]' : t.result?.startsWith('dropped by ') ? '[-]' : '[x]';
+    return `- ${mark} #${t.id} ${who}: ${t.title}${t.result ? `\n      → ${t.result.replace(/\n/g, ' ')}` : ''}`;
   };
 
   return [

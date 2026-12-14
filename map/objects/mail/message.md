@@ -32,7 +32,7 @@ Citations: `src/db.ts:114`, `src/db.ts:391`, `src/db.ts:387`, `src/run.ts:532`
 
 ## If you change this
 
-- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderInbox`), the [mail-delivery](../../processes/mail-delivery.md) cycle, the report's Conversation section (`src/report.ts:69`), `crew status` mailbox view, the web UI, `test/db.test.ts`.
+- **Hits:** [peer-prompt](../protocol/peer-prompt.md) (`renderInbox`), the [mail-delivery](../../processes/mail-delivery.md) cycle, the report's Conversation section (`src/report.ts:72`), `crew status` mailbox view, the web UI, `test/db.test.ts`.
 - **Does not hit:** task ownership rules, providers, the Electron shell.
 
 ## Surfaces
