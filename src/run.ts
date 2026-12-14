@@ -363,9 +363,12 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           case 'task-drop': {
             if (store.dropTask(runId, d.id, d.reason, member.name)) {
               step(member.name, dim(`dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`));
-              const author = store.getTask(runId, d.id)?.author;
-              if (author && author !== member.name && config.members.some((m) => m.name === author)) {
-                store.send(runId, member.name, author, `dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`, d.id);
+              // Whoever wrote it and whoever was working it both hear, not just the author.
+              const task = store.getTask(runId, d.id);
+              for (const name of new Set([task?.author, task?.assignee])) {
+                if (name && name !== member.name && config.members.some((m) => m.name === name)) {
+                  store.send(runId, member.name, name, `dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`, d.id);
+                }
               }
             } else step(member.name, dim(`could not drop #${d.id} (closed, or neither yours nor written by you)`));
             break;

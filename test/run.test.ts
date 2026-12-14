@@ -457,3 +457,23 @@ test('peers that add and close in the same block close their own task, not a gue
     ['bruno part', 'bruno', 'done', 'bruno did it'],
   ]);
 });
+
+test('a dropped task is news for whoever was working it', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-drop-'));
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  store.close();
+  // ana hands a task to bruno, then drops it in the same block: bruno must hear.
+  const ana = `printf '%s\\n' '\`\`\`crew' 'task add for bruno: write it' 'task drop #1: not needed after all' 'done: ok' '\`\`\`'`;
+  const result = await runTeam({
+    repo,
+    goal: 'drop it',
+    config: { members: [{ name: 'ana', provider: 'custom', command: ana }, { name: 'bruno', provider: 'custom', command: 'true' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+    flow: 'lead',
+    lead: 'ana',
+  });
+  const dropped = result.tasks.find((t) => t.title === 'write it');
+  assert.match(dropped?.result ?? '', /dropped by ana/);
+  const after = new Store(join(repo, '.crew', 'crew.db'));
+  assert.ok(after.messages(result.runId).some((m) => m.to_name === 'bruno' && /dropped #/.test(m.body)));
+  after.close();
+});
