@@ -41,7 +41,7 @@ A native desktop window (Rust and [GPUI](https://github.com/zed-industries/zed),
 - **Under the box:** the folder, the git branch, and what the crew may do (*Edits only* or *Full access*).
 - **Providers** (the gear) lists every agent CLI crew knows: installed or not (and how to install it), signed in as whom, on which plan. **Sign in** runs the CLI's own login. For Claude Code and Antigravity the window shows its output, opens the link in your browser and has a box for the code; CLIs whose login is a menu or a hidden key prompt get a terminal window. **Add your own** turns any CLI that takes a prompt into a provider.
 
-![The crew at work: a task done, one in progress, one free to claim](docs/working.png)
+![The crew at work: two tasks done, agy still on the third](docs/working.png)
 
 The app and the CLI share `.crew/crew.db`, so a run started in the terminal shows up in the window while it happens, and the other way round. Closing the window stops its server and every agent that server started.
 
