@@ -338,7 +338,11 @@ function summarize(result: Awaited<ReturnType<typeof runTeam>>) {
     if (result.check.passed) line(`  ${text}`);
     else warn(text);
   }
-  if (result.budgetHit) warn('the run stopped on the budget, not because the board was empty');
+  if (result.budgetHit) {
+    // With the board empty, what the budget skipped was a last review or reply, not work.
+    const open = result.tasks.filter((t) => t.status !== 'done').length;
+    warn(open ? `the run stopped on the budget with ${open} task(s) still open` : 'the board is done; the budget skipped the last review');
+  }
   if (result.failures.length) {
     warn(`${result.failures.length} failed call(s)`);
     for (const f of result.failures) line(`  ${f.member}: ${f.error}`);
