@@ -111,7 +111,7 @@ async function cmdInit(force: boolean) {
   for (const id of available) {
     if (members.length === 3) break;
     if (auth.get(id)?.signedIn === false) {
-      left.push(`${id} (not signed in: crew login ${id})`);
+      left.push(`${id} (${auth.get(id)?.note ?? `not signed in: crew login ${id}`})`);
       continue;
     }
     if (id === 'ollama') {
