@@ -347,8 +347,9 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         }
         const rows = store.listMembers(run.id);
         const members = rows.map((m) => m.name);
-        // The effort the run was started with, which may differ from crew.json's.
-        const efforts = new Map(rows.flatMap((m) => (m.effort ? [[m.name, m.effort] as const] : [])));
+        // The effort the run was started with, keyed by member and provider: a member
+        // moved to another provider since may not accept the old level.
+        const efforts = new Map(rows.flatMap((m) => (m.effort ? [[`${m.name}/${m.provider}`, m.effort] as const] : [])));
         // "all" is the group chat: everyone reads it on their next turn.
         const targets = to === 'all' ? members : members.filter((name) => name === to);
         if (!targets.length) {
@@ -376,7 +377,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         // The run's own order, which is a relay's order, not crew.json's.
-        config = { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name).map((m) => ({ ...m, effort: efforts.get(name) ?? m.effort }))) };
+        config = { ...config, members: members.flatMap((name) => config.members.filter((m) => m.name === name).map((m) => ({ ...m, effort: efforts.get(`${name}/${m.provider}`) ?? m.effort }))) };
         if (!config.members.length) {
           json(res, 400, { error: 'nobody from that run is still in crew.json' });
           return;
