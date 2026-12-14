@@ -167,7 +167,7 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
    ```
    ````
 
-   Only the last block of a reply counts, so an example earlier in the reply is not applied, and a fenced sample inside a message stays part of it. The board tells each member which id its next task gets, so it can add a task and close it in the same block.
+   Only the last block of a reply counts, so an example earlier in the reply is not applied, and a fenced sample inside a message stays part of it. A member that adds a task and finishes it in the same turn closes it with `task done:` and no id, since peers add tasks at the same moment and a guessed id can be a teammate's. A duplicate or obsolete task comes off the board with `task drop <id>: <why>`, by whoever wrote it, owns it, or anyone when nobody does.
 
    `ask` is the one call that does not wait a round: crew puts the question to that teammate at once, in its own conversation, and hands the answer back so the asker goes on in the same round. Once per turn, so two members cannot keep asking each other.
 
@@ -197,7 +197,7 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
 - **Only what changed is repeated.** Closed tasks fold to the last eight, and the teammates' recap only carries what is new.
 - **Every call is priced.** Claude reports its cost and the others report tokens. Both are stored per call and shown in the header, `crew status` and the report.
 - **Effort per member.** Cheap seats on `low`, the hard task on `high`, from the crew button or `"effort"` in `crew.json`.
-- **A budget stops the run** before a call that would cross it: `limits.maxUsd`, or `--budget <usd>`. It applies to each pass: the start, and each follow-up written into a finished chat.
+- **A budget stops the run** before a call that would cross it: `limits.maxUsd`, or `--budget <usd>`. It applies to each pass: the start, and each follow-up written into a finished chat. A CLI that reports tokens but no price (Antigravity, for one) is not limited by it.
 
 Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an agent reads inside its own loop. crew's calls get those savings for free when it is installed.
 

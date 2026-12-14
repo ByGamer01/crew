@@ -336,6 +336,14 @@ export class Store {
     return Number(info.changes) > 0;
   }
 
+  /** Takes a duplicate or obsolete task off the board: its author, its owner, or anyone when unowned. */
+  dropTask(runId: string, id: number, reason: string, by: string) {
+    const info = this.db
+      .prepare("update tasks set status = 'done', result = ? where run_id = ? and id = ? and status = 'open' and (assignee is null or assignee = ? or author = ?)")
+      .run(`dropped by ${by}${reason ? `: ${reason}` : ''}`, runId, id, by, by);
+    return Number(info.changes) > 0;
+  }
+
   /** Puts a closed task back on its closer's list, e.g. after the check failed. */
   reopenTask(runId: string, id: number, assignee: string) {
     this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and id = ?").run(assignee, runId, id);

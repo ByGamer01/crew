@@ -152,7 +152,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const noteBudgetHit = () => {
       if (budgetHit) return;
       budgetHit = true;
-      warn(`budget of $${budgetUsd?.toFixed(2)} reached; no new calls`);
+      // A CLI that reports tokens but no price cannot be held to a dollar budget.
+      warn(`budget of $${budgetUsd?.toFixed(2)} reached; no new priced calls (members whose CLI reports no price are not limited by it)`);
     };
 
     /**
@@ -333,6 +334,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         warn(`${member.name} ignored the protocol; not calling it again`);
         return asks;
       }
+      let lastAdded: number | null = null;
       for (const d of directives) {
         switch (d.kind) {
           case 'task-add': {
@@ -348,6 +350,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
               after = null;
             }
             const id = store.addTask(runId, d.title, owner, member.name, owner !== null && owner !== member.name, after);
+            lastAdded = id;
             if (after !== null) step(member.name, dim(`#${id} waits for #${after}`));
             step(member.name, dim(owner && owner !== member.name ? `→ ${owner}: ${d.title}` : `added task${owner ? '' : ' (unowned)'}: ${d.title}`));
             break;
@@ -357,7 +360,24 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             else if (store.waitsFor(runId, d.id) !== null) step(member.name, dim(`#${d.id} waits for #${store.waitsFor(runId, d.id)}`));
             else step(member.name, dim(`could not claim #${d.id} (already taken or closed)`));
             break;
+          case 'task-drop': {
+            if (store.dropTask(runId, d.id, d.reason, member.name)) {
+              step(member.name, dim(`dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`));
+              const author = store.getTask(runId, d.id)?.author;
+              if (author && author !== member.name && config.members.some((m) => m.name === author)) {
+                store.send(runId, member.name, author, `dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`, d.id);
+              }
+            } else step(member.name, dim(`could not drop #${d.id} (closed, or neither yours nor written by you)`));
+            break;
+          }
           case 'task-done': {
+            if (d.id === null) {
+              if (lastAdded === null) {
+                step(member.name, dim('`task done:` without an id closes the task added just above it; there was none'));
+                break;
+              }
+              d.id = lastAdded;
+            }
             if (!store.getTask(runId, d.id)) step(member.name, dim(`#${d.id} does not exist`));
             else if (store.completeTask(runId, d.id, d.result, member.name)) {
               step(member.name, dim(`closed #${d.id}`));

@@ -172,3 +172,16 @@ test('a run that fails after a pass that wrote a report keeps that report', () =
   assert.equal(s.getRun('r1')?.status, 'failed');
   s.close();
 });
+
+test('a task is dropped by its author, its owner, or anyone when unowned', () => {
+  const s = new Store(':memory:');
+  s.createRun('r1', 'goal');
+  const given = s.addTask('r1', 'given to bruno', 'bruno', 'ana', true);
+  const free = s.addTask('r1', 'nobody owns this', null, 'ana');
+  assert.equal(s.dropTask('r1', given, 'not needed', 'cara'), false, 'a stranger cannot drop it');
+  assert.equal(s.dropTask('r1', given, 'not needed', 'ana'), true, 'its author can');
+  assert.equal(s.dropTask('r1', free, 'duplicate', 'cara'), true, 'anyone can drop an unowned one');
+  assert.equal(s.getTask('r1', given)?.status, 'done');
+  assert.match(s.getTask('r1', free)?.result ?? '', /dropped by cara: duplicate/);
+  s.close();
+});

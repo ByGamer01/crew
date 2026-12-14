@@ -28,6 +28,8 @@ const PROTOCOL_RULES = [
   '  task add after #<id>: <work that can only start once that task is closed> (also with for <member> or unowned)',
   '  task claim <id>',
   '  task done <id>: <what you changed>',
+  '  task done: <what you changed> (closes the task you added just above, in this block)',
+  '  task drop <id>: <why> (a duplicate or obsolete task you wrote, own, or nobody owns)',
   '  msg <member>: <message>',
   '  msg <member> #<id>: <message about that task>',
   '  msg human: <question for the person running the crew>',
@@ -44,7 +46,7 @@ const PROTOCOL_RULES = [
 export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   const tasks = store.listTasks(runId);
   // Agents add a task and close it in the same block; without this they guess #1.
-  const next = `(a task added now gets #${store.nextTaskId()}, or the next one if a teammate adds first)`;
+  const next = `(a task added now gets #${store.nextTaskId()}, or a later one if a teammate adds first: close a task you add in this block with \`task done:\`, no id)`;
   if (!tasks.length) return `(nothing on the board yet)\n${next}`;
   const done = tasks.filter((t) => t.status === 'done');
   const hidden = Math.max(0, done.length - doneLimit);

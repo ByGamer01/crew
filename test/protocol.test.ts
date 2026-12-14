@@ -99,3 +99,12 @@ test('a one-line fenced command or an unclosed sample does not cost the block', 
 test('words that only start like task add are not tasks', () => {
   assert.deepEqual(parseDirectives(`${F}crew\ntask additional checks\ntask added: x\ntask add:\n${F}`), []);
 });
+
+test('task done without an id, and task drop', () => {
+  assert.deepEqual(parseDirectives(`${F}crew\ntask add: write it\ntask done: wrote it\ntask drop #9: duplicates #10\ntask drop 4\n${F}`), [
+    { kind: 'task-add', title: 'write it', unowned: false, for: null },
+    { kind: 'task-done', id: null, result: 'wrote it' },
+    { kind: 'task-drop', id: 9, reason: 'duplicates #10' },
+    { kind: 'task-drop', id: 4, reason: '' },
+  ]);
+});

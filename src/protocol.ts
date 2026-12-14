@@ -25,7 +25,9 @@ export type Directive =
   | { kind: 'msg'; to: string; taskId: number | null; body: string }
   | { kind: 'task-add'; title: string; unowned: boolean; for: string | null; after?: number }
   | { kind: 'task-claim'; id: number }
-  | { kind: 'task-done'; id: number; result: string }
+  /** id null: the task this member added just above, in the same block. */
+  | { kind: 'task-done'; id: number | null; result: string }
+  | { kind: 'task-drop'; id: number; reason: string }
   | { kind: 'done'; summary: string }
   /** A question for a teammate, answered in the same round before the asker goes on. */
   | { kind: 'ask'; to: string; question: string };
@@ -42,6 +44,9 @@ const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
 const CLAIM = /^task\s+claim\s+#?(\d+)\s*(?::.*)?$/i;
 const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\b\s*:?\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
+// Peers add tasks at once, so a guessed id can be a teammate's: no id closes the task added just above.
+const DONE_ADDED = /^task\s+done\s*:\s*(.*)$/i;
+const DROP = /^task\s+drop\s+#?(\d+)\s*(?::\s*(.*))?$/i;
 const ASK = /^ask\s+([a-z0-9_-]+)\s*:\s*(.+)$/i;
 
 /**
@@ -151,6 +156,20 @@ function parseBlock(body: string): Directive[] {
       continue;
     }
 
+    const doneAdded = DONE_ADDED.exec(trimmed);
+    if (doneAdded) {
+      current = { kind: 'task-done', id: null, result: doneAdded[1].trim() };
+      out.push(current);
+      continue;
+    }
+
+    const drop = DROP.exec(trimmed);
+    if (drop) {
+      current = { kind: 'task-drop', id: Number(drop[1]), reason: (drop[2] ?? '').trim() };
+      out.push(current);
+      continue;
+    }
+
     const done = DONE.exec(trimmed);
     if (done) {
       current = { kind: 'done', summary: done[1].trim() };
@@ -176,6 +195,8 @@ function parseBlock(body: string): Directive[] {
       case 'task-add':
         return d.title.length > 0;
       case 'task-done':
+        return d.id === null || Number.isFinite(d.id);
+      case 'task-drop':
         return Number.isFinite(d.id);
       case 'task-claim':
         return Number.isFinite(d.id);

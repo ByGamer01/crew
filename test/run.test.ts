@@ -442,3 +442,18 @@ test('peers of one round cannot cross the budget together', async () => {
     process.env.PATH = previousPath;
   }
 });
+
+test('peers that add and close in the same block close their own task, not a guessed id', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ownclose-'));
+  // Both add and close at once, as two real peers did; a guessed "#1" would be one member's only.
+  const command = `printf '%s\\n' '\`\`\`crew' "task add: $CREW_MEMBER part" "task done: $CREW_MEMBER did it" 'done: ok' '\`\`\`'`;
+  const result = await runTeam({
+    repo,
+    goal: 'split it',
+    config: { members: [{ name: 'ana', provider: 'custom', command }, { name: 'bruno', provider: 'custom', command }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+  });
+  assert.deepEqual(result.tasks.map((t) => [t.title, t.assignee, t.status, t.result]).sort(), [
+    ['ana part', 'ana', 'done', 'ana did it'],
+    ['bruno part', 'bruno', 'done', 'bruno did it'],
+  ]);
+});
