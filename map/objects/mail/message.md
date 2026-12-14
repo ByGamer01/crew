@@ -12,7 +12,7 @@ One letter between peers, carried by the program: a row in the `messages` table,
 
 ## Why this shape
 
-Peers are separate CLI processes that cannot see each other; the mailbox is the only side-channel besides the board. Delivery is pull per round — the unread batch is rendered into the member's next prompt and marked read after its turn — so no agent ever blocks on another (`src/run.ts:537`).
+Peers are separate CLI processes that cannot see each other; the mailbox is the only side-channel besides the board. Delivery is pull per round — the unread batch is rendered into the member's next prompt and marked read after its turn — so no agent ever blocks on another (`src/run.ts:540`).
 
 ## Shape
 
