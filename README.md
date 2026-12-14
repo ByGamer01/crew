@@ -194,7 +194,7 @@ spend:  $0.70 over 3 calls (2 Claude, 1 Antigravity)
 - **Only what changed is repeated.** Closed tasks fold to the last eight, and the teammates' recap only carries what is new.
 - **Every call is priced.** Claude reports its cost and the others report tokens. Both are stored per call and shown in the header, `crew status` and the report.
 - **Effort per member.** Cheap seats on `low`, the hard task on `high`, from the crew button or `"effort"` in `crew.json`.
-- **A budget stops the run** before a call that would cross it: `limits.maxUsd`, or `--budget <usd>`.
+- **A budget stops the run** before a call that would cross it: `limits.maxUsd`, or `--budget <usd>`. It applies to each pass: the start, and each follow-up written into a finished chat.
 
 Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an agent reads inside its own loop. crew's calls get those savings for free when it is installed.
 

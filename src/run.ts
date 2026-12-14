@@ -132,11 +132,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const lastCost = new Map<string, number>();
     /** The mode each member was last prompted with, to announce switches in the next prompt. */
     const lastModeSent = new Map<string, RunMode>();
+    // shortcut: the budget is per pass (a start or one follow-up), so a chat that hit it can still be continued; the report shows the whole run's cost.
     let spentUsd = 0;
     let budgetHit = false;
     let rounds = 0;
     /** Turns already taken in this run, so a continued run numbers on from where it stopped. */
     const offset = resumed ? Math.max(-1, ...store.turns(runId).map((t) => t.n)) : 0;
+    // The last round this run may reach: a relay's stages come before its rounds.
+    const lastRound = resumed ? offset + maxTurns : flow === 'relay' ? config.members.length + maxTurns - 1 : maxTurns;
     const order = config.members.map((m) => m.name);
     const viewFor = (member: MemberConfig, stage?: number): FlowView =>
       flow === 'lead' ? { kind: 'lead', lead: lead as string } : flow === 'relay' ? { kind: 'relay', order, stage } : { kind: 'peers' };
@@ -212,7 +215,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           inbox: renderInbox(unread),
           mine: mine.map((t) => `- #${t.id} ${t.title}`).join('\n'),
           round,
-          maxTurns: offset + maxTurns,
+          maxTurns: lastRound,
           others,
           flow: viewFor(member, stage),
           worktree: tree ? { branch: tree.branch, path: tree.path } : undefined,
@@ -249,18 +252,21 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     // A member answering a question while its own turn runs gets a fresh
     // conversation: two calls on one CLI session at once would clobber it.
     const busy = new Set<string>();
+    let succeeded = 0;
     const takeTurn = async (
       member: MemberConfig,
       round: number,
       prompt: string,
       others: Array<{ name: string; text: string }> = [],
-      /** A second call in the same round: an answer to a teammate, or going on after one. */
-      part: '' | '-answer' | '-after' = '',
+      /** A second call in the same round: `-answer-<asker>`, or `-after` going on after asking. */
+      part = '',
       fallbackSummary: string | null = null,
     ) => {
       const startedAt = new Date().toISOString();
       step(member.name, dim(`round ${round}…`));
-      const own = !busy.has(member.name);
+      // An answer before the member's own first turn must not become its conversation:
+      // that prompt had no protocol rules, and its real turn would then skip them.
+      const own = !busy.has(member.name) && !(part.startsWith('-answer') && !sessions.has(member.name));
       if (own) busy.add(member.name);
       const call = await invoke({
         repo: cwdFor(member),
@@ -296,6 +302,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         summary && summary.kind === 'done' ? summary.summary : null,
       );
       store.bumpTurns(runId, member.name);
+      if (!call.error) succeeded++;
       if (call.error) {
         failures.push({ member: member.name, error: call.error });
         warn(`${member.name}: ${call.error}`);
@@ -388,7 +395,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
               `Answer in a few lines. You may read the repository; do not edit files and do not write a crew block: your whole reply goes back to ${asker.name}.`,
             ].join('\n\n'),
             [],
-            '-answer',
+            `-answer-${asker.name}`,
             `answered ${asker.name}`,
           );
           const text = call.error ? `(no answer: ${call.error})` : call.text.replace(/```crew[\s\S]*?```/gi, '').trim() || '(an empty answer)';
@@ -399,7 +406,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       if (overBudget() || wouldOverspend(asker)) return;
       const replies = `Answers to what you asked:\n${answers.map((a) => `- ${a.to}: ${a.text}`).join('\n')}\n\nGo on with your turn using them, then end with exactly one crew block. You cannot ask again this round.`;
       // A CLI that cannot resume does not remember its first call, so it gets that prompt again.
-      const resumes = sessions.has(asker.name) && getProvider(asker.provider)?.resumable === true;
+      // Nor does one still busy answering a teammate: that call gets a fresh conversation.
+      const resumes = sessions.has(asker.name) && getProvider(asker.provider)?.resumable === true && !busy.has(asker.name);
       const call = await takeTurn(asker, round, resumes ? replies : `${prompt}\n\n${replies}`, [], '-after');
       if (!call.error) apply(asker, call.text);
     };
@@ -552,7 +560,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       JSON.stringify({ runId, goal, rounds, members: config.members, tasks, messages, failures, spend, budgetHit }, null, 2),
     );
 
-    const everyoneFailed = new Set(failures.map((f) => f.member)).size === config.members.length;
+    // Failed means nobody got a call through, not that each member stumbled once.
+    const everyoneFailed = failures.length > 0 && succeeded === 0;
     store.finishRun(runId, everyoneFailed ? 'failed' : 'done', report);
     store.close();
 

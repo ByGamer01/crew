@@ -537,7 +537,7 @@ function cmdLog(id: string, member?: string) {
   }
   const files = readdirSync(dir)
     // A member's turns include its answers to a teammate and what it did after asking.
-    .filter((f) => !member || (f.startsWith(`${member}-`) && /^\d+(-answer|-after)?\.md$/.test(f.slice(member.length + 1))))
+    .filter((f) => !member || (f.startsWith(`${member}-`) && /^\d+(-answer-[a-z0-9_-]+|-after)?\.md$/.test(f.slice(member.length + 1))))
     .sort();
   if (!files.length) {
     fail('nothing stored for that filter');

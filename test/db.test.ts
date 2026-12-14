@@ -161,3 +161,14 @@ test('a message to everyone is stored once per reader under one timestamp', () =
   assert.equal(stamps.size, 1, 'the window merges the copies by their timestamp');
   s.close();
 });
+
+test('a run that fails after a pass that wrote a report keeps that report', () => {
+  const s = new Store(':memory:');
+  s.createRun('r1', 'goal');
+  s.finishRun('r1', 'done', '# the first pass');
+  s.reopenRun('r1');
+  s.finishRun('r1', 'failed');
+  assert.equal(s.getRun('r1')?.report, '# the first pass');
+  assert.equal(s.getRun('r1')?.status, 'failed');
+  s.close();
+});

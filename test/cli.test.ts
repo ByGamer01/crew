@@ -43,8 +43,8 @@ test("crew log for one member shows its answers and what it did after asking", (
   const dir = repo();
   const turns = join(dir, '.crew', 'runs', '2026-01-01_00-00-00', 'turns');
   mkdirSync(turns, { recursive: true });
-  for (const f of ['ana-00.md', 'ana-01-after.md', 'ana-01-answer.md', 'ana-bob-00.md', 'bruno-00.md']) writeFileSync(join(turns, f), `# ${f}\n`);
+  for (const f of ['ana-00.md', 'ana-01-after.md', 'ana-01-answer-bruno.md', 'ana-bob-00.md', 'bruno-00.md']) writeFileSync(join(turns, f), `# ${f}\n`);
   const out = crew(dir, 'log', '2026-01-01_00-00-00', 'ana');
-  for (const f of ['ana-00.md', 'ana-01-after.md', 'ana-01-answer.md']) assert.match(out, new RegExp(f));
+  for (const f of ['ana-00.md', 'ana-01-after.md', 'ana-01-answer-bruno.md']) assert.match(out, new RegExp(f));
   assert.doesNotMatch(out, /bruno-00|ana-bob/);
 });

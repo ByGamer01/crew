@@ -362,3 +362,59 @@ if (prompt.includes('is waiting for your answer')) {
     process.env.PATH = previousPath;
   }
 });
+
+test('an answer before a member\'s first turn does not become its conversation', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-early-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const log = join(dir, 'calls.log');
+  // ana leads and asks bruno before bruno has had a turn of its own.
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const prompt = args[args.indexOf('-p') + 1];
+const me = process.env.CREW_MEMBER;
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : '-';
+const answering = prompt.includes('is waiting for your answer');
+fs.appendFileSync(${JSON.stringify(log)}, [me, answering ? 'answer' : 'turn', 'resume=' + resume, prompt.includes('Protocol rules:') ? 'rules' : 'norules'].join(' ') + '\\n');
+const say = (result, session) => console.log(JSON.stringify({ result, session_id: session, total_cost_usd: 0, usage: {} }));
+if (answering) say('yes', 'answer-' + me);
+else if (me === 'ana' && prompt.includes('first round') && !prompt.includes('Answers to what you asked')) say('\`\`\`crew\\nask bruno: ready?\\ndone: asked\\n\`\`\`', 'main-ana');
+else if (me === 'ana' && prompt.includes('Answers to what you asked')) say('\`\`\`crew\\ntask add for bruno: do it\\ndone: handed\\n\`\`\`', 'main-ana');
+else say('\`\`\`crew\\ndone: worked\\n\`\`\`', 'main-' + me);
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    await runTeam({
+      repo,
+      goal: 'ask early',
+      config: { members: [{ name: 'ana', provider: 'claude' }, { name: 'bruno', provider: 'claude' }], limits: { maxTurns: 1, timeoutSeconds: 30 } },
+      flow: 'lead',
+      lead: 'ana',
+    });
+    const bruno = readFileSync(log, 'utf8').trim().split('\n').filter((l) => l.startsWith('bruno '));
+    assert.deepEqual(bruno, ['bruno answer resume=- norules', 'bruno turn resume=- rules'], "bruno's first turn starts its own conversation, with the rules");
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('one failed call among good ones does not mark the run failed', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-flaky-'));
+  const counter = join(repo, 'calls');
+  // Fails its first call, then works: a timeout or a hiccup, not a failed run.
+  const command = `n=$(cat ${counter} 2>/dev/null || echo 0); echo $((n+1)) > ${counter}; [ "$n" = 0 ] && exit 1; printf '%s\\n' '\`\`\`crew' 'task add: x' 'done: ok' '\`\`\`'`;
+  const result = await runTeam({
+    repo,
+    goal: 'flaky',
+    config: { members: [{ name: 'ana', provider: 'custom', command }], limits: { maxTurns: 2, timeoutSeconds: 30 } },
+  });
+  assert.equal(result.failures.length, 1);
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  assert.equal(store.getRun(result.runId)?.status, 'done');
+  store.close();
+});

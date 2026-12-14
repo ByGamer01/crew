@@ -52,7 +52,7 @@ export function buildReport(args: {
     `Run \`${new Date().toISOString().slice(0, 16).replace('T', ' ')}\` · ${flow === 'lead' ? `${members.length} members, lead: ${lead}` : flow === 'relay' ? `relay ${members.map((m) => m.name).join(' → ')}` : `${members.length} peers`} · ${rounds} round(s) · ${done.length}/${tasks.length} tasks closed`,
     ...(spend && spend.calls
       ? [
-          `Cost \`${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })}\` over ${spend.calls} call(s)${budgetUsd !== null ? ` · budget $${budgetUsd.toFixed(2)}` : ''}.`,
+          `Cost \`${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })}\` over ${spend.calls} call(s)${budgetUsd !== null ? ` · budget $${budgetUsd.toFixed(2)} a pass` : ''}.`,
         ]
       : []),
     ...(check ? [`Check \`${check.command}\` ${check.passed ? 'passed' : 'FAILED'} after ${check.after}.`] : []),

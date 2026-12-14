@@ -234,7 +234,8 @@ export class Store {
 
   finishRun(id: string, status: 'done' | 'failed', report?: string) {
     this.db
-      .prepare('update runs set status = ?, ended_at = ?, report = ? where id = ?')
+      // A continued run that crashes keeps the report its last pass wrote.
+      .prepare('update runs set status = ?, ended_at = ?, report = coalesce(?, report) where id = ?')
       .run(status, now(), report ?? null, id);
   }
 
