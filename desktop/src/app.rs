@@ -209,6 +209,11 @@ impl AppUi {
                     if ui.draft.is_empty() {
                         ui.draft = text;
                     }
+                    // A refused new chat stays a new chat: otherwise the window shows the
+                    // latest run and the next Enter writes the goal into it.
+                    if path == "/api/runs" {
+                        ui.new_thread = true;
+                    }
                     cx.notify();
                 });
             }
@@ -446,8 +451,8 @@ impl AppUi {
                 if let Some(cost) = run.cost_usd {
                     parts.push(format!("${cost:.2}"));
                 }
-                if let Some(ended) = run.ended_at.get(11..16) {
-                    parts.push(ended.to_string());
+                if !run.ended_at.is_empty() {
+                    parts.push(run.ended_at.clone());
                 }
                 let color = match run.status.as_str() {
                     "running" => WARNING,

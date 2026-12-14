@@ -71,6 +71,7 @@ pub struct RunDetail {
     /// "peers", "lead" or "relay"; `lead` names the lead of a lead run.
     pub flow: String,
     pub lead: String,
+    /// When the run ended, as HH:MM in the user's own time zone (empty while it runs).
     pub ended_at: String,
     pub members: Vec<String>,
     pub tasks: Vec<Task>,
@@ -213,7 +214,7 @@ fn parse_run(run: &Value) -> RunDetail {
         flow: text(run, "flow"),
         lead: text(run, "lead"),
         check_passed: field(run, "check_passed").as_i64().map(|n| n == 1),
-        ended_at: text(run, "ended_at"),
+        ended_at: text(run, "ended_local"),
         members: array(run, "members").map(|m| text(m, "name")).collect(),
         tasks: array(run, "tasks")
             .map(|t| Task {

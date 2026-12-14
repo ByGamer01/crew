@@ -201,7 +201,7 @@ function say(repo: string, args: Record<string, unknown>): string {
     opened.close();
     return `"${to}" is not in run ${run.id}; crew_status lists the members`;
   }
-  opened.say(run.id, to, body);
+  opened.say(run.id, [to], body);
   opened.close();
   return run.status === 'running'
     ? `message for ${to} queued in ${run.id}, read at the start of its next turn`

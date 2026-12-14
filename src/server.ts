@@ -136,6 +136,8 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         check_passed: run.check_passed,
         started_at: run.started_at,
         ended_at: run.ended_at,
+        // The window shows the time in the user's zone; the server runs on their machine.
+        ended_local: run.ended_at ? new Date(run.ended_at).toTimeString().slice(0, 5) : null,
         members: store.listMembers(run.id),
         tasks: store.listTasks(run.id),
         messages: store.messages(run.id, -1),
@@ -361,7 +363,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         if (run.status === 'running') {
-          for (const name of targets) store.say(run.id, name, body);
+          store.say(run.id, targets, body);
           store.close();
           json(res, 202, { queued: true, run: run.id, to });
           return;

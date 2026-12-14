@@ -202,6 +202,7 @@ test('a run can be led by one member, and a finished thread continues where it s
     const led = await state();
     assert.equal(led.run.flow, 'lead');
     assert.equal(led.run.lead, 'ana');
+    assert.match(led.run.ended_local, /^\d\d:\d\d$/, "the end time comes in the user's zone");
     const turns = led.run.turns.length;
 
     // Writing into a finished thread takes it up again: same run, the lead answers.

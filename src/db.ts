@@ -344,14 +344,16 @@ export class Store {
   }
 
   /** A message from the human into a run, read by that member on its next turn. */
-  say(runId: string, to: string, body: string) {
-    this.send(runId, 'you', to, body, null);
+  /** One message from you, stored once per reader under one timestamp, so the chat shows it once. */
+  say(runId: string, to: string[], body: string) {
+    const at = now();
+    for (const name of to) this.send(runId, 'you', name, body, null, at);
   }
 
-  send(runId: string, from: string, to: string, body: string, taskId: number | null = null) {
+  send(runId: string, from: string, to: string, body: string, taskId: number | null = null, at = now()) {
     const info = this.db
       .prepare('insert into messages(run_id, from_name, to_name, task_id, body, created_at) values (?, ?, ?, ?, ?, ?)')
-      .run(runId, from, to, taskId, body, now());
+      .run(runId, from, to, taskId, body, at);
     return Number(info.lastInsertRowid);
   }
 

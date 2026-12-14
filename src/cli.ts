@@ -79,6 +79,8 @@ function args(argv: string[]) {
     if (arg.startsWith('--')) {
       const [key, inline] = arg.slice(2).split('=');
       if (inline !== undefined) flags[key] = inline;
+      // `--relay` takes an optional order: only a list of names is one, not the goal after it.
+      else if (key === 'relay' && !/^[a-z0-9_-]+(,[a-z0-9_-]+)*$/i.test(argv[i + 1] ?? '')) flags[key] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith('--') && VALUE_FLAGS.has(key)) flags[key] = argv[++i];
       else flags[key] = true;
     } else {
@@ -404,7 +406,7 @@ function cmdSay(who: string | undefined, text: string, runId?: string) {
     fail(`"${who}" is not in run ${run.id}`);
     process.exit(1);
   }
-  store.say(run.id, who, text);
+  store.say(run.id, [who], text);
   store.close();
   ok(`message for ${who} queued in ${run.id}`);
   if (run.status !== 'running') warn('that run is closed, so nobody will read it: crew continue takes it up again');
@@ -534,7 +536,8 @@ function cmdLog(id: string, member?: string) {
     process.exit(1);
   }
   const files = readdirSync(dir)
-    .filter((f) => !member || new RegExp(`^${member}-\\d+\\.md$`).test(f))
+    // A member's turns include its answers to a teammate and what it did after asking.
+    .filter((f) => !member || (f.startsWith(`${member}-`) && /^\d+(-answer|-after)?\.md$/.test(f.slice(member.length + 1))))
     .sort();
   if (!files.length) {
     fail('nothing stored for that filter');
@@ -600,7 +603,7 @@ async function main() {
       cmdSay(positional[0], positional.slice(1).join(' '), flags.run ? String(flags.run) : undefined);
       return;
     case 'mode':
-      cmdMode(positional[0], flags.run ? String(flags.run) : undefined);
+      cmdMode(positional[0], positional[1] ?? (flags.run ? String(flags.run) : undefined));
       return;
     case 'mcp':
       serveMcp(repo);

@@ -472,7 +472,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       const { message, to } = options.resume!;
       // A follow-up goes where it was sent; in a lead run "everyone" means the lead.
       const recipients = to && to !== 'all' ? [to] : flow === 'lead' ? [lead as string] : order;
-      for (const name of recipients) store.say(runId, name, message);
+      store.say(runId, recipients, message);
     } else if (flow === 'relay') {
       // Each stage reads what the stage before handed over, then hands over in turn.
       for (const [stage, member] of config.members.entries()) await turn(member, stage, stage);

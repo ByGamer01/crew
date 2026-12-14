@@ -81,7 +81,7 @@ test('questions for the human are separated from peer mail', () => {
 
 test('the human can write into the mailbox', () => {
   const s = store();
-  s.say('r1', 'ana', 'keep it in the middleware');
+  s.say('r1', ['ana'], 'keep it in the middleware');
   const [mail] = s.unreadFor('r1', 'ana');
   assert.equal(mail.from_name, 'you');
   assert.equal(mail.body, 'keep it in the middleware');
@@ -150,4 +150,14 @@ test('the .crew folder keeps itself out of git', () => {
   writeFileSync(join(repo, '.crew', 'runs.md'), 'a prompt with /Users/someone/secret');
   const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' });
   assert.equal(status.trim(), '', 'nothing under .crew shows up for git');
+});
+
+test('a message to everyone is stored once per reader under one timestamp', () => {
+  const s = new Store(':memory:');
+  s.createRun('r1', 'goal');
+  s.say('r1', ['ana', 'bruno', 'cara'], 'stop and review');
+  const stamps = new Set(s.messages('r1').map((m) => m.created_at));
+  assert.equal(s.messages('r1').length, 3);
+  assert.equal(stamps.size, 1, 'the window merges the copies by their timestamp');
+  s.close();
 });
