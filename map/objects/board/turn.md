@@ -17,10 +17,10 @@ The transcript is the audit trail that makes "nobody grades their own" checkable
 ## Shape
 
 - Table: `run_id`, `member`, `n` (round), `exit_code`, `error`, `started_at`, `ended_at` — `src/db.ts:143`; written by `recordTurn` (`src/db.ts:410`).
-- File: `<member>-<round, 0-padded>.md` with `## prompt` and `## reply` fenced sections plus an `error:` line when the call failed — `saveTurn`, `src/run.ts:232`.
-- Both are written by `takeTurn` after every call, success or failure — `src/run.ts:259`.
+- File: `<member>-<round, 0-padded>.md` with `## prompt` and `## reply` fenced sections plus an `error:` line when the call failed — `saveTurn`, `src/run.ts:234`.
+- Both are written by `takeTurn` after every call, success or failure — `src/run.ts:261`.
 
-Citations: `src/db.ts:143`, `src/run.ts:235`, `src/run.ts:54`
+Citations: `src/db.ts:143`, `src/run.ts:237`, `src/run.ts:54`
 
 ## Connected to
 

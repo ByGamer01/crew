@@ -19,13 +19,13 @@ Ownership is enforced by guarded SQL updates, not by the agents' good behaviour:
 
 ## Steps
 
-1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:330`.
-2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:336`.
-3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:357`.
-4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:360`.
-5. `done` directive: parsed, no-op — `src/run.ts:352`.
+1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:332`.
+2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:338`.
+3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:359`.
+4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:362`.
+5. `done` directive: parsed, no-op — `src/run.ts:354`.
 
-Citations: `src/run.ts:326`, `src/db.ts:327`, `src/db.ts:334`
+Citations: `src/run.ts:328`, `src/db.ts:327`, `src/db.ts:334`
 
 ## If you change this
 

@@ -187,3 +187,11 @@ test('a check that already fails before the run is shown to the first round only
   assert.match(turn('00'), /already fails[\s\S]*old failure in add\(\)/);
   assert.doesNotMatch(turn('01'), /already fails/);
 });
+
+test('in a relay every stage hears that the check already failed, on its first turn', async () => {
+  const dir = repo();
+  const config = { ...crew('ana', 'bruno'), check: 'echo "old failure"; exit 1', limits: { maxTurns: 1, timeoutSeconds: 30 } };
+  const result = await runTeam({ repo: dir, goal: 'write the guard', config, flow: 'relay' });
+  const prompt = (f: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', f), 'utf8').split('## reply')[0];
+  assert.match(prompt('bruno-01.md'), /already fails[\s\S]*old failure/);
+});

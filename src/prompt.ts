@@ -134,7 +134,7 @@ export function peerPrompt(args: {
     : '';
   // Otherwise the team reads failures that were there before as its own, and crew reopens tasks for them.
   const failingBefore =
-    kickoff && check && args.checkBefore
+    check && args.checkBefore
       ? `- Before anyone started, \`${config.check}\` already fails. These failures are not caused by this run; fix them only if the goal asks for it:\n~~~text\n${args.checkBefore.split('\n').slice(-15).join('\n')}\n~~~`
       : '';
   const shared = [

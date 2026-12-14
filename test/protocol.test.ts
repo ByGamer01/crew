@@ -88,3 +88,14 @@ test('a task can wait for another, with or without an owner', () => {
     { kind: 'task-add', title: 'fix it after #3: not a dependency', unowned: false, for: null },
   ]);
 });
+
+test('a one-line fenced command or an unclosed sample does not cost the block', () => {
+  const inline = parseDirectives(`${F}crew\ntask done 3: fixed\nmsg bob: run\n${F}npm test${F}\ndone: ok\n${F}`);
+  assert.deepEqual(inline.map((d) => d.kind), ['task-done', 'msg', 'done']);
+  const unclosed = parseDirectives(`${F}crew\ntask done 3: fixed\nmsg bob: try\n${F}js\nrun()\ndone: ok\n${F}`);
+  assert.equal(unclosed[0].kind, 'task-done');
+});
+
+test('words that only start like task add are not tasks', () => {
+  assert.deepEqual(parseDirectives(`${F}crew\ntask additional checks\ntask added: x\ntask add:\n${F}`), []);
+});

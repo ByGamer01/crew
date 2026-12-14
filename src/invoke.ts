@@ -69,8 +69,10 @@ export function invoke(args: {
 
     const parsed = () => parseOutput(provider.id, out);
 
+    // Only while the child itself runs: once it has exited its pid may belong to another process.
+    const alive = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
     const timer = setTimeout(() => {
-      if (child.pid) killTree(child.pid);
+      if (alive()) killTree(child.pid as number);
       finish({ ...parsed(), text: out, error: `timed out after ${args.timeoutSeconds}s`, exitCode: null });
     }, args.timeoutSeconds * 1000);
 
@@ -149,7 +151,7 @@ export function runShell(command: string, cwd: string, timeoutMs: number): Promi
     child.stdout.setEncoding('utf8').on('data', keep);
     child.stderr.setEncoding('utf8').on('data', keep);
     const timer = setTimeout(() => {
-      if (child.pid) killTree(child.pid);
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) killTree(child.pid);
       keep(`\ntimed out after ${Math.round(timeoutMs / 1000)}s`);
     }, timeoutMs);
     child.on('error', (e) => {

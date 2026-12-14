@@ -132,6 +132,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const lastModeSent = new Map<string, RunMode>();
     // shortcut: the budget is per pass (a start or one follow-up), so a chat that hit it can still be continued; the report shows the whole run's cost.
     let checkBefore: string | null = null;
+    const toldBefore = new Set<string>();
     let spentUsd = 0;
     // What the calls still running are expected to cost: a parallel round checks
     // every member before any of them has paid.
@@ -224,7 +225,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           rules: !resumes,
           mode,
           modeChanged,
-          checkBefore,
+          // Until each member's first turn: a relay's later stages and a lead's workers start after round 0.
+          checkBefore: toldBefore.has(member.name) ? null : (toldBefore.add(member.name), checkBefore),
         }),
       };
     };

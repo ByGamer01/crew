@@ -35,7 +35,7 @@ const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
 // `task add: x` is yours; `task add unowned: x` leaves it on the board for
 // whoever wants it.
 // `unowned` only counts before a colon: `task add open the modal` is a task called that.
-const ADD = /^task\s+add\s*(?:\(?(unowned|open)\)?\s*:|:)?\s*(.+)$/i;
+const ADD = /^task\s+add\b\s*(?:\(?(unowned|open)\)?\s*:|:)?\s*([^:\s].*)$/i;
 // `task add for gemini: x` hands the task to that teammate.
 const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
 // A note after a colon is fine; loose words after the id are not a claim.
@@ -62,15 +62,24 @@ function crewBlocks(output: string): string[] {
   const blocks: string[] = [];
   let body: string[] | null = null;
   let depth = 0;
+  // The last bare fence of a block still open at the end: a sample left unclosed must not cost the block.
+  let lastBare = -1;
   for (const line of output.split(/\r?\n/)) {
     const t = line.trim();
     if (body === null) {
-      if (/```crew$/i.test(t)) body = [];
+      if (/```crew$/i.test(t)) {
+        body = [];
+        depth = 0;
+        lastBare = -1;
+      }
       continue;
     }
-    if (/^```\S/.test(t)) depth++;
+    if (t === '```') lastBare = body.length;
+    // ```npm test``` on one line opens nothing.
+    if (/^```\S/.test(t) && !(t.length > 3 && t.endsWith('```'))) depth++;
     else if (t === '```' && depth > 0) depth--;
-    else if (t.endsWith('```') && depth === 0) {
+    // A bare fence, or one stuck to the end of a text line; not ```npm test``` on its own line.
+    else if (t.endsWith('```') && (t === '```' || !t.startsWith('```')) && depth === 0) {
       body.push(t.slice(0, -3));
       blocks.push(body.join('\n'));
       body = null;
@@ -78,6 +87,7 @@ function crewBlocks(output: string): string[] {
     }
     body.push(line);
   }
+  if (body !== null && lastBare !== -1) blocks.push(body.slice(0, lastBare).join('\n'));
   return blocks;
 }
 
