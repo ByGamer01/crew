@@ -157,6 +157,8 @@ test('with worktrees, the check passes only if it passes in every checkout', asy
   assert.equal(result.check?.passed, false);
   // The window reads it from the run, not from the last message.
   assert.equal(turnsOf(dir, result.runId).run?.check_passed, 0);
+  const status = execFileSync(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), 'status'], { cwd: dir, encoding: 'utf8' });
+  assert.match(status, /check: +failed the last time crew ran it/);
 });
 
 test('a lead that is not in the crew is refused before anything runs', async () => {

@@ -462,6 +462,7 @@ function cmdStatus(id?: string) {
   line(`  status: ${run.status} · started ${run.started_at}${run.ended_at ? ` · ended ${run.ended_at}` : ''}`);
   if (run.flow === 'lead') line(`  flow:   ${run.lead} leads`);
   else if (run.flow === 'relay') line(`  flow:   relay, ${store.listMembers(run.id).map((m) => m.name).join(' → ')}`);
+  if (run.check_passed !== null) line(`  check:  ${run.check_passed ? 'passed' : 'failed'} the last time crew ran it`);
 
   heading('Members');
   const spendByMember = new Map(store.spendByMember(run.id).map((row) => [row.member, row]));
