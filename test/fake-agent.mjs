@@ -27,7 +27,7 @@ if (prompt.includes('Answers to what you asked')) {
 if (prompt.includes('the lead of a crew')) {
   if (prompt.includes('first round')) {
     lines.push('task add for bruno: write the guard', 'task add for cara: test the guard');
-  } else if (prompt.includes('closed #1:') && !prompt.includes('#3')) {
+  } else if (prompt.includes('closed #1:') && !prompt.includes('- #3 ')) {
     // The first result is not good enough: one follow-up, then the lead is satisfied.
     lines.push('task add for bruno: round to cents');
   }

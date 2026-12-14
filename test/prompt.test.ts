@@ -124,3 +124,12 @@ test('with a check in crew.json, members are told crew runs it for them', async 
   }
   assert.doesNotMatch(peerPrompt({ ...args, config: { members: config.members }, member: config.members[0] }), /crew runs/);
 });
+
+test('the board says which id the next task gets, since ids run across runs', () => {
+  const store = new Store(':memory:');
+  store.createRun('old', 'earlier');
+  store.addTask('old', 'an earlier task', null);
+  store.createRun('new', 'now');
+  assert.match(renderBoard(store, 'new'), /a task added now gets #2/);
+  store.close();
+});

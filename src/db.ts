@@ -285,6 +285,12 @@ export class Store {
     return Number(info.lastInsertRowid);
   }
 
+  /** The id the next task will get. Ids are shared by every run in the repo, so a fresh board does not start at #1. */
+  nextTaskId(): number {
+    const row = this.db.prepare("select seq from sqlite_sequence where name = 'tasks'").get() as { seq: number } | undefined;
+    return (row?.seq ?? 0) + 1;
+  }
+
   listTasks(runId: string) {
     return this.db
       .prepare('select id, title, assignee, status, result, author, given, created_at from tasks where run_id = ? order by id')

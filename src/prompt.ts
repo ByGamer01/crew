@@ -42,7 +42,9 @@ const PROTOCOL_RULES = [
  */
 export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   const tasks = store.listTasks(runId);
-  if (!tasks.length) return '(nothing on the board yet)';
+  // Agents add a task and close it in the same block; without this they guess #1.
+  const next = `(a task added now gets #${store.nextTaskId()}, or the next one if a teammate adds first)`;
+  if (!tasks.length) return `(nothing on the board yet)\n${next}`;
   const done = tasks.filter((t) => t.status === 'done');
   const hidden = Math.max(0, done.length - doneLimit);
   const shown = tasks.filter((t) => t.status !== 'done' || done.indexOf(t) >= hidden);
@@ -53,6 +55,7 @@ export function renderBoard(store: Store, runId: string, doneLimit = 8) {
   return [
     ...(hidden ? [`(${hidden} older closed task(s) folded away: ids ${done.slice(0, hidden).map((t) => `#${t.id}`).join(' ')})`] : []),
     ...shown.map(line),
+    next,
   ].join('\n');
 }
 

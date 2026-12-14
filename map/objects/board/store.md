@@ -18,7 +18,7 @@ One SQLite file in the target repo is the board, the mailbox and the run log at 
 
 - Tables: `runs` (with `mode`, `plan` or `work`, and `flow` + `lead`, and `check_passed`, how the last check ended — `src/db.ts:68`; `Flow` at `src/db.ts:27`), `members` (with the CLI `session` each one resumes and the run's `effort`), `tasks` (with the `author` who wrote it and `given` when it was handed over — `src/db.ts:29`), `messages`, `turns`, `usage`, `worktrees`; all `create table if not exists`.
 - `SCHEMA_VERSION = 8`, stamped into `pragma user_version`; an older db gets the missing columns from `ADDED_COLUMNS` — `src/db.ts:53`, `src/db.ts:56`.
-- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:330`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:219`, `src/db.ts:223`.
+- Every method is scoped by `run_id`; ids are per-database autoincrements, not per-run. `setRunMode` switches a run between `plan` and `work` live; `reopenTask` puts a task back on its closer's list after a failed check (`src/db.ts:336`); `reopenRun` and `saveSession` let a finished run be taken up again — `src/db.ts:219`, `src/db.ts:223`.
 - Constructor creates the parent dir unless `:memory:` (tests use `:memory:` and temp dirs) — `src/db.ts:173`.
 
 Citations: `src/db.ts:53`, `src/db.ts:68`, `src/db.ts:281`
