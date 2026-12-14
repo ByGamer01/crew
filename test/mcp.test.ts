@@ -118,3 +118,15 @@ test('the protocol answers initialize, tools/list and tools/call over stdio', as
   assert.ok(messages.some((m) => m.id === 4), 'a tools/call without params is answered');
   assert.deepEqual((messages.find((m) => m.id === 5) as { result: unknown }).result, {});
 });
+
+test('the board on MCP shows a task that waits and one that was dropped', () => {
+  const repo = repoWithRun();
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  const waits = store.addTask('2026-12-13_10-00-00', 'test divide', 'claude', 'claude', false, 1);
+  const dup = store.addTask('2026-12-13_10-00-00', 'fix divide again', null, 'claude');
+  store.dropTask('2026-12-13_10-00-00', dup, 'duplicate of #1', 'claude');
+  store.close();
+  const board = mcpCall(repo, 'crew_board', {});
+  assert.match(board, new RegExp(`#${waits} \\[claimed by claude, waits for #1\\] test divide`));
+  assert.match(board, new RegExp(`#${dup} \\[dropped\\] fix divide again`));
+});

@@ -154,7 +154,15 @@ function board(repo: string, args: Record<string, unknown>): string {
     return run;
   }
   const filter = typeof args.status === 'string' ? args.status : 'all';
-  const tasks = opened.listTasks(run.id).filter((task) => {
+  const all = opened.listTasks(run.id);
+  // Same words as the board the agents read: a wait while its task is open, a drop apart from done work.
+  const label = (task: (typeof all)[number]) => {
+    if (task.status === 'done') return task.result?.startsWith('dropped by ') ? 'dropped' : 'done';
+    const owner = task.assignee ? `claimed by ${task.assignee}` : 'unclaimed';
+    const waits = task.after && all.some((t) => t.id === task.after && t.status === 'open');
+    return waits ? `${owner}, waits for #${task.after}` : owner;
+  };
+  const tasks = all.filter((task) => {
     if (filter === 'unclaimed') return task.status !== 'done' && !task.assignee;
     if (filter === 'claimed') return task.status !== 'done' && Boolean(task.assignee);
     if (filter === 'done') return task.status === 'done';
@@ -163,7 +171,7 @@ function board(repo: string, args: Record<string, unknown>): string {
   opened.close();
   if (!tasks.length) return `the board is empty (${filter})`;
   return tasks
-    .map((task) => `#${task.id} [${task.status === 'done' ? 'done' : task.assignee ? `claimed by ${task.assignee}` : 'unclaimed'}] ${task.title}${task.result ? `\n    → ${task.result}` : ''}`)
+    .map((task) => `#${task.id} [${label(task)}] ${task.title}${task.result ? `\n    → ${task.result}` : ''}`)
     .join('\n');
 }
 
