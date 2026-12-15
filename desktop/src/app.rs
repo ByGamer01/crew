@@ -1277,7 +1277,10 @@ impl Render for AppUi {
         let run = self.shown_run().cloned();
         let composer = self.composer(cx, window);
         let context_row = self.context_row();
-        let error = self.state.error.clone().filter(|_| self.live_run().is_none());
+        // A broken crew.json stops every run, so it outranks the last run's failure.
+        let error = self.state.config_error.clone().or_else(|| {
+            self.state.error.clone().filter(|_| self.live_run().is_none()).map(|e| format!("The last run failed: {e}"))
+        });
 
         let body = match (self.view, &run) {
             (View::Settings, _) => self.settings(cx, window),
@@ -1317,7 +1320,7 @@ impl Render for AppUi {
                         .max_w(px(720.))
                         .mt_8()
                         .when_some(error, |el, e| {
-                            el.child(div().mb_2().px_2().text_size(px(12.5)).text_color(ERROR).child(format!("The last run failed: {e}")))
+                            el.child(div().mb_2().px_2().text_size(px(12.5)).text_color(ERROR).child(e))
                         })
                         .child(composer)
                         .child(context_row),

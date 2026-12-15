@@ -262,3 +262,19 @@ test("a continued chat keeps each member's effort, unless its provider changed",
     process.env.PATH = previousPath;
   }
 });
+
+test('the window says why crew.json cannot be read, and stays quiet when there is none yet', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
+  const ui = await createUiServer({ repo, port: 0 });
+  try {
+    const state = async () => (await (await fetch(ui.url + '/api/state')).json()) as any;
+    assert.equal((await state()).configError, null);
+
+    writeFileSync(join(repo, 'crew.json'), '{ "members": [ }');
+    const broken = await state();
+    assert.equal(broken.config, null);
+    assert.match(broken.configError, /^crew\.json: /);
+  } finally {
+    await ui.close();
+  }
+});

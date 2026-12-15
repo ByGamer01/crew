@@ -116,15 +116,18 @@ function loginState(login: Login | undefined) {
 
 function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined, diff: Diff) {
   let config: Config | null = null;
+  let configError: string | null = null;
   try {
     config = loadConfig(repo);
-  } catch {
-    config = null;
+  } catch (error) {
+    // No crew.json yet is a fresh project, not a fault; a broken one would otherwise look like an empty crew.
+    if (existsSync(join(repo, 'crew.json'))) configError = `crew.json: ${error instanceof Error ? error.message : String(error)}`;
   }
   const base = {
     repo,
     branch: branch(repo),
     config,
+    configError,
     // The effort levels each provider's CLI accepts, for the window's crew picker.
     efforts: Object.fromEntries(allProviders().map((p) => [p.id, p.efforts ?? []])),
     login: loginState(login),

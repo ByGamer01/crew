@@ -31,7 +31,7 @@ Citations: `src/db.ts:96`, `src/run.ts:54`, `src/report.ts:24`
 
 ## If you change this
 
-- **Hits:** the CLI's status/report/log commands (they resolve run ids and paths — `src/cli.ts`), the web server's run list and report route (`src/server.ts:215`, `src/server.ts:215`), the report format, the README's example output.
+- **Hits:** the CLI's status/report/log commands (they resolve run ids and paths — `src/cli.ts`), the web server's run list and report route (`src/server.ts:218`, `src/server.ts:218`), the report format, the README's example output.
 - **Does not hit:** the protocol grammar, providers, the Electron shell (it only forwards a folder argument).
 
 ## Surfaces
