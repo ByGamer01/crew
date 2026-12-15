@@ -107,17 +107,23 @@ test("the project's check reopens a task it fails, and the closer fixes it", asy
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2']);
   assert.deepEqual(result.check, { command: config.check, passed: true, after: '#1, #2' });
   // The report says how the check ended, for whoever reads it in the morning.
-  assert.match(readFileSync(result.reportPath, 'utf8'), /Check `test -f fixed.*` passed after #\d/);
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.match(report, /Check `test -f fixed.*` passed after #\d/);
+  // The failure output stays in the mailbox, not pasted once per reopened task.
+  assert.match(report, /failed after #1 was closed, so it is open again for ana:\n/);
 });
 
 test('a check that never passes reopens a task twice, then leaves it to a human', async () => {
   const dir = repo();
-  const result = await runTeam({ repo: dir, goal: 'make it pass', config: { ...crew('ana'), check: 'exit 1' }, flow: 'lead', lead: 'ana' });
+  const result = await runTeam({ repo: dir, goal: 'make it pass', config: { ...crew('ana'), check: 'printf "add %s\\n" broken; exit 1' }, flow: 'lead', lead: 'ana' });
 
   assert.ok(result.tasks.every((t) => t.status === 'done'));
   assert.ok(result.messages.some((m) => m.from_name === 'check' && m.body.includes('stays closed for a human')));
   // Closed in rounds 1-3, reopened only twice; round 4 is the lead reading the final failure.
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0', 'ana@1', 'ana@2', 'ana@3', 'ana@4']);
+  // The failure that stands is in the report once, for the human it was left to.
+  const report = readFileSync(result.reportPath, 'utf8');
+  assert.equal(report.split('add broken').length - 1, 1);
 });
 
 test('a follow-up for a member who left crew.json is refused, not swallowed', async () => {
@@ -204,4 +210,7 @@ test('working peers open with the first member alone; the rest start from its bo
   const prompt = (who: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', `${who}-00.md`), 'utf8');
   assert.match(prompt('bruno'), /ana went first and wrote the split/);
   assert.match(prompt('cara'), /ana went first/);
+  // What the opener wrote reaches them now, not a round later.
+  assert.match(prompt('bruno'), /Inbox[^\n]*\n[^\n]*the design is in DESIGN\.md/);
+  assert.match(prompt('cara'), /Your open tasks:\n- #\d+ document the guard/);
 });
