@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Store, type Flow, type RunMode } from './db.ts';
-import { addMember, loadConfig, resolveFlow, runConfig, type Config } from './config.ts';
+import { addMember, loadConfig, setPermission, resolveFlow, runConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
@@ -252,7 +252,23 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `unknown provider "${payload.provider}"` });
           return;
         }
-        json(res, 200, { name: addMember(repo, payload.provider!) });
+        try {
+          json(res, 200, { name: addMember(repo, payload.provider!) });
+        } catch (error) {
+          // A crew.json that does not parse is left as it is: the human fixes it, crew never rewrites it.
+          json(res, 409, { error: `crew.json: ${error instanceof Error ? error.message : String(error)}`.replace(/\s+/g, ' ') });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/permission') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { members?: unknown; permission?: unknown };
+        if (!Array.isArray(payload.members) || (payload.permission !== 'edits' && payload.permission !== 'full')) {
+          json(res, 400, { error: 'permission needs members and "edits" or "full"' });
+          return;
+        }
+        setPermission(repo, payload.members.map(String), payload.permission);
+        json(res, 200, { ok: true });
         return;
       }
 

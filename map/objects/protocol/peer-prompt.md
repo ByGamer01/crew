@@ -12,7 +12,7 @@ What every member sees each round, built by `peerPrompt`: identity, the shared g
 
 ## Why this shape
 
-The prompt is the product's social contract in text: who decides the work, stay inside your files, don't push, you may disagree. Because instructions and protocol rules are shipped together (and the rules dropped only for a resumed session that already has them), an agent cannot drift out of compliance over a long run — and `crew up --dry-run` shows exactly what would be sent, for the chosen flow (`dryRunPrompts`, `src/prompt.ts:287`).
+The prompt is the product's social contract in text: who decides the work, stay inside your files, don't push, you may disagree. Because instructions and protocol rules are shipped together (and the rules dropped only for a resumed session that already has them), an agent cannot drift out of compliance over a long run — and `crew up --dry-run` shows exactly what would be sent, for the chosen flow (`dryRunPrompts`, `src/prompt.ts:289`).
 
 ## Shape
 
@@ -21,7 +21,7 @@ The prompt is the product's social contract in text: who decides the work, stay 
 - `PROTOCOL_RULES`: the line forms, "exactly one block", "never invent ids" — `src/prompt.ts:21`.
 - Renders: `renderBoard` (`src/prompt.ts:48`), `renderInbox` (`src/prompt.ts:68`), `renderTeam` (`src/prompt.ts:75`).
 
-Citations: `src/prompt.ts:85`, `src/prompt.ts:21`, `src/prompt.ts:287`
+Citations: `src/prompt.ts:85`, `src/prompt.ts:21`, `src/prompt.ts:289`
 
 ## Connected to
 

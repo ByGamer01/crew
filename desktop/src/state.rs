@@ -86,8 +86,6 @@ pub struct RunDetail {
     pub tasks: Vec<Task>,
     pub messages: Vec<Message>,
     pub turns: Vec<Turn>,
-    /// None when no call reported a price.
-    pub cost_usd: Option<f64>,
     /// (member, branch) when peers work in their own worktrees.
     pub worktrees: Vec<(String, String)>,
     /// How the project's check ended the last time crew ran it; None if it never ran.
@@ -269,7 +267,6 @@ fn parse_run_fields(run: &Value) -> RunDetail {
                 at: text(t, "ended_at"),
             })
             .collect(),
-        cost_usd: field(field(run, "spend"), "costUsd").as_f64(),
         worktrees: array(run, "worktrees").map(|w| (text(w, "member"), text(w, "branch"))).collect(),
     }
 }

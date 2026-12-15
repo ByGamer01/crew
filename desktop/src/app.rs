@@ -8,7 +8,7 @@ use crate::theme::*;
 use gpui::prelude::*;
 use gpui::{
     deferred, div, px, size, AsyncApp, ClickEvent, Context, ElementId, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, Render, SharedString, Stateful, WeakEntity, Window,
+    MouseDownEvent, PathPromptOptions, Render, SharedString, Stateful, WeakEntity, Window,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -54,6 +54,8 @@ pub struct AppUi {
     flow: Flow,
     flow_open: bool,
     picker_open: bool,
+    /// The member whose effort levels are listed in the picker.
+    effort_open: Option<String>,
     /// Members left out of the next run; everyone else joins.
     benched: HashSet<String>,
     /// Effort for the next run, per member, over crew.json's.
@@ -66,6 +68,8 @@ pub struct AppUi {
     form_error: Option<String>,
     /// A line for settings, such as where to finish a sign-in.
     notice: Option<String>,
+    /// Why the server refused the last click (a new seat, a permission, a run); cleared by the next one that works.
+    action_error: Option<String>,
     search: String,
     pub composer_focus: FocusHandle,
     search_focus: FocusHandle,
@@ -102,6 +106,7 @@ impl AppUi {
             flow: Flow::Peers,
             flow_open: false,
             picker_open: false,
+            effort_open: None,
             benched: HashSet::new(),
             effort: HashMap::new(),
             code: String::new(),
@@ -109,6 +114,7 @@ impl AppUi {
             form_focus: std::array::from_fn(|_| cx.focus_handle()),
             form_error: None,
             notice: None,
+            action_error: None,
             search: String::new(),
             composer_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
@@ -200,8 +206,9 @@ impl AppUi {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let sent = cx.background_spawn(async move { http(port, "POST", path, Some(&body)) }).await;
             dirty.store(true, Ordering::Relaxed);
-            if let (Err(_), Some(text)) = (sent, draft) {
-                let _ = this.update(cx, |ui, cx| {
+            let _ = this.update(cx, |ui, cx| {
+                ui.action_error = sent.as_ref().err().map(|e| refusal(e));
+                if let (Err(_), Some(text)) = (&sent, draft) {
                     if ui.draft.is_empty() {
                         ui.draft = text;
                     }
@@ -210,9 +217,9 @@ impl AppUi {
                     if path == "/api/runs" {
                         ui.new_thread = true;
                     }
-                    cx.notify();
-                });
-            }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -230,7 +237,13 @@ impl AppUi {
         .detach();
     }
 
+    /// The gear opens settings, and from settings goes back to the chat.
     fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.view == View::Settings {
+            self.view = View::Chat;
+            cx.notify();
+            return;
+        }
         self.view = View::Settings;
         self.refresh_providers(cx);
         cx.notify();
@@ -444,9 +457,6 @@ impl AppUi {
                     };
                     parts.push(format!("check: {check}{outcome}"));
                 }
-                if let Some(cost) = run.cost_usd {
-                    parts.push(format!("${cost:.2}"));
-                }
                 if !run.ended_at.is_empty() {
                     parts.push(run.ended_at.clone());
                 }
@@ -492,7 +502,7 @@ impl AppUi {
             })
             .when_some(live, |el, (run, planning)| {
                 el.child(
-                    toggle("run-plan", "Plan", planning).on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                    toggle("run-plan", if planning { "Plan" } else { "Work" }, true).on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
                         let next = if planning { "work" } else { "plan" };
                         ui.post("/api/mode", json!({ "mode": next, "run": run }), None, cx);
                         if let Some(r) = ui.state.run.as_mut() {
@@ -577,7 +587,7 @@ impl AppUi {
                     .when(thread.is_none(), |el| el.child(self.flow_button(cx)))
                     .child(div().flex_1())
                     .when(thread.is_none(), |el| {
-                        el.child(toggle("plan", "Plan", self.plan).on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        el.child(toggle("plan", if self.plan { "Plan" } else { "Work" }, true).on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
                             ui.plan = !ui.plan;
                             cx.notify();
                         })))
@@ -667,22 +677,27 @@ impl AppUi {
                     cx.notify();
                 }))
         });
-        div()
-            .absolute()
-            .bottom(px(56.))
-            .left(px(140.))
-            .w(px(340.))
-            .p_1()
-            .bg(SURFACE)
-            .border_1()
-            .border_color(BORDER2)
-            .rounded_xl()
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .child(div().px_2().pt_1().pb_1().text_size(px(11.5)).text_color(MUTED).child("How the crew works"))
-            .children(rows)
-            .into_any_element()
+        deferred(
+            div()
+                .id("flow-menu")
+                .occlude()
+                .absolute()
+                .bottom(px(56.))
+                .left(px(140.))
+                .w(px(340.))
+                .p_1()
+                .bg(SURFACE)
+                .border_1()
+                .border_color(BORDER2)
+                .rounded_xl()
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .child(div().px_2().pt_1().pb_1().text_size(px(11.5)).text_color(MUTED).child("How the crew works"))
+                .children(rows),
+        )
+        .with_priority(1)
+        .into_any_element()
     }
 
     /// Where T3 picks a model: the AIs that take this run (or, during a run, the ones in it).
@@ -700,6 +715,7 @@ impl AppUi {
             .id("crew-button")
             .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
                 ui.picker_open = !ui.picker_open;
+                ui.flow_open = false;
                 if ui.picker_open {
                     ui.refresh_providers(cx);
                 }
@@ -733,7 +749,7 @@ impl AppUi {
             let effort = self.effort.get(&m.name).or(m.effort.as_ref()).cloned();
             let detail = m.model.clone().unwrap_or_else(|| m.provider.clone());
             let in_run = live.is_some();
-            div()
+            let row = div()
                 .id(SharedString::from(format!("pick-{}", m.name)))
                 .on_click(cx.listener(move |ui, _: &ClickEvent, window, cx| {
                     if in_run {
@@ -764,18 +780,12 @@ impl AppUi {
                             .id(SharedString::from(format!("effort-{}", m.name)))
                             .on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                let current = ui.effort.get(&name).cloned();
-                                // default → each level → default
-                                let next = match current.and_then(|c| levels.iter().position(|l| *l == c)) {
-                                    None => levels.first().cloned(),
-                                    Some(i) => levels.get(i + 1).cloned(),
-                                };
-                                match next {
-                                    Some(level) => ui.effort.insert(name.clone(), level),
-                                    None => ui.effort.remove(&name),
-                                };
+                                ui.effort_open = if ui.effort_open.as_deref() == Some(name.as_str()) { None } else { Some(name.clone()) };
                                 cx.notify();
                             }))
+                            .flex()
+                            .items_center()
+                            .gap_1()
                             .px_2()
                             .py_0p5()
                             .rounded_md()
@@ -784,10 +794,39 @@ impl AppUi {
                             .text_size(px(11.5))
                             .text_color(MUTED)
                             .hover(|el| el.text_color(TEXT))
-                            .child(effort.unwrap_or_else(|| "effort".into())),
+                            .child(effort.clone().unwrap_or_else(|| "effort".into()))
+                            .child(icon("chevron-down", 12., MUTED)),
                     )
                 })
-                .into_any_element()
+                .into_any_element();
+            let open = !in_run && self.effort_open.as_deref() == Some(m.name.as_str());
+            let choices = std::iter::once(None).chain(levels.iter().cloned().map(Some)).map(|level| {
+                let name = m.name.clone();
+                let chosen = level == effort;
+                div()
+                    .id(SharedString::from(format!("level-{}-{}", m.name, level.as_deref().unwrap_or("default"))))
+                    .on_click(cx.listener({
+                        let level = level.clone();
+                        move |ui, _: &ClickEvent, _, cx| {
+                            match &level {
+                                Some(l) => ui.effort.insert(name.clone(), l.clone()),
+                                None => ui.effort.remove(&name),
+                            };
+                            ui.effort_open = None;
+                            cx.notify();
+                        }
+                    }))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .text_color(if chosen { TEXT } else { MUTED })
+                    .when(chosen, |el| el.bg(SELECTED))
+                    .hover(|el| el.bg(SELECTED).text_color(TEXT))
+                    .child(level.unwrap_or_else(|| "default".into()))
+            });
+            div().child(row).when(open, |el| el.child(div().flex().flex_wrap().gap_1().pl(px(52.)).pr_2().pb_1p5().children(choices))).into_any_element()
         });
 
         // Installed CLIs that are not in the crew yet: one click gives them a seat in crew.json.
@@ -877,12 +916,14 @@ impl AppUi {
     }
 
     /// Under the composer, as in T3: the folder, the branch and what the crew may do.
-    fn context_row(&self) -> gpui::AnyElement {
+    fn context_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let st = &self.state;
+        let picked: Vec<String> = self.picked().iter().map(|m| m.name.clone()).collect();
         let full = self.picked().iter().any(|m| m.full_access);
         let item = |name: &'static str, label: String| {
             div().flex().items_center().gap_1p5().child(icon(name, 13., MUTED)).child(label)
         };
+        let clickable = |el: gpui::Div, id: &'static str| el.id(id).px_1p5().py_0p5().rounded_md().cursor_pointer().hover(|el| el.bg(RAISED).text_color(TEXT));
         div()
             .flex()
             .items_center()
@@ -891,10 +932,35 @@ impl AppUi {
             .pt_2()
             .text_size(px(12.))
             .text_color(MUTED)
-            .child(item("folder", repo_name(&st.repo)))
+            .child(clickable(item("folder", repo_name(&st.repo)), "folder").on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                let chosen = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
+                cx.spawn(async move |_, _: &mut AsyncApp| {
+                    if let Ok(Ok(Some(paths))) = chosen.await {
+                        if let (Some(dir), Ok(exe)) = (paths.first(), std::env::current_exe()) {
+                            // shortcut: another folder opens in a window of its own; this one keeps its server and runs.
+                            let _ = std::process::Command::new(exe).arg(dir).spawn();
+                        }
+                    }
+                })
+                .detach();
+            })))
             .child(div().flex_1())
             .when_some(st.branch.clone(), |el, branch| el.child(item("git-branch", branch)))
-            .child(item("shield", if full { "Full access".into() } else { "Edits only".into() }))
+            .child(
+                clickable(item("shield", if full { "Full access".into() } else { "Edits only".into() }), "permission").on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                    if picked.is_empty() {
+                        ui.action_error = Some("Pick the crew first: permissions belong to its members.".into());
+                        cx.notify();
+                        return;
+                    }
+                    let next = if full { "edits" } else { "full" };
+                    for m in ui.state.members.iter_mut().filter(|m| picked.contains(&m.name)) {
+                        m.full_access = !full;
+                    }
+                    ui.post("/api/permission", json!({ "members": picked, "permission": next }), None, cx);
+                    cx.notify();
+                })),
+            )
             .into_any_element()
     }
 
@@ -945,8 +1011,10 @@ impl AppUi {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            // A column, not a centred row: a row stretches the page to the pane's height, so nothing overflows and it never scrolls.
             .flex()
-            .justify_center()
+            .flex_col()
+            .items_center()
             .child(
                 div()
                     .w_full()
@@ -961,7 +1029,13 @@ impl AppUi {
                             .flex()
                             .items_center()
                             .child(div().flex_1().text_size(px(20.)).text_color(TEXT).child("Providers"))
-                            .child(button("refresh", "Refresh").on_click(cx.listener(|ui, _: &ClickEvent, _, cx| ui.refresh_providers(cx)))),
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("refresh", "Refresh").on_click(cx.listener(|ui, _: &ClickEvent, _, cx| ui.refresh_providers(cx))))
+                                    .child(button("back", "Back to chat").on_click(cx.listener(|ui, _: &ClickEvent, _, cx| ui.open_settings(cx)))),
+                            ),
                     )
                     .child(div().text_size(px(13.)).text_color(MUTED).child(
                         "Every agent CLI crew can put in your crew. Each one keeps its own sign-in: crew runs its login and never sees the credential.",
@@ -1276,9 +1350,9 @@ impl Render for AppUi {
 
         let run = self.shown_run().cloned();
         let composer = self.composer(cx, window);
-        let context_row = self.context_row();
+        let context_row = self.context_row(cx);
         // A broken crew.json stops every run, so it outranks the last run's failure.
-        let error = self.state.config_error.clone().or_else(|| {
+        let error = self.action_error.clone().or_else(|| self.state.config_error.clone()).or_else(|| {
             self.state.error.clone().filter(|_| self.live_run().is_none()).map(|e| format!("The last run failed: {e}"))
         });
 
@@ -1329,10 +1403,26 @@ impl Render for AppUi {
         };
 
         div()
+            .relative()
             .flex()
             .size_full()
             .bg(CANVAS)
             .text_color(TEXT)
+            // An open menu closes on a click anywhere else: this layer sits under the menus and over the rest.
+            .when(self.picker_open || self.flow_open, |el| {
+                el.child(
+                    deferred(div().id("backdrop").absolute().inset_0().occlude().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|ui, _: &MouseDownEvent, _, cx| {
+                            ui.picker_open = false;
+                            ui.flow_open = false;
+                            ui.effort_open = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .with_priority(0),
+                )
+            })
             .when(self.sidebar_open, |el| el.child(self.sidebar(cx, window)))
             .child(
                 div()
@@ -1354,6 +1444,14 @@ impl Render for AppUi {
 /// Empty title-bar space that drags the window, so buttons beside it stay clickable.
 fn drag_area() -> gpui::Div {
     div().flex_1().h_full().on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window: &mut Window, _| window.start_window_move())
+}
+
+/// The server's own reason for a refused request, out of `http`'s "HTTP/1.1 500 … {"error": …}".
+fn refusal(err: &str) -> String {
+    err.find('{')
+        .and_then(|i| serde_json::from_str::<Value>(&err[i..]).ok())
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| err.to_string())
 }
 
 fn icon_button(id: &'static str, name: &'static str) -> Stateful<gpui::Div> {
@@ -1477,5 +1575,11 @@ mod tests {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(days_from_civil(2000, 3, 1), 11_017);
         assert_eq!(days_from_civil(2026, 12, 13), 20_800);
+    }
+
+    #[test]
+    fn a_refused_click_shows_the_servers_reason() {
+        assert_eq!(refusal("HTTP/1.1 500 Internal Server Error {\"error\":\"Unexpected token\"}"), "Unexpected token");
+        assert_eq!(refusal("connection refused"), "connection refused");
     }
 }

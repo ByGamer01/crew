@@ -279,3 +279,27 @@ test('the window says why crew.json cannot be read, and stays quiet when there i
     await ui.close();
   }
 });
+
+test('the permission switch writes crew.json for the picked members only', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [{ name: 'claude', provider: 'claude' }, { name: 'agy', provider: 'agy' }] }));
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (path: string, body: unknown) => fetch(ui.url + path, { method: 'POST', body: JSON.stringify(body) });
+  const members = () => JSON.parse(readFileSync(join(repo, 'crew.json'), 'utf8')).members;
+  try {
+    assert.equal((await post('/api/permission', { members: ['claude'], permission: 'full' })).status, 200);
+    assert.deepEqual(members(), [{ name: 'claude', provider: 'claude', permission: 'full' }, { name: 'agy', provider: 'agy' }]);
+    assert.equal((await post('/api/permission', { members: ['claude'], permission: 'edits' })).status, 200);
+    assert.deepEqual(members()[0], { name: 'claude', provider: 'claude' });
+    assert.equal((await post('/api/permission', { members: ['claude'], permission: 'root' })).status, 400);
+
+    // A broken crew.json refuses a new seat with a reason, and is left as it was.
+    writeFileSync(join(repo, 'crew.json'), '{ "members": [ }');
+    const refused = await post('/api/members', { provider: 'claude' });
+    assert.equal(refused.status, 409);
+    assert.match((await refused.json()).error, /^crew\.json: [^\n]+$/);
+    assert.equal(readFileSync(join(repo, 'crew.json'), 'utf8'), '{ "members": [ }');
+  } finally {
+    await ui.close();
+  }
+});

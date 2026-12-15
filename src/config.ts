@@ -153,6 +153,19 @@ export function addMember(repo: string, provider: string): string {
   return name;
 }
 
+/** Sets what the named members may do ("full" may also run commands); the window's permission switch. */
+export function setPermission(repo: string, names: string[], permission: 'edits' | 'full'): void {
+  const path = join(repo, 'crew.json');
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  const members = (Array.isArray(raw.members) ? raw.members : []) as MemberConfig[];
+  for (const m of members) {
+    if (!names.includes(m.name)) continue;
+    if (permission === 'full') m.permission = 'full';
+    else delete m.permission; // "edits" is the default, so crew.json stays as short as it was
+  }
+  writeFileSync(path, JSON.stringify({ ...raw, members }, null, 2) + '\n');
+}
+
 /** The project's own test command, when its files make it plain; `crew init` drafts `check` from it. */
 export function guessCheck(repo: string): string | undefined {
   const read = (file: string) => (existsSync(join(repo, file)) ? readFileSync(join(repo, file), 'utf8') : null);

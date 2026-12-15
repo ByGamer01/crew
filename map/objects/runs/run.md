@@ -18,7 +18,7 @@ Everything a run produced stays in the target repo, inspectable without the prog
 
 - Row: `id` (timestamp `YYYY-MM-DD_HH-MM-SS`), `goal`, `status` (`running` → `done`|`failed`), `started_at`, `ended_at`, `report` — `src/db.ts:96`; `finishRun` at `src/db.ts:276`.
 - Folder: `report.md` (written by `buildReport` — `src/report.ts:24`), `run.json` (id, goal, rounds, members, tasks, messages, failures), `turns/*.md` — `src/run.ts:92`.
-- Status `failed` only when every member's call failed; partial failures finish `done` with a failures list — `src/run.ts:579`.
+- Status `failed` only when every member's call failed; partial failures finish `done` with a failures list — `src/run.ts:584`.
 - `crew up` again on the same goal is a new run; open tasks from a previous run do not carry over (each run's tasks are scoped by `run_id`).
 
 Citations: `src/db.ts:96`, `src/run.ts:54`, `src/report.ts:24`
