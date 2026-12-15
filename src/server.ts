@@ -121,7 +121,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
     config = loadConfig(repo);
   } catch (error) {
     // No crew.json yet is a fresh project, not a fault; a broken one would otherwise look like an empty crew.
-    if (existsSync(join(repo, 'crew.json'))) configError = `crew.json: ${error instanceof Error ? error.message : String(error)}`;
+    if (existsSync(join(repo, 'crew.json'))) configError = `crew.json: ${error instanceof Error ? error.message : String(error)}`.replace(/\s+/g, ' '); // JSON errors quote the file, newlines included
   }
   const base = {
     repo,

@@ -270,10 +270,11 @@ test('the window says why crew.json cannot be read, and stays quiet when there i
     const state = async () => (await (await fetch(ui.url + '/api/state')).json()) as any;
     assert.equal((await state()).configError, null);
 
-    writeFileSync(join(repo, 'crew.json'), '{ "members": [ }');
+    writeFileSync(join(repo, 'crew.json'), '{ "members": [ }\n');
     const broken = await state();
     assert.equal(broken.config, null);
     assert.match(broken.configError, /^crew\.json: /);
+    assert.doesNotMatch(broken.configError, /\n/, 'one line, even when the error quotes the file');
   } finally {
     await ui.close();
   }
