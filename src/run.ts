@@ -544,8 +544,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       } else await parallel(config.members, 0);
       rounds = 1;
       if (!store.listTasks(runId).length) {
-        warn(`nobody wrote a task on the board; falling back to the goal${flow === 'lead' ? `, for ${lead}` : ', unclaimed'}`);
-        store.addTask(runId, goal, flow === 'lead' ? (lead as string) : null);
+        // Everyone answered and nobody wrote work: the message asked for none ("hola", a question), so their
+        // replies are the answer and the empty board ends the run. A failed or off-protocol turn keeps the old net.
+        if (!failures.length && !muted.size) step('crew', dim('nobody wrote a task: the replies answer the message'));
+        else {
+          warn(`nobody wrote a task on the board; falling back to the goal${flow === 'lead' ? `, for ${lead}` : ', unclaimed'}`);
+          store.addTask(runId, goal, flow === 'lead' ? (lead as string) : null);
+        }
       }
     }
     await runCheck();

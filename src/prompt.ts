@@ -189,6 +189,8 @@ export function peerPrompt(args: {
   return [
     intro,
     `Goal the team shares: ${goal}`,
+    // Otherwise a greeting becomes a project: the agents invent work and ask the human what to build.
+    'This is what the human wrote, as written. If it asks for no work (a greeting, a question, a remark), just answer it in a line or two, add no tasks and end your block with `done:` alone. Do not ask what to build.',
     `Team: ${renderTeam(config, member.name)}.`,
     ...(args.worktree
       ? [

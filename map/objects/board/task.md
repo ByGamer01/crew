@@ -19,7 +19,7 @@ Ownership is the whole point of the board: what a member writes with `task add:`
 - Columns: `id` (autoincrement, internal), `n` (the number agents quote, counted per run so every chat starts at #1), `run_id`, `title`, `assignee` (null = unowned, free for anyone), `status` (`open`|`done`), `result` (what the closer says it changed), `created_at` — `src/db.ts:112`.
 - Claim: succeeds if the task is open and unassigned; re-claiming your own is a no-op that succeeds; `update … where assignee is null` makes concurrent first claims lose cleanly — `src/db.ts:350`.
 - Close: only the assignee (or anyone, if unowned) closes an open task; one `update` guarded by `status = 'open' and (assignee is null or assignee = ?)` — `src/db.ts:359`.
-- Created only via the `task-add` directive applied in the run loop (`src/run.ts:329`), or the fallback: if round 0 leaves the board empty, the goal itself becomes one unowned task (`src/run.ts:548`).
+- Created only via the `task-add` directive applied in the run loop (`src/run.ts:329`), or the fallback: if round 0 leaves the board empty because a turn failed or ignored the protocol, the goal itself becomes one unowned task (`src/run.ts:552`). When everyone answered and nobody wrote work, the message asked for none ("hola") and the run ends on the empty board (`src/run.ts:549`).
 
 Citations: `src/db.ts:119`, `src/db.ts:304`, `src/db.ts:328`, `src/db.ts:369`
 
