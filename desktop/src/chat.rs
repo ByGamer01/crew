@@ -149,6 +149,7 @@ fn work_toggle(key: &str, entries: &[Entry], unfolded: bool, cx: &mut Context<Ap
         .id(gpui::SharedString::from(format!("work-{key}")))
         .flex()
         .items_center()
+        .self_start()
         .gap_1p5()
         .my_1()
         .px_2p5()
