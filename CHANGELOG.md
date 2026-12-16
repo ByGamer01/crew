@@ -1,0 +1,85 @@
+# Changelog
+
+What changed in crew, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Mistral Vibe as a provider (`mistral`): headless, resumable, with its thinking levels as effort; Settings shows it signed in once Vibe saved a sign-in or `MISTRAL_API_KEY` is set.
+- A *Your setup* / *Clean setup* switch under the composer: loads the picked members' own CLI setup or leaves it out (`POST /api/personal`).
+- In a chat, the crew picker links to *Providers and sign-in…*.
+
+### Changed
+- Every CLI loads your own setup by default; Claude Code now keeps your MCP servers too (`"mcp": false` leaves them out).
+- An unfolded "worked" stretch is one card with a row per step, read as thoughts rather than messages.
+- Provider logos stand on their own, without a tile.
+
+### Fixed
+- Empty text fields put the caret before their hint, lined up with the text, so the hint reads as a placeholder.
+- The breadcrumb above the chat leads back to it, from settings too.
+
+## 2026-12-16 — #20
+
+### Added
+- The folder under the composer opens another folder in a window of its own.
+- The shield switches the picked members between *Edits only* and *Full access* (`POST /api/permission`).
+- Effort is a dropdown with every level.
+
+### Changed
+- Plan/Work shows the mode the next run starts in.
+- No cost in the window: most seats run on a subscription.
+
+### Fixed
+- A message that asks for no work ("hola") is answered once instead of becoming a task the crew works on for rounds.
+- A broken `crew.json` says why it cannot be read, on one line, and adding a provider then says so too; crew never rewrites it.
+- Settings scrolls, and the gear and *Back to chat* leave it.
+- One menu at a time, and a click outside closes it.
+- A refused click shows the server's reason instead of doing nothing.
+
+## 2026-12-15 — #19
+
+### Fixed
+- Peers learn that a run ends with the board, so a review is written down as a task.
+- Round-0 mail and tasks reach everyone; the check report is one line per note, and a final failure shows its output once.
+
+## 2026-12-14 — #18
+
+### Added
+- The native desktop window as the app, per-chat task numbers and smarter orchestration.
+
+## 2026-12-13 — #1 to #17
+
+### Added
+- A native GPUI window on macOS, Windows and Linux, built and packaged by CI, with one group chat for the crew (the web app is gone).
+- Sign-in for each provider from the window; a free seat; the team over MCP (`crew mcp`).
+- Plan and work modes, switchable mid-run; effort per member; a board that folds.
+- Worktrees per peer and a recap of what everyone did.
+- Peers can ask you a question.
+- The codebase map in `map/`.
+
+### Fixed
+- The next call is priced before it starts, so a budget is not overshot.
+
+## 0.8.0 — 2026-12-13
+- Each peer's conversation is resumed; every call is priced and a run can be capped.
+
+## 0.7.0 — 2026-12-13
+- Worktrees per peer, and everyone sees what the others did.
+
+## 0.6.0 — 2026-12-13
+- Peers can ask you, and answer you.
+
+## 0.5.0 — 2026-12-13
+- A desktop window, not a browser tab.
+
+## 0.4.0 — 2026-12-13
+- The app.
+
+## 0.3.0 — 2026-12-13
+- Renamed to crew.
+
+## 0.2.0 — 2026-12-13
+- Peers instead of a leader.
+
+## 0.1.0 — 2026-12-13
+- First release, as buzon: a team of local agent CLIs with a mailbox.

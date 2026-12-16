@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authStatus, authStatuses, invalidateAuth } from '../src/auth.ts';
+import { authStatus, authStatuses, invalidateAuth, vibeProbe } from '../src/auth.ts';
 import { getProvider } from '../src/providers.ts';
 import { createUiServer } from '../src/server.ts';
 
@@ -171,4 +171,12 @@ test('ollama without a model is not ready, since its first run would download on
   } finally {
     fake.restore();
   }
+});
+
+test('Vibe counts as signed in once it saved a sign-in or has a key, and as unknown otherwise', () => {
+  const home = mkdtempSync(join(tmpdir(), 'vibe-'));
+  assert.equal(vibeProbe({ VIBE_HOME: home }).signedIn, null);
+  writeFileSync(join(home, 'auth_mechanism.json'), '{"mechanism":"oidc"}');
+  assert.equal(vibeProbe({ VIBE_HOME: home }).signedIn, true);
+  assert.equal(vibeProbe({ VIBE_HOME: join(home, 'none'), MISTRAL_API_KEY: 'k' }).note, 'key from MISTRAL_API_KEY');
 });

@@ -10,6 +10,8 @@ pub struct Member {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub full_access: bool,
+    /// Loads the user's own CLI setup (MCP servers, hooks, plugins); crew.json's `mcp`/`userSettings` set to false turn it off.
+    pub personal: bool,
 }
 
 #[derive(Clone, Default)]
@@ -171,6 +173,7 @@ pub fn parse_state(v: &Value) -> State {
                 model: opt_text(m, "model"),
                 effort: opt_text(m, "effort"),
                 full_access: text(m, "permission") == "full",
+                personal: field(m, "mcp").as_bool() != Some(false) && field(m, "userSettings").as_bool() != Some(false),
             })
             .collect(),
         check: opt_text(field(v, "config"), "check"),

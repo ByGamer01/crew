@@ -78,8 +78,8 @@ test('resuming passes the session back to the CLI', () => {
   assert.ok(agy.args.includes('c1'));
 
   const fresh = getProvider('claude')!.build('hello', { repo: '.', permission: 'edits' });
-  assert.ok(fresh.args.includes('--strict-mcp-config'), "the user's MCP servers stay out of a crew call");
-  assert.ok(!getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', mcp: true }).args.includes('--strict-mcp-config'));
+  assert.ok(!fresh.args.includes('--strict-mcp-config'), "the user's MCP servers ride along, as in every other CLI");
+  assert.ok(getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', mcp: false }).args.includes('--strict-mcp-config'));
   assert.ok(!fresh.args.includes('--resume'));
 });
 
@@ -146,4 +146,16 @@ test('userSettings: false leaves out the user settings in Claude calls, and only
   const claude = getProvider('claude')!;
   assert.ok(claude.build('go', { userSettings: false }).args.join(' ').includes('--setting-sources project,local'));
   assert.ok(!claude.build('go', {}).args.includes('--setting-sources'));
+});
+
+test('Mistral Vibe runs headless in the chosen folder, resumes its session and maps the permission', () => {
+  const vibe = getProvider('mistral')!;
+  const edits = vibe.build('go', { repo: '.', permission: 'edits', session: 's1', effort: 'low' }).args;
+  assert.deepEqual(edits.slice(0, 4), ['--resume', 's1', '-p', 'go']);
+  assert.ok(edits.includes('--trust'));
+  assert.equal(edits[edits.indexOf('--approval-policy') + 1], 'accept-edits');
+  assert.equal(edits[edits.indexOf('--thinking') + 1], 'low');
+  const full = vibe.build('go', { repo: '.', permission: 'full' }).args;
+  assert.equal(full[full.indexOf('--approval-policy') + 1], 'auto-approve');
+  assert.ok(!full.includes('--resume'));
 });

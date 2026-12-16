@@ -93,4 +93,10 @@ test('every built-in provider builds a call, and the new outputs parse', async (
   assert.equal(parseOutput('gemini', '{"response":"yo"}').text, 'yo');
   assert.equal(parseOutput('openclaw', '{"payloads":[{"text":"a"},{"text":"b"}]}').text, 'a\nb');
   assert.equal(parseOutput('kimi', 'plain text').text, 'plain text');
+  const vibe = JSON.stringify([
+    { type: 'message', role: 'user', sessionId: 'v1', content: [{ type: 'text', text: 'hola' }] },
+    { type: 'reasoning', sessionId: 'v1', text: 'thinking out loud' },
+    { type: 'message', role: 'assistant', sessionId: 'v1', content: [{ type: 'text', text: 'hola' }] },
+  ]);
+  assert.deepEqual(parseOutput('mistral', vibe), { text: 'hola', session: 'v1', usage: null }, 'the reply, not the reasoning or the prompt');
 });

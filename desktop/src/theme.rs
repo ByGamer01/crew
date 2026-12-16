@@ -97,6 +97,7 @@ const ICONS: &[(&str, &str)] = &[
     ("logo-openclaw", include_str!("../icons/logos/openclaw.svg")),
     ("logo-gemini", include_str!("../icons/logos/gemini.svg")),
     ("logo-qwen", include_str!("../icons/logos/qwen.svg")),
+    ("logo-mistral", include_str!("../icons/logos/mistral.svg")),
     ("logo-kimi", include_str!("../icons/logos/kimi.svg")),
     ("logo-copilot", include_str!("../icons/logos/copilot.svg")),
     ("logo-grok", include_str!("../icons/logos/grok.svg")),
@@ -129,6 +130,7 @@ pub fn provider_mark(provider: &str) -> (Mark, gpui::Rgba) {
         "openrouter" => logo("logo-openrouter", 0x8b8ef7),
         "openclaw" => logo("logo-openclaw", 0xff6b5e),
         "qwen" => logo("logo-qwen", 0x8b7cf6),
+        "mistral" => logo("logo-mistral", 0xfa520f),
         "amp" => logo("logo-amp", 0xf5634a),
         "codex" => logo("logo-codex", 0xe5e5e5),
         "ollama" => logo("logo-ollama", 0xe5e5e5),
@@ -158,20 +160,19 @@ pub fn avatar(name: &str, provider: &str, size: f32) -> gpui::AnyElement {
     } else {
         provider_mark(provider)
     };
+    let logo = matches!(mark, Mark::Logo(_));
     div()
         .size(px(size))
         .flex_shrink_0()
-        .rounded_md()
-        .bg(RAISED)
-        .border_1()
-        .border_color(BORDER)
+        // A logo stands on its own; only an initial needs a tile to read as an avatar.
+        .when(!logo, |el| el.rounded_md().bg(RAISED).border_1().border_color(BORDER))
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(size * 0.55))
         .text_color(color)
         .map(|el| match mark {
-            Mark::Logo(logo) => el.child(icon(logo, size * 0.6, color)),
+            Mark::Logo(logo) => el.child(icon(logo, size * 0.85, color)),
             Mark::Initial(letter) => el.child(letter),
         })
         .into_any_element()
@@ -180,13 +181,14 @@ pub fn avatar(name: &str, provider: &str, size: f32) -> gpui::AnyElement {
 /// The blinking caret for the hand-rolled text fields. GPUI ships no input
 /// widget, so the caret is a thin quad that toggles opacity every cycle.
 /// It only shows while the field is focused, like a native caret.
-pub fn caret(focused: bool, id: impl Into<gpui::ElementId>) -> gpui::AnyElement {
+/// `size` is the field's text size: the caret takes the same line box and centres in it, so it lines up with the text.
+pub fn caret(focused: bool, id: impl Into<gpui::ElementId>, size: f32) -> gpui::AnyElement {
     if !focused {
         return div().into_any_element();
     }
-    div()
+    let quad = div()
         .w(px(1.5))
-        .h(px(15.))
+        .h(px(size + 2.))
         .bg(TEXT)
         .with_animation(
             id,
@@ -195,6 +197,7 @@ pub fn caret(focused: bool, id: impl Into<gpui::ElementId>) -> gpui::AnyElement 
                 .with_easing(ease_in_out)
                 .with_steps(2),
             |el, progress| el.opacity(if progress < 0.5 { 1.0 } else { 0.0 }),
-        )
-        .into_any_element()
+        );
+    // A zero-width character gives the wrapper the text's own line height.
+    div().text_size(px(size)).flex().items_center().child("\u{200B}").child(quad).into_any_element()
 }

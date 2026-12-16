@@ -364,13 +364,14 @@ impl AppUi {
                                 Self::edit(&mut ui.search, ev, cx);
                             }))
                             .child(icon("search", 14., MUTED))
+                            .when(self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search", 13.)))
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(if self.search.is_empty() { MUTED } else { TEXT })
                                     .child(if self.search.is_empty() { "Search".to_string() } else { self.search.clone() }),
                             )
-                            .child(caret(search_focused, "caret-search")),
+                            .when(!self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search", 13.))),
                     )
                     .child(icon_button("new-chat", "square-pen").on_click(cx.listener(|ui, _: &ClickEvent, window, cx| {
                         ui.open_chat(None, cx);
@@ -483,8 +484,24 @@ impl AppUi {
                     cx.notify();
                 })))
             })
-            .child(repo_tile(&repo))
-            .child(div().text_size(px(13.)).text_color(MUTED).child(repo))
+            // The breadcrumb leads back to the chat, from settings or anywhere else.
+            .child(
+                div()
+                    .id("crumb")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|el| el.bg(RAISED))
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.view = View::Chat;
+                        cx.notify();
+                    }))
+                    .child(repo_tile(&repo))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child(repo)),
+            )
             .child(div().text_size(px(13.)).text_color(rgba(0xffffff, 0.25)).child("/"))
             .child(div().min_w_0().truncate().text_size(px(13.)).text_color(TEXT).child(title))
             .child(drag_area())
@@ -556,13 +573,15 @@ impl AppUi {
             .cursor_text()
             .flex()
             .items_start()
+            // Empty, the caret stands before the hint, so the hint reads as a placeholder and not as typed text.
+            .when(self.draft.is_empty(), |el| el.child(caret(focused, "caret-composer", 14.)))
             .child(
                 div()
                     .text_size(px(14.))
                     .text_color(if self.draft.is_empty() { MUTED } else { TEXT })
                     .child(if self.draft.is_empty() { placeholder.to_string() } else { self.draft.clone() }),
             )
-            .child(caret(focused, "caret-composer"));
+            .when(!self.draft.is_empty(), |el| el.child(caret(focused, "caret-composer", 14.)));
 
         div()
             .id("composer")
@@ -890,7 +909,8 @@ impl AppUi {
                         .child(div().px_2().pt_1().pb_1().text_size(px(11.5)).text_color(MUTED).child("Add to the crew"))
                         .children(addable)
                 })
-                .when(live.is_none(), |el| {
+                // In a chat too: more providers are always one click away.
+                .map(|el| {
                     el.child(div().mx_2().my_1().h(px(1.)).bg(BORDER)).child(
                         div()
                             .id("more-providers")
@@ -920,6 +940,7 @@ impl AppUi {
         let st = &self.state;
         let picked: Vec<String> = self.picked().iter().map(|m| m.name.clone()).collect();
         let full = self.picked().iter().any(|m| m.full_access);
+        let personal = self.picked().iter().all(|m| m.personal);
         let item = |name: &'static str, label: String| {
             div().flex().items_center().gap_1p5().child(icon(name, 13., MUTED)).child(label)
         };
@@ -946,6 +967,21 @@ impl AppUi {
             })))
             .child(div().flex_1())
             .when_some(st.branch.clone(), |el, branch| el.child(item("git-branch", branch)))
+            .child({
+                let picked = picked.clone();
+                clickable(item("settings", if personal { "Your setup".into() } else { "Clean setup".into() }), "personal").on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
+                    if picked.is_empty() {
+                        ui.action_error = Some("Pick the crew first: the setup belongs to its members.".into());
+                        cx.notify();
+                        return;
+                    }
+                    for m in ui.state.members.iter_mut().filter(|m| picked.contains(&m.name)) {
+                        m.personal = !personal;
+                    }
+                    ui.post("/api/personal", json!({ "members": picked, "on": !personal }), None, cx);
+                    cx.notify();
+                }))
+            })
             .child(
                 clickable(item("shield", if full { "Full access".into() } else { "Edits only".into() }), "permission").on_click(cx.listener(move |ui, _: &ClickEvent, _, cx| {
                     if picked.is_empty() {
@@ -1200,15 +1236,16 @@ impl AppUi {
                     ui.save_provider(cx);
                 }
             }))
+            .when(value.is_empty(), |el| el.child(caret(focused, ("caret-field", i), 12.5)))
             .child(
                 div()
                     .truncate()
                     .text_size(px(12.5))
                     .font_family("monospace")
                     .text_color(if value.is_empty() { rgba(0xffffff, 0.3) } else { TEXT })
-                    .child(if value.is_empty() { hint.to_string() } else { value }),
+                    .child(if value.is_empty() { hint.to_string() } else { value.clone() }),
             )
-            .child(caret(focused, ("caret-field", i)))
+            .when(!value.is_empty(), |el| el.child(caret(focused, ("caret-field", i), 12.5)))
             .into_any_element()
     }
 
@@ -1324,13 +1361,14 @@ impl AppUi {
                                         ui.code.clear();
                                     }
                                 }))
+                                .when(self.code.is_empty(), |el| el.child(caret(focused, "caret-code", 12.5)))
                                 .child(
                                     div()
                                         .text_size(px(12.5))
                                         .text_color(if self.code.is_empty() { MUTED } else { TEXT })
                                         .child(if self.code.is_empty() { "Paste the code here, then Enter".to_string() } else { self.code.clone() }),
                                 )
-                                .child(caret(focused, "caret-code")),
+                                .when(!self.code.is_empty(), |el| el.child(caret(focused, "caret-code", 12.5))),
                         ),
                 )
             })
