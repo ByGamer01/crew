@@ -18,15 +18,15 @@ Each agent CLI has its own print-mode, permission, model and effort flags, so th
 
 - Claude Code calls load the user's own MCP servers and settings like every other CLI; `"mcp": false` adds `--strict-mcp-config` and `"userSettings": false` `--setting-sources project,local` — `src/providers.ts:97`.
 
-- `PROVIDERS` (`src/providers.ts:71`): `claude`, `agy`, `codex`, `ollama`, then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:156`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
+- `PROVIDERS` (`src/providers.ts:71`): `claude`, `agy`, `codex`, `ollama`, `mistral` (Vibe, run in a real crew), then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:156`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
 - An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:53`).
-- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:422`).
-- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:511`), `allProviders` = built-ins then the user's (`src/providers.ts:547`), `saveUserProvider` validates the id and the run line (`src/providers.ts:552`).
+- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:450`).
+- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:554`), `allProviders` = built-ins then the user's (`src/providers.ts:590`), `saveUserProvider` validates the id and the run line (`src/providers.ts:595`).
 - Sign-in status is each CLI's own status command, one probe per id (`PROBES`, `src/auth.ts:72`); a CLI with no documented probe shows as installed, status unknown. Sign-ins that ask with menus or hidden input open a terminal window (`openInTerminal`, `src/auth.ts:159`).
 - `permission`: `edits` (default) writes files but runs no commands; `full` may also run them. CLIs that document no edits-only switch say so in a `shortcut:` comment.
-- `which` walks `PATH` (`src/providers.ts:478`); `installed` powers `crew doctor` (`src/providers.ts:502`).
+- `which` walks `PATH` (`src/providers.ts:521`); `installed` powers `crew doctor` (`src/providers.ts:545`).
 
-Citations: `src/providers.ts:71`, `src/providers.ts:547`, `src/auth.ts:72`
+Citations: `src/providers.ts:71`, `src/providers.ts:590`, `src/auth.ts:72`
 
 ## Connected to
 

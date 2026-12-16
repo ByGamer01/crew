@@ -4,7 +4,7 @@
 
 ![A run: claude fixes the bug and hands agy the tests and the README, then crew runs the check](docs/chat.png)
 
-crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, OpenCode, Hermes, OpenClaw, Copilot, Qwen, Kimi, Ollama and more) in one chat on one repository. You write the goal and choose how they organise: as equals who split the work themselves, under one of them who hands it out and reviews it (Claude giving tasks to Gemini and Codex), or as a relay where each one hands over to the next. They read the code, work on a shared board, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`, and pick a finished chat up again where it stopped.
+crew puts the agent CLIs you already pay for (Claude Code, Antigravity, Codex, OpenCode, Hermes, OpenClaw, Copilot, Qwen, Kimi, Mistral Vibe, Ollama and more) in one chat on one repository. You write the goal and choose how they organise: as equals who split the work themselves, under one of them who hands it out and reviews it (Claude giving tasks to Gemini and Codex), or as a relay where each one hands over to the next. They read the code, work on a shared board, tell each other what they changed, and ask you when only you can decide. You can talk to all of them, or to one with `@name`, and pick a finished chat up again where it stopped.
 
 crew never calls a model API. It runs the CLIs on your machine, signed in as you, so it spends **your** subscriptions, not tokens bought through a reseller.
 
@@ -233,6 +233,7 @@ Tools like [caveman](https://github.com/JuliusBrussee/caveman) shrink what an ag
 | `hermes` | Hermes Agent | Nous Research |
 | `openclaw` | OpenClaw | effort `off` … `high` |
 | `gemini` | Gemini CLI | enterprise accounts; everyone else moved to Antigravity |
+| `mistral` | Mistral Vibe | sessions resume, effort is its thinking level |
 | `qwen` | Qwen Code | sessions resume |
 | `kimi` | Kimi Code | |
 | `copilot` | GitHub Copilot CLI | effort `low` … `max` |

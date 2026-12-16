@@ -147,3 +147,15 @@ test('userSettings: false leaves out the user settings in Claude calls, and only
   assert.ok(claude.build('go', { userSettings: false }).args.join(' ').includes('--setting-sources project,local'));
   assert.ok(!claude.build('go', {}).args.includes('--setting-sources'));
 });
+
+test('Mistral Vibe runs headless in the chosen folder, resumes its session and maps the permission', () => {
+  const vibe = getProvider('mistral')!;
+  const edits = vibe.build('go', { repo: '.', permission: 'edits', session: 's1', effort: 'low' }).args;
+  assert.deepEqual(edits.slice(0, 4), ['--resume', 's1', '-p', 'go']);
+  assert.ok(edits.includes('--trust'));
+  assert.equal(edits[edits.indexOf('--approval-policy') + 1], 'accept-edits');
+  assert.equal(edits[edits.indexOf('--thinking') + 1], 'low');
+  const full = vibe.build('go', { repo: '.', permission: 'full' }).args;
+  assert.equal(full[full.indexOf('--approval-policy') + 1], 'auto-approve');
+  assert.ok(!full.includes('--resume'));
+});

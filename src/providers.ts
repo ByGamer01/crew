@@ -228,6 +228,34 @@ export const PROVIDERS: Provider[] = [
     }),
   },
   {
+    id: 'mistral',
+    label: 'Mistral Vibe',
+    bin: 'vibe',
+    install: 'curl -LsSf https://mistral.ai/vibe/install.sh | bash',
+    // Sign-in is an API key prompt, or the browser for Le Chat accounts.
+    login: { cmd: 'vibe', args: ['--setup'] },
+    loginInTerminal: true,
+    logout: { cmd: 'vibe', args: ['logout'] },
+    resumable: true,
+    efforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+    build: (prompt, { model, permission, session, effort }) => ({
+      cmd: 'vibe',
+      args: [
+        ...(session ? ['--resume', session] : []),
+        '-p',
+        prompt,
+        // --trust: headless Vibe refuses a folder it was never asked about, and crew already chose it.
+        '--trust',
+        '--approval-policy',
+        permission === 'full' ? 'auto-approve' : 'accept-edits',
+        ...(model ? ['--model', model] : []),
+        ...(effort ? ['--thinking', effort] : []),
+        '--output',
+        'json',
+      ],
+    }),
+  },
+  {
     id: 'qwen',
     label: 'Qwen Code',
     bin: 'qwen',
@@ -422,6 +450,7 @@ function usageFrom(raw: unknown, costUsd: number | null = null): Usage | null {
 export function parseOutput(providerId: string, stdout: string): ParsedOutput {
   const plain: ParsedOutput = { text: stdout, session: null, usage: null };
   if (providerId === 'qwen') return qwenOutput(stdout) ?? plain;
+  if (providerId === 'mistral') return vibeOutput(stdout) ?? plain;
   const json = lastJsonObject(stdout);
   if (!json) return plain;
   const cost = isNumber(json.total_cost_usd) ? json.total_cost_usd : null;
@@ -451,6 +480,20 @@ export function parseOutput(providerId: string, stdout: string): ParsedOutput {
     return { text, session: null, usage: null };
   }
   return plain;
+}
+
+/** Vibe prints its session as a JSON array of entries; the reply is the last assistant message. */
+function vibeOutput(stdout: string): ParsedOutput | null {
+  try {
+    const entries = JSON.parse(stdout.trim()) as Record<string, unknown>[];
+    if (!Array.isArray(entries)) return null;
+    const reply = [...entries].reverse().find((e) => e?.type === 'message' && e.role === 'assistant');
+    const content = Array.isArray(reply?.content) ? (reply.content as { type?: unknown; text?: unknown }[]) : [];
+    const text = content.map((c) => (c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('');
+    return { text, session: nonEmpty(entries.find((e) => e?.sessionId)?.sessionId), usage: null };
+  } catch {
+    return null;
+  }
 }
 
 /** Qwen prints a JSON array of records; the last `result` record holds the reply and session. */
