@@ -1,11 +1,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Store, type Flow, type RunMode } from './db.ts';
 import { addMember, loadConfig, setPermission, setPersonal, resolveFlow, runConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
+import { replyProse } from './protocol.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
 import { dim, ok, step, warn } from './ui.ts';
@@ -75,6 +76,20 @@ async function readDiff(repo: string): Promise<Diff> {
       patch: patch.slice(0, limit),
       truncated: patch.length > limit,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Runs from before the reply column: the answer is still in the turn's transcript, so read it from there. */
+export function savedReply(repo: string, runId: string, member: string, n: number): string | null {
+  try {
+    const file = readFileSync(join(repo, '.crew', 'runs', runId, 'turns', `${member}-${String(n).padStart(2, '0')}.md`), 'utf8');
+    const start = file.indexOf('## reply\n\n~~~text\n');
+    const end = file.lastIndexOf('\n~~~');
+    if (start < 0 || end <= start) return null;
+    const text = file.slice(start + '## reply\n\n~~~text\n'.length, end);
+    return text === '(empty)' ? null : replyProse(text) || null;
   } catch {
     return null;
   }
@@ -162,7 +177,7 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
         members: store.listMembers(run.id),
         tasks: store.listTasks(run.id),
         messages: store.messages(run.id, -1),
-        turns: store.turns(run.id),
+        turns: store.turns(run.id).map((t) => (t.reply == null && !t.error ? { ...t, reply: savedReply(repo, run.id, t.member, t.n) } : t)),
         worktrees: store.listWorktrees(run.id).map((w) => ({ member: w.member, branch: w.branch })),
         spend: store.spend(run.id),
       },

@@ -532,6 +532,7 @@ export class Store {
       n: number;
       exit_code: number | null;
       error: string | null;
+      reply: string | null;
     }>;
   }
 }

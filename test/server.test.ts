@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createUiServer } from '../src/server.ts';
+import { createUiServer, savedReply } from '../src/server.ts';
 
 const PEER = [
   "printf '%s' {prompt} | grep -q 'first round'",
@@ -320,4 +320,13 @@ test('the setup switch loads or leaves out the user\'s own CLI setup for the pic
   } finally {
     await ui.close();
   }
+});
+
+test('a run from before the reply column still shows each answer, read from its transcript', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-reply-'));
+  const dir = join(repo, '.crew', 'runs', 'r1', 'turns');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'ana-00.md'), '# ana · round 0\n\n## prompt\n\n~~~text\nhi\n~~~\n\n## reply\n\n~~~text\nHola, ¿qué tal?\n\n```crew\ndone: a greeting\n```\n~~~\n\n');
+  assert.equal(savedReply(repo, 'r1', 'ana', 0), 'Hola, ¿qué tal?');
+  assert.equal(savedReply(repo, 'r1', 'bob', 0), null);
 });

@@ -15,7 +15,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - Provider logos stand on their own, without a tile.
 
 ### Fixed
-- What each agent answers shows in the chat as its message; before, only its one-line summary did, folded in the steps.
+- What each agent answers shows in the chat as its message, in earlier chats too; before, only its one-line summary did, folded in the steps.
 - Empty text fields put the caret before their hint, lined up with the text, so the hint reads as a placeholder.
 - The breadcrumb above the chat leads back to it, from settings too.
 
