@@ -12,16 +12,16 @@ One letter between peers, carried by the program: a row in the `messages` table,
 
 ## Why this shape
 
-Peers are separate CLI processes that cannot see each other; the mailbox is the only side-channel besides the board. Delivery is pull per round — the unread batch is rendered into the member's next prompt and marked read after its turn — so no agent ever blocks on another (`src/run.ts:540`).
+Peers are separate CLI processes that cannot see each other; the mailbox is the only side-channel besides the board. Delivery is pull per round — the unread batch is rendered into the member's next prompt and marked read after its turn — so no agent ever blocks on another (`src/run.ts:541`).
 
 ## Shape
 
-- Columns: `id`, `run_id`, `from_name`, `to_name`, `task_id` (nullable), `body`, `read` (0|1), `created_at` — `src/db.ts:127`.
-- Written by `Store.send` (`src/db.ts:425`), only via the `msg` directive applied in the loop (`src/run.ts:374`).
-- Read cycle: `unreadFor` selects `read = 0` for one member (`src/db.ts:421`); the loop marks exactly that batch read after the member's turn (`src/run.ts:532`) — mail sent during a round is first seen the next round.
+- Columns: `id`, `run_id`, `from_name`, `to_name`, `task_id` (nullable), `body`, `read` (0|1), `created_at` — `src/db.ts:128`.
+- Written by `Store.send` (`src/db.ts:427`), only via the `msg` directive applied in the loop (`src/run.ts:375`).
+- Read cycle: `unreadFor` selects `read = 0` for one member (`src/db.ts:423`); the loop marks exactly that batch read after the member's turn (`src/run.ts:533`) — mail sent during a round is first seen the next round.
 - `to_name` is not validated against the member list: a typo'd addressee's mail simply sits unread; the parser only checks the shape — `src/protocol.ts:36`.
 
-Citations: `src/db.ts:127`, `src/db.ts:425`, `src/db.ts:421`, `src/run.ts:532`
+Citations: `src/db.ts:128`, `src/db.ts:427`, `src/db.ts:423`, `src/run.ts:533`
 
 ## Connected to
 

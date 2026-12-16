@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store, type RunMode, type UsageTotals } from './db.ts';
-import { parseDirectives } from './protocol.ts';
+import { parseDirectives, replyProse } from './protocol.ts';
 import { resolveFlow, type MemberConfig, type RunOptions } from './config.ts';
 import { peerPrompt, renderBoard, renderInbox, type FlowView } from './prompt.ts';
 import { invoke, runShell, type Call } from './invoke.ts';
@@ -312,6 +312,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         call.error,
         startedAt,
         summary && summary.kind === 'done' ? summary.summary : null,
+        call.error ? null : replyProse(call.text) || null,
       );
       store.bumpTurns(runId, member.name);
       if (!call.error) succeeded++;

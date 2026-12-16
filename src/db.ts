@@ -52,7 +52,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const DROPPED = 'dropped by ';
 
@@ -83,6 +83,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['tasks', 'given', 'given integer not null default 0'],
   ['tasks', 'after', 'after integer'],
   ['tasks', 'n', 'n integer'],
+  ['turns', 'reply', 'reply text'],
 ];
 
 const SCHEMA = `
@@ -160,6 +161,7 @@ create table if not exists turns (
   exit_code integer,
   error text,
   summary text,
+  reply text,
   started_at text not null,
   ended_at text not null
 );
@@ -438,10 +440,12 @@ export class Store {
     error: string | null,
     startedAt: string,
     summary: string | null = null,
+    /** What the member said to people, before its crew block; the chat shows it. */
+    reply: string | null = null,
   ) {
     this.db
-      .prepare('insert into turns(run_id, member, n, exit_code, error, summary, started_at, ended_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(runId, member, n, exitCode, error, summary, startedAt, now());
+      .prepare('insert into turns(run_id, member, n, exit_code, error, summary, reply, started_at, ended_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(runId, member, n, exitCode, error, summary, reply, startedAt, now());
   }
 
   /** The last thing each member said it did, for the "what the others did" recap. */
@@ -528,6 +532,7 @@ export class Store {
       n: number;
       exit_code: number | null;
       error: string | null;
+      reply: string | null;
     }>;
   }
 }

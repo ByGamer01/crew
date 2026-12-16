@@ -24,6 +24,7 @@ pub fn timeline(run: &RunDetail, members: &[Member], open: &HashSet<String>, cx:
             peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false, quiet)
         }
         Entry::Gave { from, to, task, title } => peer_row(&from, &provider_of(&from), format!("gives {to}"), Some(task), &title, false, false, quiet),
+        Entry::Replied { member, body } => peer_row(&member, &provider_of(&member), String::new(), None, &body, false, false, quiet),
         Entry::Did { member, n, summary, error } => {
             let (text, failed) = match (summary, error) {
                 (_, Some(e)) => (e, true),
@@ -96,6 +97,8 @@ pub enum Entry {
     Gave { from: String, to: String, task: i64, title: String },
     /// A peer's turn ended: what it reports having done, or why it failed.
     Did { member: String, n: i64, summary: Option<String>, error: Option<String> },
+    /// What a peer said to people on its turn: its answer, shown as a message, not folded.
+    Replied { member: String, body: String },
 }
 
 pub enum Group {
@@ -112,6 +115,7 @@ fn is_work(entry: &Entry) -> bool {
         Entry::Said { to, .. } => to != "human",
         Entry::Gave { .. } => true,
         Entry::Did { error, .. } => error.is_none(),
+        Entry::Replied { .. } => false,
     }
 }
 
@@ -136,7 +140,7 @@ fn work_toggle(key: &str, entries: &[Entry], unfolded: bool, cx: &mut Context<Ap
     for e in entries {
         let name = match e {
             Entry::Said { from, .. } | Entry::Gave { from, .. } => from.as_str(),
-            Entry::Did { member, .. } => member.as_str(),
+            Entry::Did { member, .. } | Entry::Replied { member, .. } => member.as_str(),
             Entry::You { .. } => continue,
         };
         if !names.contains(&name) {
@@ -208,6 +212,10 @@ pub fn chat_entries(run: &RunDetail) -> Vec<Entry> {
             t.at.clone(),
             Entry::Did { member: t.member.clone(), n: t.n, summary: t.summary.clone(), error: t.error.clone() },
         ));
+        // Same instant, pushed after: the stable sort keeps the answer right after its folded step.
+        if let Some(body) = t.reply.clone().filter(|r| !r.trim().is_empty()) {
+            timed.push((t.at.clone(), Entry::Replied { member: t.member.clone(), body }));
+        }
     }
     // ISO timestamps sort as text; the stable sort keeps same-instant order.
     timed.sort_by(|a, b| a.0.cmp(&b.0));
@@ -354,7 +362,7 @@ mod tests {
                 msg("you", "b", "go", "2026-01-01T00:00:02Z"),
                 msg("a", "b", "done #1", "2026-01-01T00:00:04Z"),
             ],
-            turns: vec![Turn { member: "b".into(), n: 1, summary: Some("wrote it".into()), error: None, at: "2026-01-01T00:00:03Z".into() }],
+            turns: vec![Turn { member: "b".into(), n: 1, summary: Some("wrote it".into()), reply: None, error: None, at: "2026-01-01T00:00:03Z".into() }],
             ..RunDetail::default()
         };
         let e = chat_entries(&run);
@@ -399,5 +407,17 @@ mod tests {
         let e = chat_entries(&run);
         assert_eq!(e.len(), 1, "a kept or claimed task is not a handoff");
         assert!(matches!(&e[0], Entry::Gave { from, to, .. } if from == "claude" && to == "agy"));
+    }
+
+    #[test]
+    fn a_peers_answer_shows_as_a_message_after_its_folded_step() {
+        let run = RunDetail {
+            members: vec!["a".into()],
+            turns: vec![Turn { member: "a".into(), n: 0, summary: Some("a greeting".into()), reply: Some("hola, ¿qué tal?".into()), error: None, at: "2026-01-01T00:00:03Z".into() }],
+            ..RunDetail::default()
+        };
+        let groups = fold_work(chat_entries(&run));
+        assert!(matches!(&groups[0], Group::Work { entries, .. } if entries.len() == 1));
+        assert!(matches!(&groups[1], Group::Shown(Entry::Replied { body, .. }) if body == "hola, ¿qué tal?"));
     }
 }

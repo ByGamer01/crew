@@ -28,7 +28,7 @@ One crate, one file per job:
 | `panel.rs` | the board and the diff |
 | `theme.rs` | palette, Lucide icons (`desktop/icons`, compiled in), avatars, caret |
 
-- The chat: messages and turns merged by time (`chat_entries`, `desktop/src/chat.rs:163`), each peer under its own name and provider icon, a message to everyone shown once (`timeline`, `desktop/src/chat.rs:17`). What the peers did and told each other folds into one "worked · N steps" row per stretch, unfolded on click; questions for you and failures stay in view (`fold_work`, `desktop/src/chat.rs:113`).
+- The chat: messages and turns merged by time (`chat_entries`, `desktop/src/chat.rs:167`), each peer under its own name and provider icon, a message to everyone shown once (`timeline`, `desktop/src/chat.rs:17`). What the peers did and told each other folds into one "worked · N steps" row per stretch, unfolded on click; questions for you and failures stay in view (`fold_work`, `desktop/src/chat.rs:116`).
 - The composer starts a run in a new chat and writes into the chat on screen otherwise: plain text to everyone (`to: "all"`), `@name …` to one; a finished chat is taken up again (`send`, `desktop/src/app.rs:167`; `shown_run`, `desktop/src/app.rs:146`).
 - The flow button picks *Peers*, *Lead: <member>* or *Relay* for the next run (`flow_button`, `desktop/src/app.rs:632`; `flow_menu`, `desktop/src/app.rs:661`); the header shows a run's flow.
 - The crew picker sends `members` and `effort` with `POST /api/runs`: who joins, and how hard each one thinks (`crew_picker`, `desktop/src/app.rs:759`; `picked`, `desktop/src/app.rs:160`).
@@ -44,7 +44,7 @@ One crate, one file per job:
 - `--smoke`: spawn the server, check one `/api/state` round-trip, print `SMOKE_OK`/`SMOKE_FAIL`, exit without a window — `desktop/src/main.rs:22`.
 - Started via `crew ui <folder>` (or `crew desktop`), which looks for `desktop/target/release/crew-desktop`, then the debug build — `cmdDesktop`, `src/cli.ts:376`.
 
-Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:163`, `desktop/src/main.rs:133`
+Citations: `desktop/src/server.rs:100`, `desktop/src/chat.rs:167`, `desktop/src/main.rs:133`
 
 ## Connected to
 
