@@ -49,6 +49,19 @@ const DONE_ADDED = /^task\s+done\s*:\s*(.*)$/i;
 const DROP = /^task\s+drop\s+#?(\d+)\s*(?::\s*(.*))?$/i;
 const ASK = /^ask\s+([a-z0-9_-]+)\s*:\s*(.+)$/i;
 
+/** What a reply says to people: everything before its last crew block, which is for crew. */
+export function replyProse(output: string): string {
+  const lines = output.split(/\r?\n/);
+  let cut = lines.length;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^```crew$/i.test(lines[i].trim())) {
+      cut = i;
+      break;
+    }
+  }
+  return lines.slice(0, cut).join('\n').trim();
+}
+
 /**
  * Parse the reply's crew block. The prompt asks for exactly one, at the end, so
  * only the last counts: an earlier one is an example in the prose, not an order.

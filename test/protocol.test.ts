@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDirectives } from '../src/protocol.ts';
+import { parseDirectives, replyProse } from '../src/protocol.ts';
 
 const F = '```';
 
@@ -107,4 +107,11 @@ test('task done without an id, and task drop', () => {
     { kind: 'task-drop', id: 9, reason: 'duplicates #10' },
     { kind: 'task-drop', id: 4, reason: '' },
   ]);
+});
+
+test('the answer a peer gives people is the prose before its crew block', () => {
+  const reply = 'Hola, ¿qué tal?\n\n```sh\nls\n```\n\n```crew\ndone: a greeting\n```\n';
+  assert.equal(replyProse(reply), 'Hola, ¿qué tal?\n\n```sh\nls\n```');
+  assert.equal(replyProse('```crew\ndone: only the block\n```'), '');
+  assert.equal(replyProse('no block at all'), 'no block at all');
 });

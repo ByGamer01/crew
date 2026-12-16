@@ -61,6 +61,8 @@ pub struct Turn {
     pub member: String,
     pub n: i64,
     pub summary: Option<String>,
+    /// What the member said to people this turn, before its crew block.
+    pub reply: Option<String>,
     pub error: Option<String>,
     pub at: String,
 }
@@ -266,6 +268,7 @@ fn parse_run_fields(run: &Value) -> RunDetail {
                 member: text(t, "member"),
                 n: field(t, "n").as_i64().unwrap_or(0),
                 summary: opt_text(t, "summary"),
+                reply: opt_text(t, "reply"),
                 error: opt_text(t, "error"),
                 at: text(t, "ended_at"),
             })
