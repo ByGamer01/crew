@@ -1,4 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { allProviders, getProvider, userProviderSpecs, which, type Command } from './providers.ts';
 
 /**
@@ -113,7 +116,20 @@ const PROBES: Record<string, (bin: string) => Probe | Promise<Probe>> = {
   // --check exits 0 when a model is usable.
   openclaw: async (bin) => ({ signedIn: (await run(bin, ['models', 'status', '--check'])).code === 0, account: null, plan: null, note: null }),
   amp: (bin) => exitProbe(bin, ['account', 'list'], /([^\s@]+@[^\s]+)/),
+  mistral: () => vibeProbe(),
 };
+
+/**
+ * Vibe has no status command. A sign-in leaves auth_mechanism.json in its home, and a key can come from
+ * MISTRAL_API_KEY; a key kept only in the Keychain is invisible from here, so no file means unknown, not signed out.
+ */
+export function vibeProbe(env: NodeJS.ProcessEnv = process.env): Probe {
+  if (env.MISTRAL_API_KEY) return { signedIn: true, account: null, plan: null, note: 'key from MISTRAL_API_KEY' };
+  const home = env.VIBE_HOME ?? join(homedir(), '.vibe');
+  return existsSync(join(home, 'auth_mechanism.json'))
+    ? { signedIn: true, account: null, plan: null, note: null }
+    : { signedIn: null, account: null, plan: null, note: 'sign in with vibe --setup' };
+}
 
 /** The models Ollama already has, by name. */
 export async function ollamaModels(): Promise<string[]> {
