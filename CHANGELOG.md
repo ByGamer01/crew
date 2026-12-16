@@ -5,7 +5,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 ## [Unreleased]
 
 ### Added
-- Mistral Vibe as a provider (`mistral`): headless, resumable, with its thinking levels as effort.
+- Mistral Vibe as a provider (`mistral`): headless, resumable, with its thinking levels as effort; Settings shows it signed in once Vibe saved a sign-in or `MISTRAL_API_KEY` is set.
 - A *Your setup* / *Clean setup* switch under the composer: loads the picked members' own CLI setup or leaves it out (`POST /api/personal`).
 - In a chat, the crew picker links to *Providers and sign-in…*.
 
