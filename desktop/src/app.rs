@@ -484,8 +484,24 @@ impl AppUi {
                     cx.notify();
                 })))
             })
-            .child(repo_tile(&repo))
-            .child(div().text_size(px(13.)).text_color(MUTED).child(repo))
+            // The breadcrumb leads back to the chat, from settings or anywhere else.
+            .child(
+                div()
+                    .id("crumb")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|el| el.bg(RAISED))
+                    .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                        ui.view = View::Chat;
+                        cx.notify();
+                    }))
+                    .child(repo_tile(&repo))
+                    .child(div().text_size(px(13.)).text_color(MUTED).child(repo)),
+            )
             .child(div().text_size(px(13.)).text_color(rgba(0xffffff, 0.25)).child("/"))
             .child(div().min_w_0().truncate().text_size(px(13.)).text_color(TEXT).child(title))
             .child(drag_area())
