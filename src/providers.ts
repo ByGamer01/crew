@@ -92,9 +92,9 @@ export const PROVIDERS: Provider[] = [
         ...(session ? ['--resume', session] : []),
         '-p',
         prompt,
-        // Every MCP server the user installed rides along on each call: measured
-        // at more than half the input of a short call, for tools a crew turn rarely needs.
-        ...(mcp ? [] : ['--strict-mcp-config']),
+        // The user's own setup rides along, as in every other CLI: "mcp": false or the window's
+        // switch leaves out their MCP servers, "userSettings": false their hooks and plugins.
+        ...(mcp === false ? ['--strict-mcp-config'] : []),
         ...(userSettings === false ? ['--setting-sources', 'project,local'] : []),
         ...(permission === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
         ...(model ? ['--model', model] : []),

@@ -78,8 +78,8 @@ test('resuming passes the session back to the CLI', () => {
   assert.ok(agy.args.includes('c1'));
 
   const fresh = getProvider('claude')!.build('hello', { repo: '.', permission: 'edits' });
-  assert.ok(fresh.args.includes('--strict-mcp-config'), "the user's MCP servers stay out of a crew call");
-  assert.ok(!getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', mcp: true }).args.includes('--strict-mcp-config'));
+  assert.ok(!fresh.args.includes('--strict-mcp-config'), "the user's MCP servers ride along, as in every other CLI");
+  assert.ok(getProvider('claude')!.build('hello', { repo: '.', permission: 'edits', mcp: false }).args.includes('--strict-mcp-config'));
   assert.ok(!fresh.args.includes('--resume'));
 });
 

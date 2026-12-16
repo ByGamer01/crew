@@ -13,7 +13,7 @@ export type MemberConfig = {
   permission?: 'edits' | 'full';
   /** How hard the agent thinks (claude: low…max, agy: none…max). Lower is cheaper. */
   effort?: string;
-  /** Claude Code only: keep your own MCP servers in this member's calls (off by default: they cost input). */
+  /** Claude Code only: false leaves your own MCP servers out of this member's calls (on by default). */
   mcp?: boolean;
   /**
    * Claude Code only: false leaves out your own settings (hooks, permissions,
@@ -162,6 +162,21 @@ export function setPermission(repo: string, names: string[], permission: 'edits'
     if (!names.includes(m.name)) continue;
     if (permission === 'full') m.permission = 'full';
     else delete m.permission; // "edits" is the default, so crew.json stays as short as it was
+  }
+  writeFileSync(path, JSON.stringify({ ...raw, members }, null, 2) + '\n');
+}
+
+/** Loads or leaves out the user's own CLI setup (MCP servers, hooks, plugins) for the named members; the window's switch. */
+export function setPersonal(repo: string, names: string[], on: boolean): void {
+  const path = join(repo, 'crew.json');
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  const members = (Array.isArray(raw.members) ? raw.members : []) as MemberConfig[];
+  for (const m of members) {
+    if (!names.includes(m.name)) continue;
+    if (on) {
+      delete m.mcp;
+      delete m.userSettings;
+    } else Object.assign(m, { mcp: false, userSettings: false });
   }
   writeFileSync(path, JSON.stringify({ ...raw, members }, null, 2) + '\n');
 }

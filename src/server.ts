@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Store, type Flow, type RunMode } from './db.ts';
-import { addMember, loadConfig, setPermission, resolveFlow, runConfig, type Config } from './config.ts';
+import { addMember, loadConfig, setPermission, setPersonal, resolveFlow, runConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
@@ -268,6 +268,17 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
         setPermission(repo, payload.members.map(String), payload.permission);
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/personal') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { members?: unknown; on?: unknown };
+        if (!Array.isArray(payload.members) || typeof payload.on !== 'boolean') {
+          json(res, 400, { error: 'personal needs members and on: true or false' });
+          return;
+        }
+        setPersonal(repo, payload.members.map(String), payload.on);
         json(res, 200, { ok: true });
         return;
       }

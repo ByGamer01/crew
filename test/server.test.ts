@@ -303,3 +303,21 @@ test('the permission switch writes crew.json for the picked members only', async
     await ui.close();
   }
 });
+
+test('the setup switch loads or leaves out the user\'s own CLI setup for the picked members', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-'));
+  writeFileSync(join(repo, 'crew.json'), JSON.stringify({ members: [{ name: 'claude', provider: 'claude' }, { name: 'agy', provider: 'agy' }] }));
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (body: unknown) => fetch(ui.url + '/api/personal', { method: 'POST', body: JSON.stringify(body) });
+  const members = () => JSON.parse(readFileSync(join(repo, 'crew.json'), 'utf8')).members;
+  try {
+    assert.equal((await post({ members: ['claude'], on: false })).status, 200);
+    assert.deepEqual(members()[0], { name: 'claude', provider: 'claude', mcp: false, userSettings: false });
+    assert.deepEqual(members()[1], { name: 'agy', provider: 'agy' });
+    assert.equal((await post({ members: ['claude'], on: true })).status, 200);
+    assert.deepEqual(members()[0], { name: 'claude', provider: 'claude' });
+    assert.equal((await post({ members: ['claude'], on: 'yes' })).status, 400);
+  } finally {
+    await ui.close();
+  }
+});

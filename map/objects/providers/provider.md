@@ -16,7 +16,7 @@ Each agent CLI has its own print-mode, permission, model and effort flags, so th
 
 ## Shape
 
-- Claude Code calls start with `--strict-mcp-config` unless the member sets `"mcp": true`: the user's own MCP servers were more than half the input of a short call — `src/providers.ts:95`.
+- Claude Code calls load the user's own MCP servers and settings like every other CLI; `"mcp": false` adds `--strict-mcp-config` and `"userSettings": false` `--setting-sources project,local` — `src/providers.ts:97`.
 
 - `PROVIDERS` (`src/providers.ts:71`): `claude`, `agy`, `codex`, `ollama`, then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:156`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
 - An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:53`).
