@@ -364,14 +364,14 @@ impl AppUi {
                                 Self::edit(&mut ui.search, ev, cx);
                             }))
                             .child(icon("search", 14., MUTED))
-                            .when(self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search")))
+                            .when(self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search", 13.)))
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(if self.search.is_empty() { MUTED } else { TEXT })
                                     .child(if self.search.is_empty() { "Search".to_string() } else { self.search.clone() }),
                             )
-                            .when(!self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search"))),
+                            .when(!self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search", 13.))),
                     )
                     .child(icon_button("new-chat", "square-pen").on_click(cx.listener(|ui, _: &ClickEvent, window, cx| {
                         ui.open_chat(None, cx);
@@ -558,14 +558,14 @@ impl AppUi {
             .flex()
             .items_start()
             // Empty, the caret stands before the hint, so the hint reads as a placeholder and not as typed text.
-            .when(self.draft.is_empty(), |el| el.child(caret(focused, "caret-composer")))
+            .when(self.draft.is_empty(), |el| el.child(caret(focused, "caret-composer", 14.)))
             .child(
                 div()
                     .text_size(px(14.))
                     .text_color(if self.draft.is_empty() { MUTED } else { TEXT })
                     .child(if self.draft.is_empty() { placeholder.to_string() } else { self.draft.clone() }),
             )
-            .when(!self.draft.is_empty(), |el| el.child(caret(focused, "caret-composer")));
+            .when(!self.draft.is_empty(), |el| el.child(caret(focused, "caret-composer", 14.)));
 
         div()
             .id("composer")
@@ -893,7 +893,8 @@ impl AppUi {
                         .child(div().px_2().pt_1().pb_1().text_size(px(11.5)).text_color(MUTED).child("Add to the crew"))
                         .children(addable)
                 })
-                .when(live.is_none(), |el| {
+                // In a chat too: more providers are always one click away.
+                .map(|el| {
                     el.child(div().mx_2().my_1().h(px(1.)).bg(BORDER)).child(
                         div()
                             .id("more-providers")
@@ -1219,7 +1220,7 @@ impl AppUi {
                     ui.save_provider(cx);
                 }
             }))
-            .when(value.is_empty(), |el| el.child(caret(focused, ("caret-field", i))))
+            .when(value.is_empty(), |el| el.child(caret(focused, ("caret-field", i), 12.5)))
             .child(
                 div()
                     .truncate()
@@ -1228,7 +1229,7 @@ impl AppUi {
                     .text_color(if value.is_empty() { rgba(0xffffff, 0.3) } else { TEXT })
                     .child(if value.is_empty() { hint.to_string() } else { value.clone() }),
             )
-            .when(!value.is_empty(), |el| el.child(caret(focused, ("caret-field", i))))
+            .when(!value.is_empty(), |el| el.child(caret(focused, ("caret-field", i), 12.5)))
             .into_any_element()
     }
 
@@ -1344,14 +1345,14 @@ impl AppUi {
                                         ui.code.clear();
                                     }
                                 }))
-                                .when(self.code.is_empty(), |el| el.child(caret(focused, "caret-code")))
+                                .when(self.code.is_empty(), |el| el.child(caret(focused, "caret-code", 12.5)))
                                 .child(
                                     div()
                                         .text_size(px(12.5))
                                         .text_color(if self.code.is_empty() { MUTED } else { TEXT })
                                         .child(if self.code.is_empty() { "Paste the code here, then Enter".to_string() } else { self.code.clone() }),
                                 )
-                                .when(!self.code.is_empty(), |el| el.child(caret(focused, "caret-code"))),
+                                .when(!self.code.is_empty(), |el| el.child(caret(focused, "caret-code", 12.5))),
                         ),
                 )
             })

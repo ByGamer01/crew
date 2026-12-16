@@ -16,13 +16,14 @@ use std::time::Duration;
 /// stay in view. `open` holds the stretches you unfolded.
 pub fn timeline(run: &RunDetail, members: &[Member], open: &HashSet<String>, cx: &mut Context<AppUi>) -> gpui::AnyElement {
     let provider_of = |name: &str| members.iter().find(|m| m.name == name).map(|m| m.provider.clone()).unwrap_or_default();
-    let row = |entry: Entry| match entry {
+    // `quiet`: a step inside an unfolded "worked" stretch, drawn as a thought rather than a message.
+    let row = |entry: Entry, quiet: bool| match entry {
         Entry::You { body, to } => you_bubble(&body, to.as_deref()),
         Entry::Said { from, to, task, body } => {
             let tag = if to == "human" { "asks you".to_string() } else { format!("→ {to}") };
-            peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false)
+            peer_row(&from, &provider_of(&from), tag, task, &body, to == "human", false, quiet)
         }
-        Entry::Gave { from, to, task, title } => peer_row(&from, &provider_of(&from), format!("gives {to}"), Some(task), &title, false, false),
+        Entry::Gave { from, to, task, title } => peer_row(&from, &provider_of(&from), format!("gives {to}"), Some(task), &title, false, false, quiet),
         Entry::Did { member, n, summary, error } => {
             let (text, failed) = match (summary, error) {
                 (_, Some(e)) => (e, true),
@@ -37,21 +38,26 @@ pub fn timeline(run: &RunDetail, members: &[Member], open: &HashSet<String>, cx:
             } else {
                 format!("round {n}")
             };
-            peer_row(&member, &provider_of(&member), tag, None, &text, false, failed)
+            peer_row(&member, &provider_of(&member), tag, None, &text, false, failed, quiet)
         }
     };
 
     let mut items: Vec<gpui::AnyElement> = vec![you_bubble(&run.goal, None)];
     for group in fold_work(chat_entries(run)) {
         match group {
-            Group::Shown(entry) => items.push(row(entry)),
+            Group::Shown(entry) => items.push(row(entry, false)),
             Group::Work { first, entries } => {
                 let key = format!("{}:{first}", run.id);
                 let unfolded = open.contains(&key);
                 items.push(work_toggle(&key, &entries, unfolded, cx));
                 if unfolded {
-                    let rows: Vec<_> = entries.into_iter().map(&row).collect();
-                    items.push(div().ml(px(8.)).pl_3().border_l_1().border_color(BORDER).children(rows).into_any_element());
+                    let last = entries.len().saturating_sub(1);
+                    let rows: Vec<_> = entries
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, e)| div().when(i < last, |el| el.border_b_1().border_color(BORDER)).child(row(e, true)))
+                        .collect();
+                    items.push(div().rounded_xl().border_1().border_color(BORDER).bg(SURFACE).children(rows).into_any_element());
                 }
             }
         }
@@ -143,12 +149,17 @@ fn work_toggle(key: &str, entries: &[Entry], unfolded: bool, cx: &mut Context<Ap
         .id(gpui::SharedString::from(format!("work-{key}")))
         .flex()
         .items_center()
-        .gap_2()
-        .py_2()
+        .gap_1p5()
+        .my_1()
+        .px_2p5()
+        .py_1()
+        .rounded_lg()
+        .border_1()
+        .border_color(if unfolded { BORDER2 } else { rgba(0x000000, 0.) })
         .cursor_pointer()
         .text_size(px(12.5))
-        .text_color(MUTED)
-        .hover(|el| el.text_color(TEXT))
+        .text_color(if unfolded { TEXT } else { MUTED })
+        .hover(|el| el.text_color(TEXT).bg(RAISED))
         .child(format!("{} worked · {steps}", names.join(", ")))
         .child(icon(if unfolded { "chevron-down" } else { "chevron-right" }, 13., MUTED))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -235,7 +246,22 @@ fn peer_row(
     body: &str,
     to_you: bool,
     failed: bool,
+    quiet: bool,
 ) -> gpui::AnyElement {
+    if quiet {
+        return div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .text_size(px(13.))
+            .child(div().pt(px(2.)).child(avatar(name, provider, 14.)))
+            .child(div().flex_shrink_0().text_color(MUTED).child(format!("{name} {tag}")))
+            .when_some(task, |el, id| el.child(div().flex_shrink_0().text_color(ACCENT_SOFT).child(format!("#{id}"))))
+            .child(div().flex_1().min_w_0().text_color(if failed { ERROR } else { TEXT }).child(body.to_string()))
+            .into_any_element();
+    }
     div()
         .flex()
         .items_start()
