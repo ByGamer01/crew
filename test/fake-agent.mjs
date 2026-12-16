@@ -35,6 +35,9 @@ if (prompt.includes('the lead of a crew') && prompt.includes('test once it exist
     // The first result is not good enough: one follow-up, then the lead is satisfied.
     lines.push('task add for bruno: round to cents');
   }
+} else if (process.env.FAKE_TAKE && prompt.includes('first round')) {
+  // A member that takes the goal as its own work instead of only answering it.
+  lines.push(`task add: ${/Goal the team shares: (.*)/.exec(prompt)?.[1]}`);
 } else if (prompt.includes('You go first')) {
   lines.push('task add for cara: document the guard', 'msg bruno: the design is in DESIGN.md');
 } else if (prompt.includes('works after you')) {

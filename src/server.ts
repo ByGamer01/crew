@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Store, type Flow, type RunMode } from './db.ts';
-import { addMember, loadConfig, resolveFlow, runConfig, type Config } from './config.ts';
+import { addMember, loadConfig, setPermission, resolveFlow, runConfig, type Config } from './config.ts';
 import { runTeam } from './run.ts';
 import { authStatuses, invalidateAuth, openInTerminal, openUrl, signOut } from './auth.ts';
 import { allProviders, getProvider, removeUserProvider, saveUserProvider, which, type UserProviderSpec } from './providers.ts';
@@ -116,15 +116,18 @@ function loginState(login: Login | undefined) {
 
 function statePayload(repo: string, wantedRun: string | null, active: ActiveRun | null, login: Login | undefined, diff: Diff) {
   let config: Config | null = null;
+  let configError: string | null = null;
   try {
     config = loadConfig(repo);
-  } catch {
-    config = null;
+  } catch (error) {
+    // No crew.json yet is a fresh project, not a fault; a broken one would otherwise look like an empty crew.
+    if (existsSync(join(repo, 'crew.json'))) configError = `crew.json: ${error instanceof Error ? error.message : String(error)}`.replace(/\s+/g, ' '); // JSON errors quote the file, newlines included
   }
   const base = {
     repo,
     branch: branch(repo),
     config,
+    configError,
     // The effort levels each provider's CLI accepts, for the window's crew picker.
     efforts: Object.fromEntries(allProviders().map((p) => [p.id, p.efforts ?? []])),
     login: loginState(login),
@@ -249,7 +252,23 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: `unknown provider "${payload.provider}"` });
           return;
         }
-        json(res, 200, { name: addMember(repo, payload.provider!) });
+        try {
+          json(res, 200, { name: addMember(repo, payload.provider!) });
+        } catch (error) {
+          // A crew.json that does not parse is left as it is: the human fixes it, crew never rewrites it.
+          json(res, 409, { error: `crew.json: ${error instanceof Error ? error.message : String(error)}`.replace(/\s+/g, ' ') });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/permission') {
+        const payload = JSON.parse((await readBody(req)) || '{}') as { members?: unknown; permission?: unknown };
+        if (!Array.isArray(payload.members) || (payload.permission !== 'edits' && payload.permission !== 'full')) {
+          json(res, 400, { error: 'permission needs members and "edits" or "full"' });
+          return;
+        }
+        setPermission(repo, payload.members.map(String), payload.permission);
+        json(res, 200, { ok: true });
         return;
       }
 

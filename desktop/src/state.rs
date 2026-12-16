@@ -86,8 +86,6 @@ pub struct RunDetail {
     pub tasks: Vec<Task>,
     pub messages: Vec<Message>,
     pub turns: Vec<Turn>,
-    /// None when no call reported a price.
-    pub cost_usd: Option<f64>,
     /// (member, branch) when peers work in their own worktrees.
     pub worktrees: Vec<(String, String)>,
     /// How the project's check ended the last time crew ran it; None if it never ran.
@@ -116,6 +114,8 @@ pub struct State {
     pub active: bool,
     /// Why the last run started from the window failed.
     pub error: Option<String>,
+    /// Why crew.json cannot be read; None when it reads or does not exist yet.
+    pub config_error: Option<String>,
     pub run: Option<RunDetail>,
     pub diff: Option<Diff>,
     pub login: Option<Login>,
@@ -195,6 +195,7 @@ pub fn parse_state(v: &Value) -> State {
             .collect(),
         active: field(v, "active").is_object(),
         error: opt_text(v, "error"),
+        config_error: opt_text(v, "configError"),
         run: field(v, "run").is_object().then(|| parse_run(field(v, "run"))),
         diff: field(v, "diff").is_object().then(|| {
             let d = field(v, "diff");
@@ -266,7 +267,6 @@ fn parse_run_fields(run: &Value) -> RunDetail {
                 at: text(t, "ended_at"),
             })
             .collect(),
-        cost_usd: field(field(run, "spend"), "costUsd").as_f64(),
         worktrees: array(run, "worktrees").map(|w| (text(w, "member"), text(w, "branch"))).collect(),
     }
 }
@@ -293,6 +293,14 @@ pub fn parse_providers(v: &Value) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_crew_json_reaches_the_window() {
+        let state = parse_state(&serde_json::json!({ "config": null, "configError": "crew.json: Unexpected token" }));
+        assert!(state.members.is_empty());
+        assert_eq!(state.config_error.as_deref(), Some("crew.json: Unexpected token"));
+        assert_eq!(parse_state(&serde_json::json!({ "configError": null })).config_error, None);
+    }
 
     #[test]
     fn a_run_says_how_its_check_ended() {

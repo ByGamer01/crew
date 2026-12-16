@@ -188,6 +188,7 @@ test('a task that waits for another is not worked, or woken for, until that one 
 test('a check that already fails before the run is shown to the first round only', async () => {
   const dir = repo();
   const config = { ...crew('ana'), check: 'echo "old failure in add()"; exit 1', limits: { maxTurns: 2, timeoutSeconds: 30 } };
+  config.members[0].env = { FAKE_TAKE: '1' };
   const result = await runTeam({ repo: dir, goal: 'write the guard', config });
   const turn = (n: string) => readFileSync(join(dir, '.crew', 'runs', result.runId, 'turns', `ana-${n}.md`), 'utf8').split('## reply')[0];
   assert.match(turn('00'), /already fails[\s\S]*old failure in add\(\)/);
@@ -213,4 +214,12 @@ test('working peers open with the first member alone; the rest start from its bo
   // What the opener wrote reaches them now, not a round later.
   assert.match(prompt('bruno'), /Inbox[^\n]*\n[^\n]*the design is in DESIGN\.md/);
   assert.match(prompt('cara'), /Your open tasks:\n- #\d+ document the guard/);
+});
+
+test('a message that asks for no work is answered once, not turned into a task', async () => {
+  const dir = repo();
+  const result = await runTeam({ repo: dir, goal: 'hola', config: crew('ana') });
+  assert.deepEqual(result.tasks, []);
+  assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0']);
+  assert.equal(turnsOf(dir, result.runId).run?.status, 'done');
 });

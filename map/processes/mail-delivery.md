@@ -29,7 +29,7 @@ Citations: `src/run.ts:374`, `src/run.ts:200`, `src/run.ts:532`
 ## If you change this
 
 - **Hits:** [message](../objects/mail/message.md) card, the prompt's Inbox section, `crew status`'s unread counts, the web UI's mail view, the report's Conversation section, `test/db.test.ts`.
-- **Does not hit:** task ownership, the stopping rule (mail alone never keeps a round alive — `src/run.ts:576`), providers.
+- **Does not hit:** task ownership, the stopping rule (mail alone never keeps a round alive — `src/run.ts:581`), providers.
 
 ## Surfaces
 
