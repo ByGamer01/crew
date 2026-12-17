@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit config for ByGamer01/crew
+language: "es-ES"
+
+reviews:
+  profile: "chill"
+  auto_review:
+    enabled: true
+    drafts: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  request_changes_workflow: false
+
+  path_filters:
+    - "!package-lock.json"
+    - "!assets/**"
+    - "!map/**"
+    - "!**/*.lock"
+
+  path_instructions:
+    - path: "src/**"
+      instructions: "TypeScript strict. Identifiers and code comments in English; user-facing UI strings in Spanish."
+    - path: "desktop/**"
+      instructions: "Desktop app code. Identifiers in English, user-facing strings in Spanish."
+    - path: "test/**"
+      instructions: "Tests in English; keep them runnable with npm test on CI (ubuntu/windows/macos)."
+    - path: "CHANGELOG.md"
+      instructions: "One line per release, newest first, in English."
+    - path: "README.md"
+      instructions: "README in English, professional tone. No personal names or private references."
+
+  knowledge_base:
+    code_guidelines:
+      - "Public open-source repo: no personal names, local machine names or private notes in code, docs or commit messages."
+      - "The project drives external CLIs (Claude Code, Codex, Vibe, Antigravity); never print or commit API keys or tokens."
+
+chat:
+  auto_reply: true
