@@ -49,3 +49,51 @@ test('a CLI that prints its JSON on stderr is still read', { skip: process.platf
     process.env.PATH = previous;
   }
 });
+
+test('a stopped call kills its process tree and is not a failure', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stop-'));
+  const marker = join(dir, 'still-running');
+  const controller = new AbortController();
+  const pending = invoke({
+    member: { name: 'ana', provider: 'custom', command: lingering(marker) },
+    prompt: 'go',
+    repo: dir,
+    timeoutSeconds: 30,
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 200);
+  const call = await pending;
+  assert.equal(call.aborted, true);
+  assert.equal(call.error, null, 'a stopped call is not a failed call');
+  await sleep(1300);
+  assert.ok(!existsSync(marker), 'the shell child was killed with the shell');
+});
+
+test('a call never starts once the signal is already aborted', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stop-'));
+  const marker = join(dir, 'ran');
+  const controller = new AbortController();
+  controller.abort();
+  const call = await invoke({
+    member: { name: 'ana', provider: 'custom', command: `touch ${marker}` },
+    prompt: 'go',
+    repo: dir,
+    timeoutSeconds: 30,
+    signal: controller.signal,
+  });
+  assert.equal(call.aborted, true);
+  assert.ok(!existsSync(marker), 'no process was spawned');
+});
+
+test('a stopped check kills its tree and gives no verdict', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stop-'));
+  const marker = join(dir, 'still-running');
+  const controller = new AbortController();
+  const pending = runShell(lingering(marker), dir, 30_000, controller.signal);
+  setTimeout(() => controller.abort(), 200);
+  const result = await pending;
+  assert.equal(result.aborted, true);
+  assert.equal(result.ok, false);
+  await sleep(1300);
+  assert.ok(!existsSync(marker));
+});

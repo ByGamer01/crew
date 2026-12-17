@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createUiServer, savedReply } from '../src/server.ts';
 
 const PEER = [
@@ -329,4 +330,46 @@ test('a run from before the reply column still shows each answer, read from its 
   writeFileSync(join(dir, 'ana-00.md'), '# ana · round 0\n\n## prompt\n\n~~~text\nhi\n~~~\n\n## reply\n\n~~~text\nHola, ¿qué tal?\n\n```crew\ndone: a greeting\n```\n~~~\n\n');
   assert.equal(savedReply(repo, 'r1', 'ana', 0), 'Hola, ¿qué tal?');
   assert.equal(savedReply(repo, 'r1', 'bob', 0), null);
+});
+
+test('POST /api/stop stops the active run and refuses when nothing is going', { skip: process.platform === 'win32' }, async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-ui-stop-'));
+  const log = join(repo, 'calls.log');
+  const marker = join(repo, 'outlived');
+  // One slow member: the stop lands while its call is in flight.
+  const slow = `echo call >> ${log}; sleep 3; touch ${marker}; printf '%s\\n' '\`\`\`crew' 'done: late' '\`\`\`'`;
+  writeFileSync(
+    join(repo, 'crew.json'),
+    JSON.stringify({ members: [{ name: 'ana', provider: 'custom', command: slow }], limits: { maxTurns: 5, timeoutSeconds: 30 } }),
+  );
+  const ui = await createUiServer({ repo, port: 0 });
+  const post = (path: string, body: unknown = {}) => fetch(ui.url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const state = async () => (await (await fetch(ui.url + '/api/state')).json()) as any;
+  try {
+    assert.equal((await post('/api/stop')).status, 409, 'nothing is going');
+
+    assert.equal((await post('/api/runs', { goal: 'add the guard' })).status, 202);
+    const running = await until(async () => {
+      const s = await state();
+      return s.active && s.active.stopping === false && existsSync(log);
+    });
+    assert.ok(running, 'the run should be active, not stopping, with its call in flight');
+
+    const stopped = await post('/api/stop');
+    assert.equal(stopped.status, 202);
+    assert.equal(((await stopped.json()) as any).stopping, true);
+
+    const ended = await until(async () => {
+      const s = await state();
+      return s.run?.status === 'stopped' && !s.active;
+    });
+    assert.ok(ended, 'the run should end stopped');
+    assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1, 'no new call started after the stop');
+    await sleep(3500);
+    assert.ok(!existsSync(marker), 'the killed call took its tree down');
+
+    assert.equal((await post('/api/stop')).status, 409, 'nothing is going again');
+  } finally {
+    await ui.close();
+  }
 });
