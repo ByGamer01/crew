@@ -8,6 +8,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - Mistral Vibe as a provider (`mistral`): headless, resumable, with its thinking levels as effort; Settings shows it signed in once Vibe saved a sign-in or `MISTRAL_API_KEY` is set.
 - A *Your setup* / *Clean setup* switch under the composer: loads the picked members' own CLI setup or leaves it out (`POST /api/personal`).
 - In a chat, the crew picker links to *Providers and sign-in…*.
+- Stop an active run: `POST /api/stop` (202 when a run is going, 409 when not) kills the calls in flight with their process trees, starts no new round, call or check, and ends the run `stopped` instead of failed; the composer has a stop button and Ctrl-C does the same in `crew up` / `crew continue`.
 
 ### Changed
 - Every CLI loads your own setup by default; Claude Code now keeps your MCP servers too (`"mcp": false` leaves them out).

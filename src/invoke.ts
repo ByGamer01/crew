@@ -15,6 +15,8 @@ export type Call = {
   usage: Usage | null;
   error: string | null;
   exitCode: number | null;
+  /** True when the run's stop signal killed the call: not a failure, and no turn is recorded for it. */
+  aborted?: boolean;
 };
 
 export function invoke(args: {
@@ -23,7 +25,13 @@ export function invoke(args: {
   prompt: string;
   timeoutSeconds: number;
   session?: string | null;
+  /** Aborting kills the call and its whole process tree; an already-aborted signal never spawns. */
+  signal?: AbortSignal;
 }): Promise<Call> {
+  // A stop that arrived before this call means the call never happens.
+  if (args.signal?.aborted) {
+    return Promise.resolve({ text: '', session: null, usage: null, error: null, exitCode: null, aborted: true });
+  }
   const provider = getProvider(args.member.provider);
   if (!provider) {
     return Promise.resolve({ text: '', session: null, usage: null, error: `unknown provider "${args.member.provider}"`, exitCode: null });
@@ -65,6 +73,7 @@ export function invoke(args: {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      args.signal?.removeEventListener('abort', onAbort);
       resolve(result);
     };
 
@@ -75,6 +84,15 @@ export function invoke(args: {
       if (running(child)) killTree(child.pid as number);
       finish({ ...parsed(), text: out, error: `timed out after ${args.timeoutSeconds}s`, exitCode: null });
     }, args.timeoutSeconds * 1000);
+
+    // The stop signal kills the whole tree, so no agent keeps editing the repo after the stop.
+    const onAbort = () => {
+      if (running(child)) killTree(child.pid as number);
+      finish({ ...parsed(), text: out, error: null, exitCode: null, aborted: true });
+    };
+    args.signal?.addEventListener('abort', onAbort, { once: true });
+    // The signal may have fired between the first check and this listener.
+    if (args.signal?.aborted) onAbort();
 
     // Decode the stream, not each chunk: a chunk can split a UTF-8 character.
     child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
@@ -145,13 +163,23 @@ export function killTree(pid: number) {
   setTimeout(() => signal('SIGKILL'), 5000).unref();
 }
 
-/** Runs a shell command; resolves with its output and whether it passed. A timeout kills its whole tree. */
-export function runShell(command: string, cwd: string, timeoutMs: number): Promise<{ ok: boolean; output: string }> {
+/** Runs a shell command; resolves with its output and whether it passed. A timeout or the stop signal kills its whole tree. */
+export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<{ ok: boolean; output: string; aborted?: boolean }> {
+  // A stop that arrived first means the command never runs.
+  if (signal?.aborted) return Promise.resolve({ ok: false, output: '', aborted: true });
   return new Promise((resolve) => {
     const child = spawn(command, { cwd, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
+    let settled = false;
     const keep = (d: string) => {
       output = (output + d).slice(-64 * 1024);
+    };
+    const finish = (result: { ok: boolean; output: string; aborted?: boolean }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(result);
     };
     child.stdout.setEncoding('utf8').on('data', keep);
     child.stderr.setEncoding('utf8').on('data', keep);
@@ -159,13 +187,14 @@ export function runShell(command: string, cwd: string, timeoutMs: number): Promi
       if (running(child)) killTree(child.pid as number);
       keep(`\ntimed out after ${Math.round(timeoutMs / 1000)}s`);
     }, timeoutMs);
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      resolve({ ok: false, output: e.message });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ ok: code === 0, output });
-    });
+    const onAbort = () => {
+      if (running(child)) killTree(child.pid as number);
+      finish({ ok: false, output, aborted: true });
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    // The signal may have fired between the first check and this listener.
+    if (signal?.aborted) onAbort();
+    child.on('error', (e) => finish({ ok: false, output: e.message }));
+    child.on('close', (code) => finish({ ok: code === 0, output }));
   });
 }

@@ -64,6 +64,11 @@ export type RunOptions = {
    * board and agent sessions, woken by a new message from the human.
    */
   resume?: { runId: string; message: string; to?: string };
+  /**
+   * Stops the run when aborted: the calls in flight are killed with their process
+   * trees, no new round, call or check starts, and the run ends `stopped`.
+   */
+  signal?: AbortSignal;
 };
 
 const FLOWS: Flow[] = ['peers', 'lead', 'relay'];

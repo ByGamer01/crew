@@ -31,6 +31,8 @@ export type RunResult = {
   spend: UsageTotals;
   /** True when the run stopped because it hit `limits.maxUsd` / `--budget`. */
   budgetHit: boolean;
+  /** True when the human stopped the run: the calls in flight were killed and no new round started. */
+  stopped: boolean;
   /** How the project's check ended the last time crew ran it; null when it never ran. */
   check: { command: string; passed: boolean; after: string } | null;
 };
@@ -53,6 +55,7 @@ function uniqueRunId() {
  */
 export async function runTeam(options: RunOptions): Promise<RunResult> {
   const { repo, config } = options;
+  const signal = options.signal;
   const maxTurns = options.maxTurns ?? config.limits?.maxTurns ?? 4;
   const timeoutSeconds = options.timeoutSeconds ?? config.limits?.timeoutSeconds ?? 900;
   const budgetUsd = options.maxUsd ?? config.limits?.maxUsd ?? null;
@@ -268,6 +271,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       part = '',
       fallbackSummary: string | null = null,
     ) => {
+      // A stopped run starts no new call, from anywhere.
+      if (signal?.aborted) return { text: '', session: null, usage: null, error: null, exitCode: null, aborted: true };
       const startedAt = new Date().toISOString();
       step(member.name, dim(`round ${round}…`));
       // An answer before the member's own first turn must not become its conversation:
@@ -283,10 +288,16 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         prompt,
         timeoutSeconds,
         session: own ? (sessions.get(member.name) ?? null) : null,
+        signal,
       }).finally(() => {
         pending -= hold;
         if (own) busy.delete(member.name);
       });
+      // A call killed by the stop is not a turn: its partial reply is kept as a transcript, nothing else.
+      if (call.aborted) {
+        saveTurn(member.name, round, prompt, call, part);
+        return call;
+      }
       rememberRecap(member.name, others);
       if (call.session && own) {
         sessions.set(member.name, call.session);
@@ -425,7 +436,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       // One after the other, so each answer is priced against what the last one cost.
       const answers: Array<{ to: string; text: string }> = [];
       for (const { to, question } of asks) {
-        answers.push(await (async () => {
+        if (signal?.aborted) return;
+        const answer = await (async () => {
           const peer = config.members.find((m) => m.name === to) as MemberConfig;
           if (overBudget() || wouldOverspend(peer)) return { to, text: '(not asked: the budget is spent)' };
           store.markRead([store.send(runId, asker.name, to, question)]);
@@ -441,17 +453,23 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             `-answer-${asker.name}`,
             `answered ${asker.name}`,
           );
+          // Stopped mid-answer: no mail goes out and the asker is not woken again.
+          if (call.aborted) return null;
           const text = call.error ? `(no answer: ${call.error})` : call.text.replace(/```crew[\s\S]*?```/gi, '').trim() || '(an empty answer)';
           store.markRead([store.send(runId, to, asker.name, text)]);
           return { to, text };
-        })());
+        })();
+        if (!answer) return;
+        answers.push(answer);
       }
+      if (signal?.aborted) return;
       if (overBudget() || wouldOverspend(asker)) return;
       const replies = `Answers to what you asked:\n${answers.map((a) => `- ${a.to}: ${a.text}`).join('\n')}\n\nGo on with your turn using them, then end with exactly one crew block. You cannot ask again this round.`;
       // A CLI that cannot resume does not remember its first call, so it gets that prompt again.
       // Nor does one still busy answering a teammate: that call gets a fresh conversation.
       const resumes = sessions.has(asker.name) && getProvider(asker.provider)?.resumable === true && !busy.has(asker.name);
       const call = await takeTurn(asker, round, resumes ? replies : `${prompt}\n\n${replies}`, [], '-after');
+      if (call.aborted) return;
       if (!call.error) apply(asker, call.text);
     };
 
@@ -462,8 +480,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
      */
     /** The check's failure output, or null when it passes. */
     const check = (cwd: string) =>
-      runShell(config.check as string, cwd, timeoutSeconds * 1000).then(({ ok, output }) =>
-        ok ? null : output.trim().split('\n').slice(-40).join('\n') || 'failed with no output',
+      runShell(config.check as string, cwd, timeoutSeconds * 1000, signal).then(({ ok, output, aborted }) =>
+        // A check killed by the stop gives no verdict; the caller sees the aborted signal.
+        aborted || ok ? null : output.trim().split('\n').slice(-40).join('\n') || 'failed with no output',
       );
     // A check that keeps failing for reasons outside the task (a broken test
     // elsewhere, a typo in the command) must not reopen it forever.
@@ -473,15 +492,26 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
     const runCheck = async () => {
       const command = config.check;
-      if (!command || !closedNow.length) return;
+      // A stopped run starts no new command.
+      if (!command || !closedNow.length || signal?.aborted) return;
       const closed = closedNow.splice(0);
       // With worktrees the check runs once per checkout; it passed only if it passed in every one.
-      lastCheck = { command, passed: true, after: closed.map((c) => `#${c.id}`).join(', ') };
+      const verdict = { command, passed: true, after: closed.map((c) => `#${c.id}`).join(', ') };
+      let stopped = false;
       for (const cwd of new Set(closed.map((c) => cwdFor(c.by)))) {
+        if (signal?.aborted) {
+          stopped = true;
+          break;
+        }
         const here = closed.filter((c) => cwdFor(c.by) === cwd);
         const ids = here.map((c) => `#${c.id}`).join(', ');
         const failed = await check(cwd);
-        if (failed) lastCheck.passed = false;
+        // A check killed mid-run is not a verdict: it reopens nothing and records nothing.
+        if (signal?.aborted) {
+          stopped = true;
+          break;
+        }
+        if (failed) verdict.passed = false;
         step('check', failed ? `\`${command}\` failed after ${ids}` : dim(`\`${command}\` passed after ${ids}`));
         for (const c of here) {
           const reopen = failed !== null && (reopens.get(c.id) ?? 0) < MAX_REOPENS;
@@ -498,16 +528,20 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
           for (const name of to) if (config.members.some((m) => m.name === name)) store.send(runId, 'check', name, note, c.id);
         }
       }
+      // The verdict is kept only when every checkout ran; a stopped check leaves the last complete one.
+      if (stopped) return;
+      lastCheck = verdict;
       store.setCheck(runId, lastCheck.passed);
     };
 
     const turn = async (member: MemberConfig, round: number, stage?: number) => {
-      // The budget can run out between two members of the same round.
+      // The budget can run out, or the human can stop, between two members of the same round.
+      if (signal?.aborted) return;
       if (overBudget() || wouldOverspend(member)) return;
       const built = promptFor(member, round, stage);
       const call = await takeTurn(member, round, built.prompt, built.others);
-      // A failed call is not a protocol breach, and its mail stays unread for the next one.
-      if (call.error) return;
+      // A failed or stopped call is not a protocol breach, and its mail stays unread for the next one.
+      if (call.aborted || call.error) return;
       store.markRead(built.unread.map((m) => m.id));
       const asks = apply(member, call.text);
       if (asks.length) await consult(member, round, asks, built.prompt);
@@ -517,7 +551,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const leader = config.members.find((m) => m.name === lead);
 
     // A check that already fails is news for the first round: the team should not take it for its own.
-    if (!resumed && config.check) {
+    if (!resumed && config.check && !signal?.aborted) {
       checkBefore = await check(repo);
       if (checkBefore) step('check', dim(`\`${config.check}\` already fails before the run; the first round is told`));
     }
@@ -530,7 +564,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       store.say(runId, recipients, message);
     } else if (flow === 'relay') {
       // Each stage reads what the stage before handed over, then hands over in turn.
-      for (const [stage, member] of config.members.entries()) await turn(member, stage, stage);
+      for (const [stage, member] of config.members.entries()) {
+        if (signal?.aborted) break;
+        await turn(member, stage, stage);
+      }
       next = config.members.length;
       rounds = next;
     } else {
@@ -538,13 +575,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       // Working peers started together each wrote down the whole goal, blind to the others:
       // the first one splits it, and the rest start from that board.
       const [opener, ...rest] = config.members;
-      if (flow === 'lead') await parallel([leader as MemberConfig], 0);
-      else if (store.getRun(runId)?.mode !== 'plan' && rest.length) {
-        await turn(opener, 0);
-        await parallel(rest, 0);
-      } else await parallel(config.members, 0);
+      if (flow === 'lead') {
+        if (!signal?.aborted) await parallel([leader as MemberConfig], 0);
+      } else if (store.getRun(runId)?.mode !== 'plan' && rest.length) {
+        if (!signal?.aborted) await turn(opener, 0);
+        if (!signal?.aborted) await parallel(rest, 0);
+      } else if (!signal?.aborted) await parallel(config.members, 0);
       rounds = 1;
-      if (!store.listTasks(runId).length) {
+      if (!signal?.aborted && !store.listTasks(runId).length) {
         // Everyone answered and nobody wrote work: the message asked for none ("hola", a question), so their
         // replies are the answer and the empty board ends the run. A failed or off-protocol turn keeps the old net.
         if (!failures.length && !muted.size) step('crew', dim('nobody wrote a task: the replies answer the message'));
@@ -557,7 +595,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     await runCheck();
 
     for (let round = next; round < next + maxTurns; round++) {
-      if (overBudget()) break;
+      if (overBudget() || signal?.aborted) break;
       const open = store.listTasks(runId).filter((t) => t.status === 'open');
       const unclaimed = store.unclaimedTasks(runId).length;
       const waiting = (m: MemberConfig) => store.unreadFor(runId, m.name).length > 0;
@@ -584,6 +622,9 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       await runCheck();
     }
 
+    // Stopped means the human asked: the calls in flight were killed and no new round started.
+    const stopped = signal?.aborted ?? false;
+    if (stopped) step('crew', dim('stopped on request'));
     const tasks = store.listTasks(runId);
     const messages = store.messages(runId);
     const spend = store.spend(runId);
@@ -611,22 +652,23 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       flow,
       lead,
       check: lastCheck,
+      stopped,
     });
     const reportPath = join(dir, 'report.md');
     writeFileSync(reportPath, report);
     writeFileSync(
       join(dir, 'run.json'),
-      JSON.stringify({ runId, goal, rounds, members: config.members, tasks, messages, failures, spend, budgetHit }, null, 2),
+      JSON.stringify({ runId, goal, rounds, members: config.members, tasks, messages, failures, spend, budgetHit, stopped }, null, 2),
     );
 
-    // Failed means nobody got a call through, not that each member stumbled once.
+    // Failed means nobody got a call through, not that each member stumbled once; stopped is the human's call, not a failure.
     const everyoneFailed = failures.length > 0 && succeeded === 0;
-    store.finishRun(runId, everyoneFailed ? 'failed' : 'done', report);
+    store.finishRun(runId, stopped ? 'stopped' : everyoneFailed ? 'failed' : 'done', report);
     store.close();
 
-    return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees, spend, budgetHit, check: lastCheck };  } catch (error) {
+    return { runId, dir, reportPath, tasks, messages, failures, rounds, worktrees, spend, budgetHit, stopped, check: lastCheck };  } catch (error) {
     // A run that dies half-way must not stay "running" for `crew say` and the window.
-    store.finishRun(runId, 'failed');
+    store.finishRun(runId, options.signal?.aborted ? 'stopped' : 'failed');
     store.close();
     throw error;
   }

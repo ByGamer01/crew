@@ -26,6 +26,9 @@ export type RunMode = 'plan' | 'work';
  */
 export type Flow = 'peers' | 'lead' | 'relay';
 
+/** How a run is or ended: still going, finished, failed, or stopped by the human. */
+export type RunStatus = 'running' | 'done' | 'failed' | 'stopped';
+
 export type TaskRow = {
   id: number;
   title: string;
@@ -170,7 +173,7 @@ create table if not exists turns (
 export type RunRow = {
   id: string;
   goal: string;
-  status: string;
+  status: RunStatus;
   started_at: string;
   ended_at: string | null;
   report: string | null;
@@ -261,7 +264,7 @@ export class Store {
     this.db.prepare('update runs set mode = ? where id = ?').run(mode, id);
   }
 
-  finishRun(id: string, status: 'done' | 'failed', report?: string) {
+  finishRun(id: string, status: 'done' | 'failed' | 'stopped', report?: string) {
     this.db
       // A continued run that crashes keeps the report its last pass wrote.
       .prepare('update runs set status = ?, ended_at = ?, report = coalesce(?, report) where id = ?')
@@ -278,7 +281,7 @@ export class Store {
       .all(limit) as Array<{
         id: string;
         goal: string;
-        status: string;
+        status: RunStatus;
         started_at: string;
         ended_at: string | null;
         mode: RunMode;
