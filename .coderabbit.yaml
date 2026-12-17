@@ -2,16 +2,22 @@
 # Docs: https://docs.coderabbit.ai/reference/configuration
 language: en-US
 early_access: false
+enable_walkthrough: true
 
 reviews:
-  profile: chill
-  request_changes_workflow: false
+  profile: assertive
+  request_changes_workflow: true
   high_level_summary: true
-  poem: false
+  changed_files_summary: true
+  sequence_diagrams: true
+  assess_ending: true
+  poem: true
   review_status: true
+  commit_status:
+    enabled: true
   auto_review:
     enabled: true
-    drafts: false
+    drafts: true
   path_filters:
     - "!package-lock.json"
     - "!assets/**"
