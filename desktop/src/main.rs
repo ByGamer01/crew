@@ -87,7 +87,7 @@ fn main() {
             .unwrap_or_else(|| gpui::point(px(80.), px(60.)));
         let bounds = Bounds { origin, size: wanted };
         let port = server.port;
-        cx.open_window(
+        let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 // macOS: the sidebar runs to the top edge under the traffic lights.
@@ -119,7 +119,14 @@ fn main() {
                 window.focus(&view.read(cx).composer_focus.clone(), cx);
                 view
             },
-        )
+        );
+        cx.spawn(async move |_cx| {
+            let result = window.await;
+            if let Err(error) = result {
+                eprintln!("crew desktop: could not open window: {error:?}");
+                std::process::exit(1);
+            }
+        })
         .detach();
         // Closing the window quits, which drops AppUi and with it the server.
         cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);

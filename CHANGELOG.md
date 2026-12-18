@@ -11,11 +11,13 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - Stop an active run: `POST /api/stop` (202 when a run is going, 409 when not) kills the calls in flight with their process trees, starts no new round, call or check, and ends the run `stopped` instead of failed; the composer has a stop button and Ctrl-C does the same in `crew up` / `crew continue`.
 
 ### Changed
+- The macOS bundle includes the TypeScript CLI and package metadata instead of reading `src/cli.ts` from the checkout that compiled it; `scripts/package-macos.sh` writes a versioned DMG.
 - Every CLI loads your own setup by default; Claude Code now keeps your MCP servers too (`"mcp": false` leaves them out).
 - An unfolded "worked" stretch is one card with a row per step, read as thoughts rather than messages.
 - Provider logos stand on their own, without a tile.
 
 ### Fixed
+- Window-creation failures are reported and exit nonzero instead of leaving the server running without a window.
 - What each agent answers shows in the chat as its message, in earlier chats too; before, only its one-line summary did, folded in the steps.
 - Empty text fields put the caret before their hint, lined up with the text, so the hint reads as a placeholder.
 - The breadcrumb above the chat leads back to it, from settings too.

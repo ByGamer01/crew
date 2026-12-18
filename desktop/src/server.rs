@@ -77,9 +77,22 @@ impl Drop for Server {
     }
 }
 
+fn bundled_cli(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let contents = exe.parent()?.parent()?;
+    let cli = contents.join("Resources/src/cli.ts");
+    cli.is_file().then_some(cli)
+}
+
 fn cli_path() -> String {
-    // shortcut: defaults to the checkout that built the binary; CREW_CLI points a shipped build elsewhere.
-    std::env::var("CREW_CLI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../src/cli.ts").to_string())
+    // An explicit override wins; a shipped app then uses its own Resources,
+    // and a development build falls back to the checkout that compiled it.
+    if let Ok(path) = std::env::var("CREW_CLI") {
+        return path;
+    }
+    if let Some(path) = std::env::current_exe().ok().and_then(|exe| bundled_cli(&exe)) {
+        return path.to_string_lossy().into_owned();
+    }
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../src/cli.ts").to_string()
 }
 
 pub fn spawn_server(repo: &str) -> Result<Server, String> {
@@ -155,4 +168,24 @@ pub fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bundled_cli;
+    use std::fs;
+
+    #[test]
+    fn bundled_cli_uses_the_app_not_the_build_checkout() {
+        let root = std::env::temp_dir().join(format!("crew-bundled-cli-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let exe = root.join("Contents/MacOS/crew-desktop");
+        assert_eq!(bundled_cli(&exe), None, "a development binary has no bundled CLI");
+
+        let cli = root.join("Contents/Resources/src/cli.ts");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli, "// bundled test CLI").unwrap();
+        assert_eq!(bundled_cli(&exe), Some(cli), "the app reads its own Resources");
+        fs::remove_dir_all(root).unwrap();
+    }
 }
