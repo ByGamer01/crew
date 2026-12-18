@@ -116,6 +116,8 @@ pub struct State {
     pub runs: Vec<RunBrief>,
     /// The server is running a run it started.
     pub active: bool,
+    /// The stop was requested and the active run is winding down.
+    pub stopping: bool,
     /// Why the last run started from the window failed.
     pub error: Option<String>,
     /// Why crew.json cannot be read; None when it reads or does not exist yet.
@@ -199,6 +201,7 @@ pub fn parse_state(v: &Value) -> State {
             })
             .collect(),
         active: field(v, "active").is_object(),
+        stopping: field(field(v, "active"), "stopping").as_bool().unwrap_or(false),
         error: opt_text(v, "error"),
         config_error: opt_text(v, "configError"),
         run: field(v, "run").is_object().then(|| parse_run(field(v, "run"))),
@@ -338,5 +341,15 @@ mod tests {
         };
         assert_eq!(tasks("open"), vec![None, Some(3), None]);
         assert_eq!(tasks("done"), vec![None, None, None]);
+    }
+
+    #[test]
+    fn a_stop_request_reads_as_stopping() {
+        let s = parse_state(&serde_json::json!({ "active": { "goal": "x", "stopping": true } }));
+        assert!(s.active && s.stopping);
+        let s = parse_state(&serde_json::json!({ "active": { "goal": "x", "stopping": false } }));
+        assert!(s.active && !s.stopping);
+        let s = parse_state(&serde_json::json!({ "active": null }));
+        assert!(!s.active && !s.stopping);
     }
 }

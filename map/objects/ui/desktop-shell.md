@@ -2,7 +2,7 @@
 type: object
 cluster: ui
 universe: live
-status: verified (2026-12-13)
+status: stale (marked 2026-12-18 on vibe/crew-stop-run: stop support and macOS packaging changed this subject; refresh pending)
 entity: desktop/src/app.rs
 ---
 

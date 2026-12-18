@@ -166,7 +166,7 @@ impl AppUi {
     /// and a finished chat is taken up again with the same agent sessions.
     fn send(&mut self, cx: &mut Context<Self>) {
         let text = self.draft.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.state.stopping {
             return;
         }
         let (path, body) = if let Some(run) = self.shown_run() {
@@ -546,7 +546,9 @@ impl AppUi {
         let thread = self.shown_run();
         let focus = self.composer_focus.clone();
         let focused = focus.is_focused(window);
-        let placeholder = if live.is_some() {
+        let placeholder = if st.stopping {
+            "Stopping the run…"
+        } else if live.is_some() {
             "Message the crew · @name talks to one of them"
         } else if st.active {
             "The crew is busy with another run"
@@ -557,7 +559,7 @@ impl AppUi {
         } else {
             "Ask the crew anything"
         };
-        let can_send = !self.draft.trim().is_empty() && (live.is_some() || (!st.active && (thread.is_some() || !self.picked().is_empty())));
+        let can_send = !self.draft.trim().is_empty() && !st.stopping && (live.is_some() || (!st.active && (thread.is_some() || !self.picked().is_empty())));
 
         let input = div()
             .id("composer-input")
@@ -610,6 +612,27 @@ impl AppUi {
                             ui.plan = !ui.plan;
                             cx.notify();
                         })))
+                    })
+                    .when(st.active, |el| {
+                        // Stops the run the server is running: /api/stop kills the calls in flight.
+                        el.child(
+                            div()
+                                .id("stop")
+                                .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                    if !ui.state.stopping {
+                                        ui.post("/api/stop", json!({}), None, cx);
+                                    }
+                                }))
+                                .ml_1()
+                                .size_8()
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .bg(if st.stopping { RAISED } else { rgba(0xf87171, 0.16) })
+                                .child(icon("square", 11., if st.stopping { MUTED } else { ERROR })),
+                        )
                     })
                     .child(
                         div()
