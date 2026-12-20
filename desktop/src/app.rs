@@ -555,7 +555,7 @@ impl AppUi {
         } else if thread.is_some() {
             "Continue this chat · @name talks to one of them"
         } else if st.members.is_empty() {
-            "Pick who joins from the menu below to start"
+            "Click “Add your first agent” below and choose one with +, then say what to build"
         } else {
             "Ask the crew anything"
         };
@@ -749,6 +749,7 @@ impl AppUi {
             None => self.picked(),
         };
         let label = match in_run.as_slice() {
+            [] if self.state.members.is_empty() => "Add your first agent".to_string(),
             [] => "Pick the crew".to_string(),
             [one] => one.name.clone(),
             many => format!("Crew · {}", many.len()),
