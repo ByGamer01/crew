@@ -6,5 +6,5 @@
 16.3	Each agent takes its own tasks, and they message each other as they go.
 23.6	When they're done, crew runs your tests. Everything passes.
 29.6	Every change lands in one diff you can review.
-33.6	No API keys. crew drives the CLIs you already use, signed in as you, on your machine.
+33.6	No A.P.I. keys. crew drives the CLIs you already use, signed in as you, on your machine.
 41.5	crew is in public beta. Free, open source, and on GitHub.
