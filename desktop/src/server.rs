@@ -95,18 +95,69 @@ fn cli_path() -> String {
     concat!(env!("CARGO_MANIFEST_DIR"), "/../src/cli.ts").to_string()
 }
 
+/// Dock and Finder launch with launchd's bare PATH, not your shell's, so
+/// `node` (Homebrew, nvm, Volta…) and the agent CLIs would not be found.
+/// A login shell knows the real one; the usual install dirs are the fallback.
+fn full_path() -> String {
+    let mut dirs: Vec<String> = Vec::new();
+    #[cfg(unix)]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        if let Ok(out) = Command::new(shell).args(["-lc", "printf %s \"$PATH\""]).stdin(Stdio::null()).output() {
+            dirs.extend(String::from_utf8_lossy(&out.stdout).split(':').map(String::from));
+        }
+    }
+    dirs.extend(std::env::var("PATH").unwrap_or_default().split(':').map(String::from));
+    let home = std::env::var("HOME").unwrap_or_default();
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(String::from));
+    dirs.push(format!("{home}/.volta/bin"));
+    dirs.retain(|d| !d.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    dirs.join(":")
+}
+
+/// The major of `v24.1.0`.
+fn node_major(version: &str) -> Option<u32> {
+    version.trim().trim_start_matches('v').split('.').next()?.parse().ok()
+}
+
+/// A `node` that is 24 or newer (built-in SQLite and TypeScript), with the PATH to give its children.
+fn find_node() -> Result<(std::path::PathBuf, String), String> {
+    let path = full_path();
+    let mut oldest: Option<String> = None;
+    for dir in path.split(':') {
+        let node = std::path::Path::new(dir).join("node");
+        if !node.is_file() {
+            continue;
+        }
+        let version = Command::new(&node).arg("-v").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        match node_major(&version) {
+            Some(major) if major >= 24 => return Ok((node, path)),
+            Some(_) => oldest = oldest.or(Some(version)),
+            None => {}
+        }
+    }
+    Err(match oldest {
+        Some(v) => format!("Crew needs Node 24 or newer and found {v}. Install a current one from https://nodejs.org and open Crew again."),
+        None => "Crew needs Node 24 or newer and could not find `node`. Install it from https://nodejs.org and open Crew again.".to_string(),
+    })
+}
+
 pub fn spawn_server(repo: &str) -> Result<Server, String> {
+    let (node, path) = find_node()?;
     // New process group: killing the group on window close also kills the
     // agent CLIs the server spawns mid-run instead of orphaning them.
     #[cfg(unix)]
     let mut command = {
         use std::os::unix::process::CommandExt;
-        let mut command = Command::new("node");
+        let mut command = Command::new(&node);
         command.process_group(0);
         command
     };
     #[cfg(not(unix))]
-    let mut command = Command::new("node");
+    let mut command = Command::new(&node);
+    command.env("PATH", &path);
 
     let mut child = command
         .arg(cli_path())
@@ -117,7 +168,7 @@ pub fn spawn_server(repo: &str) -> Result<Server, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|e| format!("could not run `node` (is it installed?): {e}"))?;
+        .map_err(|e| format!("could not run {}: {e}", node.display()))?;
 
     // The server prints one JSON line with the URL, then keeps talking to
     // stdout (round logs). Read the line we need, then keep draining so the
@@ -172,8 +223,15 @@ pub fn url_encode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::bundled_cli;
+    use super::{bundled_cli, node_major};
     use std::fs;
+
+    #[test]
+    fn node_major_reads_the_version() {
+        assert_eq!(node_major("v24.1.0\n"), Some(24));
+        assert_eq!(node_major("v22.9.0"), Some(22));
+        assert_eq!(node_major("not node"), None);
+    }
 
     #[test]
     fn bundled_cli_uses_the_app_not_the_build_checkout() {
