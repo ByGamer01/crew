@@ -98,23 +98,30 @@ fn cli_path() -> String {
 /// Dock and Finder launch with launchd's bare PATH, not your shell's, so
 /// `node` (Homebrew, nvm, Volta…) and the agent CLIs would not be found.
 /// A login shell knows the real one; the usual install dirs are the fallback.
-fn full_path() -> String {
-    let mut dirs: Vec<String> = Vec::new();
+fn full_path() -> std::ffi::OsString {
+    use std::path::PathBuf;
+    let mut dirs: Vec<PathBuf> = Vec::new();
     #[cfg(unix)]
     {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         if let Ok(out) = Command::new(shell).args(["-lc", "printf %s \"$PATH\""]).stdin(Stdio::null()).output() {
-            dirs.extend(String::from_utf8_lossy(&out.stdout).split(':').map(String::from));
+            dirs.extend(std::env::split_paths(&String::from_utf8_lossy(&out.stdout).into_owned()));
         }
     }
-    dirs.extend(std::env::var("PATH").unwrap_or_default().split(':').map(String::from));
-    let home = std::env::var("HOME").unwrap_or_default();
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(String::from));
-    dirs.push(format!("{home}/.volta/bin"));
-    dirs.retain(|d| !d.is_empty());
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    #[cfg(unix)]
+    {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join(".volta/bin"));
+        }
+    }
+    dirs.retain(|d| !d.as_os_str().is_empty());
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| seen.insert(d.clone()));
-    dirs.join(":")
+    std::env::join_paths(dirs).unwrap_or_default()
 }
 
 /// The major of `v24.1.0`.
@@ -123,11 +130,12 @@ fn node_major(version: &str) -> Option<u32> {
 }
 
 /// A `node` that is 24 or newer (built-in SQLite and TypeScript), with the PATH to give its children.
-fn find_node() -> Result<(std::path::PathBuf, String), String> {
+fn find_node() -> Result<(std::path::PathBuf, std::ffi::OsString), String> {
     let path = full_path();
+    let exe = if cfg!(windows) { "node.exe" } else { "node" };
     let mut oldest: Option<String> = None;
-    for dir in path.split(':') {
-        let node = std::path::Path::new(dir).join("node");
+    for dir in std::env::split_paths(&path) {
+        let node = dir.join(exe);
         if !node.is_file() {
             continue;
         }
