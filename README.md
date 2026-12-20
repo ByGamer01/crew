@@ -6,6 +6,12 @@ crew puts the agent CLIs you already use (Claude Code, Antigravity, Codex, OpenC
 
 crew never calls a model API. It runs the CLIs on your machine, signed in as you, so it spends your own subscriptions.
 
+> **Public beta.** crew is free and open source (MIT). Expect rough edges, and please open an issue when you hit one.
+
+[![Watch the 45-second demo: claude and vibe split a goal on a shared board, crew runs the tests, and every change lands in one diff](docs/crew-demo.png)](docs/crew-demo.mp4)
+
+*The 45-second demo, sound on.*
+
 ![A finished run: claude fixes the bug, hands vibe the test and the README, crew runs the check, claude reviews](docs/chat.png)
 
 ![A new chat: pick which AIs work on it and how hard each one thinks](docs/new-chat.png)
