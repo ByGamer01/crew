@@ -29,11 +29,10 @@ reviews:
       instructions: "One line per release, newest first, in English."
     - path: "README.md"
       instructions: "README in English, professional tone. No personal names or private references."
-
-  knowledge_base:
-    code_guidelines:
-      - "Public open-source repo: no personal names, local machine names or private notes in code, docs or commit messages."
-      - "The project drives external CLIs (Claude Code, Codex, Vibe, Antigravity); never print or commit API keys or tokens."
+    - path: "**"
+      instructions: |
+        Public open-source repo: no personal names, local machine names or private notes in code, docs or commit messages.
+        The project drives external CLIs (Claude Code, Codex, Vibe, Antigravity); never print or commit API keys or tokens.
 
 chat:
   auto_reply: true
