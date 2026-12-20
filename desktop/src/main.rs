@@ -17,6 +17,46 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Where the last folder is kept, so a Dock launch reopens it.
+fn folder_file() -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    let base = if cfg!(target_os = "macos") { format!("{home}/Library/Application Support") } else { format!("{home}/.config") };
+    Some(std::path::PathBuf::from(base).join("crew/last-folder"))
+}
+
+fn last_folder() -> Option<String> {
+    let folder = std::fs::read_to_string(folder_file()?).ok()?.trim().to_string();
+    std::path::Path::new(&folder).is_dir().then_some(folder)
+}
+
+fn remember_folder(repo: &str) {
+    if let Some(file) = folder_file() {
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, repo);
+    }
+}
+
+/// macOS: the system folder picker. None when cancelled, or on other systems.
+fn ask_folder() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let out = std::process::Command::new("osascript")
+        .args(["-e", "POSIX path of (choose folder with prompt \"Which folder should the crew work in?\")"])
+        .output()
+        .ok()?;
+    let folder = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !folder.is_empty()).then_some(folder)
+}
+
+/// A Dock launch has no terminal to print to: say what went wrong in a dialog.
+fn alert(msg: &str) {
+    if cfg!(target_os = "macos") {
+        let text = msg.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = std::process::Command::new("osascript").args(["-e", &format!("display alert \"Crew\" message \"{text}\"")]).output();
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke");
@@ -26,14 +66,19 @@ fn main() {
         .find(|a| !a.starts_with('-'))
         .cloned()
         .or_else(|| std::env::var("CREW_REPO").ok());
-    // Launched bare (Dock, menu), the cwd is / or $HOME: never run agents there.
-    let Some(repo_arg) = repo_arg else {
+    // Launched bare (Dock, Finder) the cwd is / or $HOME: never run agents there.
+    // Take the folder used last time, or ask for one.
+    let Some(repo_arg) = repo_arg.or_else(last_folder).or_else(ask_folder) else {
+        if cfg!(target_os = "macos") {
+            std::process::exit(0); // the folder dialog was cancelled
+        }
         eprintln!("usage: crew-desktop <repo>   (or set CREW_REPO; `crew ui` passes it)");
         std::process::exit(2);
     };
     let repo = std::fs::canonicalize(&repo_arg)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or(repo_arg);
+    remember_folder(&repo);
 
     let server = match spawn_server(&repo) {
         Ok(s) => s,
@@ -42,6 +87,7 @@ fn main() {
                 println!("SMOKE_FAIL {}", msg);
             } else {
                 eprintln!("crew desktop: {}", msg);
+                alert(&msg);
             }
             std::process::exit(1);
         }
@@ -87,7 +133,7 @@ fn main() {
             .unwrap_or_else(|| gpui::point(px(80.), px(60.)));
         let bounds = Bounds { origin, size: wanted };
         let port = server.port;
-        cx.open_window(
+        let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 // macOS: the sidebar runs to the top edge under the traffic lights.
@@ -119,7 +165,14 @@ fn main() {
                 window.focus(&view.read(cx).composer_focus.clone(), cx);
                 view
             },
-        )
+        );
+        cx.spawn(async move |_cx| {
+            let result = window.await;
+            if let Err(error) = result {
+                eprintln!("crew desktop: could not open window: {error:?}");
+                std::process::exit(1);
+            }
+        })
         .detach();
         // Closing the window quits, which drops AppUi and with it the server.
         cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);

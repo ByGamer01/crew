@@ -295,7 +295,7 @@ async function cmdUp(goal: string, flags: Record<string, string | boolean>) {
     }
   }
 
-  const result = await runTeam({
+  const result = await runWithStop({
     repo,
     goal,
     config,
@@ -333,7 +333,7 @@ async function cmdContinue(text: string, flags: Record<string, string | boolean>
     process.exit(1);
   }
   const config = loadConfig(repo);
-  const result = await runTeam({
+  const result = await runWithStop({
     repo,
     goal: run.goal,
     // The run's own order, which is a relay's order, not crew.json's.
@@ -346,10 +346,23 @@ async function cmdContinue(text: string, flags: Record<string, string | boolean>
   summarize(result);
 }
 
+/** Runs the team with Ctrl-C wired to the stop signal: a stopped run ends `stopped`, not killed mid-call. */
+async function runWithStop(options: Parameters<typeof runTeam>[0]) {
+  const controller = new AbortController();
+  const onSigint = () => controller.abort();
+  process.once('SIGINT', onSigint);
+  try {
+    return await runTeam({ ...options, signal: controller.signal });
+  } finally {
+    process.removeListener('SIGINT', onSigint);
+  }
+}
+
 function summarize(result: Awaited<ReturnType<typeof runTeam>>) {
-  heading('Run finished');
+  heading(result.stopped ? 'Run stopped' : 'Run finished');
   line(`  run:    ${result.runId}`);
   line(`  report: ${result.reportPath}`);
+  if (result.stopped) line('  status: stopped on request; the calls in flight were killed');
   const done = result.tasks.filter((t) => t.status === 'done').length;
   line(`  tasks:  ${done}/${result.tasks.length} closed · ${result.rounds} round(s)`);
   line(`  mail:   ${result.messages.length} messages`);

@@ -16,8 +16,8 @@ export type UiOptions = {
   port: number;
 };
 
-/** The run this server started; one at a time. */
-type ActiveRun = { goal: string; startedAt: string };
+/** The run this server started; one at a time. The controller is what /api/stop aborts. */
+type ActiveRun = { goal: string; startedAt: string; controller: AbortController };
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -146,7 +146,8 @@ function statePayload(repo: string, wantedRun: string | null, active: ActiveRun 
     // The effort levels each provider's CLI accepts, for the window's crew picker.
     efforts: Object.fromEntries(allProviders().map((p) => [p.id, p.efforts ?? []])),
     login: loginState(login),
-    active,
+    // The window reads `active` as "a run is going"; `stopping` says the stop was asked and it is winding down.
+    active: active ? { goal: active.goal, startedAt: active.startedAt, stopping: active.controller.signal.aborted } : null,
     runs: [] as unknown[],
     run: null as unknown,
     diff: null as unknown,
@@ -202,13 +203,14 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
   const logins = new Map<string, Login>();
   let lastLogin: Login | undefined;
 
-  /** One run at a time: a new one, or a finished thread taken up again. */
-  const start = (goal: string, run: ReturnType<typeof runTeam>) => {
-    active = { goal, startedAt: new Date().toISOString() };
+  /** One run at a time: a new one, or a finished thread taken up again. `run` receives the signal /api/stop aborts. */
+  const start = (goal: string, run: (signal: AbortSignal) => ReturnType<typeof runTeam>) => {
+    const controller = new AbortController();
+    active = { goal, startedAt: new Date().toISOString(), controller };
     lastError = null;
     step('app', dim(`run started: ${goal}`));
-    run
-      .then((result) => ok(`run ${result.runId} finished`))
+    run(controller.signal)
+      .then((result) => ok(`run ${result.runId} ${result.stopped ? 'stopped on request' : 'finished'}`))
       .catch((error: unknown) => {
         lastError = error instanceof Error ? error.message : String(error);
         warn(`run failed: ${lastError}`);
@@ -448,7 +450,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           json(res, 400, { error: 'nobody from that run is still in crew.json' });
           return;
         }
-        start(run.goal, runTeam({ repo, goal: run.goal, config, resume: { runId: run.id, message: body, to } }));
+        start(run.goal, (signal) => runTeam({ repo, goal: run.goal, config, resume: { runId: run.id, message: body, to }, signal }));
         json(res, 202, { continued: true, run: run.id, to });
         return;
       }
@@ -476,6 +478,19 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
         store.close();
         step('app', dim(`run ${run.id} switched to ${mode} mode`));
         json(res, 200, { run: run.id, mode });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/stop') {
+        // Stops the run this server started: the calls in flight are killed and no new round starts.
+        await readBody(req);
+        if (!active) {
+          json(res, 409, { error: 'no run is going' });
+          return;
+        }
+        active.controller.abort();
+        step('app', dim(`stop requested: ${active.goal}`));
+        json(res, 202, { stopping: true, goal: active.goal });
         return;
       }
 
@@ -528,7 +543,7 @@ export async function createUiServer(options: UiOptions): Promise<UiHandle> {
           return;
         }
 
-        start(goal, runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined, flow: body.flow, lead: body.lead }));
+        start(goal, (signal) => runTeam({ repo, goal, config, mode: body.mode as RunMode | undefined, flow: body.flow, lead: body.lead, signal }));
         json(res, 202, { started: true });
         return;
       }

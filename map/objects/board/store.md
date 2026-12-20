@@ -2,7 +2,7 @@
 type: object
 cluster: board
 universe: live
-status: verified (2026-12-13, commit 1b61128)
+status: stale (marked 2026-12-17 on vibe/crew-stop-run: stop support changed this subject; refresh pending)
 entity: src/db.ts
 ---
 

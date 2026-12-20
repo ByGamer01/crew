@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../src/db.ts';
 import { runTeam } from '../src/run.ts';
 import type { Config } from '../src/config.ts';
@@ -492,4 +493,65 @@ test('the report marks a dropped task apart and keeps git status columns', async
   const report = readFileSync(result.reportPath, 'utf8');
   assert.match(report, /- \[-\] #1 nobody: a duplicate/);
   assert.match(report, /^ M a\.txt$/m, 'the leading space of a modified file is kept');
+});
+
+test('stopping the run kills the call in flight, ends it stopped and starts no new call', { skip: process.platform === 'win32' }, async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-stoprun-'));
+  const log = join(repo, 'calls.log');
+  const marker = join(repo, 'outlived');
+  // ana answers at once and leaves work on the board; bruno is slow, so the stop lands mid-call.
+  const ana = `echo ana >> ${log}; printf '%s\\n' '\`\`\`crew' 'task add: write the guard' 'done: board written' '\`\`\`'`;
+  const bruno = `echo bruno >> ${log}; sleep 3; touch ${marker}; printf '%s\\n' '\`\`\`crew' 'done: late' '\`\`\`'`;
+  const controller = new AbortController();
+  const pending = runTeam({
+    repo,
+    goal: 'add the guard',
+    config: {
+      members: [
+        { name: 'ana', provider: 'custom', command: ana },
+        { name: 'bruno', provider: 'custom', command: bruno },
+      ],
+      limits: { maxTurns: 5, timeoutSeconds: 30 },
+    },
+    signal: controller.signal,
+  });
+  // Wait until bruno's call is the one in flight, then stop.
+  const started = Date.now();
+  while (Date.now() - started < 10_000) {
+    if (existsSync(log) && readFileSync(log, 'utf8').trim().split('\n').length >= 2) break;
+    await sleep(50);
+  }
+  controller.abort();
+  const result = await pending;
+
+  assert.equal(result.stopped, true);
+  assert.equal(result.failures.length, 0, 'a stopped call is not a failed member');
+  // Rounds and open work were left, yet no new call started after the stop.
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2);
+  await sleep(3500);
+  assert.ok(!existsSync(marker), 'the killed call took its whole tree down');
+
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  assert.equal(store.getRun(result.runId)?.status, 'stopped');
+  assert.equal(store.listMembers(result.runId).find((m) => m.name === 'bruno')?.turns, 0, 'the killed call records no turn');
+  store.close();
+  assert.match(readFileSync(result.reportPath, 'utf8'), /Stopped on request/);
+});
+
+test('a run whose signal is already aborted starts no call and ends stopped', { skip: process.platform === 'win32' }, async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-stopearly-'));
+  const marker = join(repo, 'ran');
+  const controller = new AbortController();
+  controller.abort();
+  const result = await runTeam({
+    repo,
+    goal: 'never starts',
+    config: { members: [{ name: 'ana', provider: 'custom', command: `touch ${marker}` }], limits: { maxTurns: 3, timeoutSeconds: 30 } },
+    signal: controller.signal,
+  });
+  assert.equal(result.stopped, true);
+  assert.ok(!existsSync(marker), 'no call was spawned');
+  const store = new Store(join(repo, '.crew', 'crew.db'));
+  assert.equal(store.getRun(result.runId)?.status, 'stopped');
+  store.close();
 });

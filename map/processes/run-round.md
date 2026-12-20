@@ -1,6 +1,6 @@
 ---
 type: process
-status: verified (2026-12-13, commit 1b61128)
+status: stale (marked 2026-12-17 on vibe/crew-stop-run: stop support changed this subject; refresh pending)
 consumes: [../objects/config/crew-json.md, ../objects/protocol/directive.md]
 produces: [../objects/runs/run.md, ../objects/board/task.md]
 ---

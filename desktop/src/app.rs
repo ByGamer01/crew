@@ -7,9 +7,11 @@ use crate::state::{parse_providers, Member, Provider, RunDetail, State};
 use crate::theme::*;
 use gpui::prelude::*;
 use gpui::{
-    deferred, div, px, size, AsyncApp, ClickEvent, Context, ElementId, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, PathPromptOptions, Render, SharedString, Stateful, WeakEntity, Window,
+    canvas, deferred, div, px, size, AsyncApp, Bounds, ClickEvent, Context, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions, Pixels, Render,
+    SharedString, Stateful, UTF16Selection, WeakEntity, Window,
 };
+use std::ops::Range;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,6 +73,8 @@ pub struct AppUi {
     /// Why the server refused the last click (a new seat, a permission, a run); cleared by the next one that works.
     action_error: Option<String>,
     search: String,
+    /// Text a dead key or an input method is still composing (á, ñ, かな), as a byte range of the focused field.
+    marked: Option<Range<usize>>,
     pub composer_focus: FocusHandle,
     search_focus: FocusHandle,
     code_focus: FocusHandle,
@@ -110,6 +114,7 @@ impl AppUi {
             benched: HashSet::new(),
             effort: HashMap::new(),
             code: String::new(),
+            marked: None,
             form: Default::default(),
             form_focus: std::array::from_fn(|_| cx.focus_handle()),
             form_error: None,
@@ -166,7 +171,7 @@ impl AppUi {
     /// and a finished chat is taken up again with the same agent sessions.
     fn send(&mut self, cx: &mut Context<Self>) {
         let text = self.draft.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.state.stopping {
             return;
         }
         let (path, body) = if let Some(run) = self.shown_run() {
@@ -259,7 +264,10 @@ impl AppUi {
 
     /// Text editing for the hand-rolled fields: GPUI ships no input widget.
     /// Returns true when Enter was pressed.
-    fn edit(target: &mut String, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    /// Keys for a text field. With `platform_text` the characters themselves arrive
+    /// through `EntityInputHandler` (the OS text input: layouts, dead keys, IME,
+    /// dictation, synthetic input), so only enter, escape, backspace and paste are handled here.
+    fn edit(target: &mut String, ev: &KeyDownEvent, platform_text: bool, cx: &mut Context<Self>) -> bool {
         let ks = &ev.keystroke;
         if ks.key == "enter" {
             return true;
@@ -275,6 +283,8 @@ impl AppUi {
             target.clear();
         } else if ks.key == "backspace" {
             target.pop();
+        } else if platform_text {
+            // The OS inserts the text through EntityInputHandler right after this event.
         } else if let Some(ch) = ks.key_char.clone().or_else(|| (ks.key.chars().count() == 1).then(|| ks.key.clone())) {
             target.push_str(&ch);
         }
@@ -359,9 +369,10 @@ impl AppUi {
                             .cursor_text()
                             .when(search_focused, |el| el.bg(RAISED))
                             .track_focus(&search_focus)
+                            .child(text_input(cx.entity(), search_focus.clone()))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&search_focus, cx)))
                             .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
-                                Self::edit(&mut ui.search, ev, cx);
+                                Self::edit(&mut ui.search, ev, true, cx);
                             }))
                             .child(icon("search", 14., MUTED))
                             .when(self.search.is_empty(), |el| el.child(caret(search_focused, "caret-search", 13.)))
@@ -546,25 +557,28 @@ impl AppUi {
         let thread = self.shown_run();
         let focus = self.composer_focus.clone();
         let focused = focus.is_focused(window);
-        let placeholder = if live.is_some() {
+        let placeholder = if st.stopping {
+            "Stopping the run…"
+        } else if live.is_some() {
             "Message the crew · @name talks to one of them"
         } else if st.active {
             "The crew is busy with another run"
         } else if thread.is_some() {
             "Continue this chat · @name talks to one of them"
         } else if st.members.is_empty() {
-            "Pick who joins from the menu below to start"
+            "Click “Add your first agent” below and choose one with +, then say what to build"
         } else {
             "Ask the crew anything"
         };
-        let can_send = !self.draft.trim().is_empty() && (live.is_some() || (!st.active && (thread.is_some() || !self.picked().is_empty())));
+        let can_send = !self.draft.trim().is_empty() && !st.stopping && (live.is_some() || (!st.active && (thread.is_some() || !self.picked().is_empty())));
 
         let input = div()
             .id("composer-input")
             .track_focus(&focus)
+            .child(text_input(cx.entity(), focus.clone()))
             .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus, cx)))
             .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
-                if Self::edit(&mut ui.draft, ev, cx) {
+                if Self::edit(&mut ui.draft, ev, true, cx) {
                     ui.send(cx);
                 }
             }))
@@ -610,6 +624,27 @@ impl AppUi {
                             ui.plan = !ui.plan;
                             cx.notify();
                         })))
+                    })
+                    .when(st.active, |el| {
+                        // Stops the run the server is running: /api/stop kills the calls in flight.
+                        el.child(
+                            div()
+                                .id("stop")
+                                .on_click(cx.listener(|ui, _: &ClickEvent, _, cx| {
+                                    if !ui.state.stopping {
+                                        ui.post("/api/stop", json!({}), None, cx);
+                                    }
+                                }))
+                                .ml_1()
+                                .size_8()
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .bg(if st.stopping { RAISED } else { rgba(0xf87171, 0.16) })
+                                .child(icon("square", 11., if st.stopping { MUTED } else { ERROR })),
+                        )
                     })
                     .child(
                         div()
@@ -726,6 +761,7 @@ impl AppUi {
             None => self.picked(),
         };
         let label = match in_run.as_slice() {
+            [] if self.state.members.is_empty() => "Add your first agent".to_string(),
             [] => "Pick the crew".to_string(),
             [one] => one.name.clone(),
             many => format!("Crew · {}", many.len()),
@@ -1232,7 +1268,7 @@ impl AppUi {
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus, cx)))
             .on_key_down(cx.listener(move |ui, ev: &KeyDownEvent, _, cx| {
-                if Self::edit(&mut ui.form[i], ev, cx) {
+                if Self::edit(&mut ui.form[i], ev, false, cx) {
                     ui.save_provider(cx);
                 }
             }))
@@ -1353,9 +1389,10 @@ impl AppUi {
                                 .border_color(if focused { BORDER2 } else { BORDER })
                                 .cursor_text()
                                 .track_focus(&focus)
+                                .child(text_input(cx.entity(), focus.clone()))
                                 .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus, cx)))
                                 .on_key_down(cx.listener(|ui, ev: &KeyDownEvent, _, cx| {
-                                    if Self::edit(&mut ui.code, ev, cx) && !ui.code.trim().is_empty() {
+                                    if Self::edit(&mut ui.code, ev, true, cx) && !ui.code.trim().is_empty() {
                                         let provider = ui.state.login.as_ref().map(|l| l.provider.clone());
                                         ui.post("/api/login/input", json!({ "provider": provider, "text": ui.code.trim() }), None, cx);
                                         ui.code.clear();
@@ -1373,6 +1410,109 @@ impl AppUi {
                 )
             })
             .into_any_element()
+    }
+}
+
+/// Registers the window's text input for one field while it has focus.
+fn text_input(entity: Entity<AppUi>, focus: FocusHandle) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx))
+        .absolute()
+        .size_full()
+}
+
+/// UTF-16 offsets (what the OS speaks) to byte offsets in `text`, clamped to char boundaries.
+fn byte_offset(text: &str, utf16: usize) -> usize {
+    let mut units = 0;
+    for (i, ch) in text.char_indices() {
+        if units >= utf16 {
+            return i;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+impl AppUi {
+    /// The text field that has focus; the caret always sits at its end.
+    fn focused_text(&mut self, window: &Window) -> Option<&mut String> {
+        if self.composer_focus.is_focused(window) {
+            Some(&mut self.draft)
+        } else if self.search_focus.is_focused(window) {
+            Some(&mut self.search)
+        } else if self.code_focus.is_focused(window) {
+            Some(&mut self.code)
+        } else {
+            None
+        }
+    }
+
+    /// Replace `range` (UTF-16), else the composing text, else nothing at the end, with `text`; returns its byte range.
+    fn splice(&mut self, range: Option<Range<usize>>, text: &str, window: &Window) -> Option<Range<usize>> {
+        let marked = self.marked.take();
+        let field = self.focused_text(window)?;
+        let range = match range {
+            Some(r) => byte_offset(field, r.start)..byte_offset(field, r.end),
+            None => marked.filter(|m| m.end <= field.len()).unwrap_or(field.len()..field.len()),
+        };
+        field.replace_range(range.clone(), text);
+        Some(range.start..range.start + text.len())
+    }
+}
+
+impl EntityInputHandler for AppUi {
+    fn text_for_range(&mut self, range: Range<usize>, actual: &mut Option<Range<usize>>, window: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        let field = self.focused_text(window)?;
+        let bytes = byte_offset(field, range.start)..byte_offset(field, range.end);
+        actual.replace(utf16_len(&field[..bytes.start])..utf16_len(&field[..bytes.end]));
+        Some(field[bytes].to_string())
+    }
+
+    fn selected_text_range(&mut self, _: bool, window: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let end = utf16_len(self.focused_text(window)?);
+        Some(UTF16Selection { range: end..end, reversed: false })
+    }
+
+    fn marked_text_range(&self, window: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let marked = self.marked.clone()?;
+        let field = if self.composer_focus.is_focused(window) {
+            &self.draft
+        } else if self.search_focus.is_focused(window) {
+            &self.search
+        } else if self.code_focus.is_focused(window) {
+            &self.code
+        } else {
+            return None;
+        };
+        let text = field.get(..marked.end)?;
+        Some(utf16_len(&text[..marked.start])..utf16_len(text))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.splice(range, text, window);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.marked = self.splice(range, text, window).filter(|_| !text.is_empty());
+        cx.notify();
+    }
+
+    fn bounds_for_range(&mut self, _: Range<usize>, element: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        // The IME window opens under the field; text positions are not laid out per character here.
+        Some(element)
+    }
+
+    fn character_index_for_point(&mut self, _: gpui::Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
     }
 }
 
@@ -1607,6 +1747,17 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_offsets_land_on_char_boundaries() {
+        let text = "año 😀!";
+        assert_eq!(byte_offset(text, 0), 0);
+        assert_eq!(byte_offset(text, 2), 3, "ñ is one UTF-16 unit and two bytes");
+        assert_eq!(byte_offset(text, 4), 5);
+        assert_eq!(byte_offset(text, 6), 9, "the emoji is two UTF-16 units and four bytes");
+        assert_eq!(byte_offset(text, 99), text.len());
+        assert_eq!(utf16_len(text), 7);
+    }
 
     #[test]
     fn civil_days_match_known_dates() {

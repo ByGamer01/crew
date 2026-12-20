@@ -36,8 +36,10 @@ export function buildReport(args: {
   lead?: string | null;
   /** How the project's check ended the last time crew ran it. */
   check?: { command: string; passed: boolean; after: string } | null;
+  /** True when the human stopped the run mid-flight. */
+  stopped?: boolean;
 }) {
-  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [], spend, budgetUsd = null, flow = 'peers', lead, check = null } = args;
+  const { goal, tasks, messages, questions, members, rounds, repo, branchDiffs = [], spend, budgetUsd = null, flow = 'peers', lead, check = null, stopped = false } = args;
   const lastFailure = messages.filter((m) => m.from_name === 'check' && m.body.includes('\n')).at(-1)?.body.split('\n').slice(1).join('\n');
   const done = tasks.filter((t) => t.status === 'done');
   const open = tasks.filter((t) => t.status !== 'done');
@@ -54,6 +56,7 @@ export function buildReport(args: {
     `# ${goal}`,
     '',
     `Run \`${new Date().toISOString().slice(0, 16).replace('T', ' ')}\` · ${flow === 'lead' ? `${members.length} members, lead: ${lead}` : flow === 'relay' ? `relay ${members.map((m) => m.name).join(' → ')}` : `${members.length} peers`} · ${rounds} round(s) · ${done.length}/${tasks.length} tasks closed`,
+    ...(stopped ? ['Stopped on request: the calls in flight were killed and no new round was started.', ''] : []),
     ...(spend && spend.calls
       ? [
           `Cost \`${describeUsage({ input: spend.input, output: spend.output, cacheRead: spend.cacheRead, cacheWrite: spend.cacheWrite, costUsd: spend.costUsd })}\` over ${spend.calls} call(s)${budgetUsd !== null ? ` · budget $${budgetUsd.toFixed(2)} a pass` : ''}.`,
