@@ -16,6 +16,7 @@ const Card = ({ lines }: { lines: Array<{ text: string; size: number; color: str
       <div style={{ display: 'flex', alignItems: 'center', gap: 34, transform: `scale(${logo})`, opacity: logo }}>
         <Img src={staticFile('icon.png')} style={{ width: 150, height: 150, borderRadius: 34, boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }} />
         <div style={{ fontSize: 180, fontWeight: 800, letterSpacing: -8 }}>crew</div>
+        <div style={{ alignSelf: 'flex-start', marginTop: 34, fontSize: 30, fontWeight: 800, letterSpacing: 3, color: '#1a0f3d', background: '#b9a8ff', padding: '8px 18px', borderRadius: 999 }}>BETA</div>
       </div>
       {lines.map((l, i) => {
         const s = spring({ frame: frame - l.at, fps, config: { damping: 14 } });
@@ -25,10 +26,15 @@ const Card = ({ lines }: { lines: Array<{ text: string; size: number; color: str
   );
 };
 
-export const Intro = () => <Card lines={[{ text: 'Your coding agents, in one group chat.', size: 58, color: '#fff', at: 10 }]} />;
+export const Intro = () => (
+  <Card lines={[
+    { text: 'Your coding agents, in one group chat.', size: 58, color: '#fff', at: 10 },
+    { text: 'Free and open source · public beta', size: 40, color: '#cfc5ff', at: 20 },
+  ]} />
+);
 export const Outro = () => (
   <Card lines={[
-    { text: 'Open source · runs the CLIs you already use', size: 50, color: '#e9e4ff', at: 8 },
+    { text: 'Public beta · free and open source (MIT)', size: 50, color: '#e9e4ff', at: 8 },
     { text: 'github.com/ByGamer01/crew', size: 60, color: '#a99bff', at: 16 },
   ]} />
 );
