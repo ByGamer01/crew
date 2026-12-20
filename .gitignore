@@ -6,3 +6,5 @@ desktop/target/
 desktop/app/
 dist/
 crew.json
+
+promo/out/
