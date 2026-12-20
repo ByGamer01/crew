@@ -29,7 +29,7 @@ for i, start in enumerate(STARTS):
     ms = int(start * 1000)
     f.append(f"[{4 + i}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms}[l{i}]")
 f.append("".join(f"[l{i}]" for i in range(len(STARTS))) + f"amix=inputs={len(STARTS)}:normalize=0,apad=whole_dur={total:.3f},atrim=0:{total:.3f},asplit[vo1][vo2]")
-f.append(f"[3:a]aresample=44100,volume=0.32,atrim=0:{total:.3f}[m]")
+f.append(f"[3:a]aresample=44100,volume=0.11,atrim=0:{total:.3f}[m]")
 f.append("[m][vo1]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[md]")
 f.append("[md][vo2]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]")
 
