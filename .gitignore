@@ -8,3 +8,26 @@ dist/
 crew.json
 
 promo/out/
+
+# Secrets and signing material: never in this public repo.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+AuthKey_*.p8
+*.keychain
+*.keychain-db
+notarytool-*.json
+
+# Local agent state and worktrees
+.claude/settings.local.json
+.claude/worktrees/
+.vibe/
