@@ -2,6 +2,7 @@
 // an app: its own name and activation, and traffic lights over our title row.
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -47,5 +48,15 @@ await writeFile(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" enco
 </dict>
 </plist>
 `);
+// Sign last, once every file is inside: a signature made before the Resources
+// existed is what made Gatekeeper say "code has no resources". CREW_SIGN_ID is
+// a Developer ID ("Developer ID Application: …"); without it the bundle is
+// signed ad-hoc, which is consistent but still needs right-click > Open.
+if (process.platform === 'darwin') {
+  const id = process.env.CREW_SIGN_ID || '-';
+  const flags = id === '-' ? [] : ['--options', 'runtime', '--timestamp'];
+  execFileSync('codesign', ['--force', '--deep', '--sign', id, ...flags, app], { stdio: 'inherit' });
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' });
+}
 console.log(`bundle ready: ${path.relative(root, app)} (native window + bundled CLI)`);
 console.log(`open it with: CREW_REPO=${path.resolve(root)} open -n desktop/app/Crew.app`);
