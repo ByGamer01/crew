@@ -8,15 +8,21 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - Mistral Vibe as a provider (`mistral`): headless, resumable, with its thinking levels as effort; Settings shows it signed in once Vibe saved a sign-in or `MISTRAL_API_KEY` is set.
 - A *Your setup* / *Clean setup* switch under the composer: loads the picked members' own CLI setup or leaves it out (`POST /api/personal`).
 - In a chat, the crew picker links to *Providers and sign-in…*.
+- `scripts/package-macos.sh` signs and notarizes the DMG when `CREW_SIGN_ID` (a Developer ID) and `CREW_NOTARY_PROFILE` are set.
+- `promo/`: a Remotion project for the launch video (`npm run render`).
 - Stop an active run: `POST /api/stop` (202 when a run is going, 409 when not) kills the calls in flight with their process trees, starts no new round, call or check, and ends the run `stopped` instead of failed; the composer has a stop button and Ctrl-C does the same in `crew up` / `crew continue`.
 
 ### Changed
 - The macOS bundle includes the TypeScript CLI and package metadata instead of reading `src/cli.ts` from the checkout that compiled it; `scripts/package-macos.sh` writes a versioned DMG.
 - Every CLI loads your own setup by default; Claude Code now keeps your MCP servers too (`"mcp": false` leaves them out).
+- With no agent in the crew yet, the crew button reads *Add your first agent* and the composer says to pick one with +.
 - An unfolded "worked" stretch is one card with a row per step, read as thoughts rather than messages.
 - Provider logos stand on their own, without a tile.
 
 ### Fixed
+- Crew.app opens from Finder or the Dock: it reopens the last folder or asks for one, finds Node 24+ through your login shell's PATH (Homebrew, nvm, Volta) and hands that PATH to the agents, and says what is missing in a dialog. Before, it quit at once without a terminal.
+- The bundle is signed after every file is inside, so macOS no longer reports "code has no resources" (it is still ad-hoc signed: the first open needs right-click > Open).
+- The composer, search and login-code fields take text from the OS text input, so dictation, the emoji picker, input methods and synthetic input type what they should instead of the base key.
 - Window-creation failures are reported and exit nonzero instead of leaving the server running without a window.
 - What each agent answers shows in the chat as its message, in earlier chats too; before, only its one-line summary did, folded in the steps.
 - Empty text fields put the caret before their hint, lined up with the text, so the hint reads as a placeholder.
