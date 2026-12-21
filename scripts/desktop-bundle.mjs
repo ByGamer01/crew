@@ -49,13 +49,10 @@ await writeFile(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" enco
 </plist>
 `);
 // Sign last, once every file is inside: a signature made before the Resources
-// existed is what made Gatekeeper say "code has no resources". CREW_SIGN_ID is
-// a Developer ID ("Developer ID Application: …"); without it the bundle is
-// signed ad-hoc, which is consistent but still needs right-click > Open.
+// existed is what made Gatekeeper say "code has no resources". Ad-hoc is enough
+// for an app built on the machine that runs it.
 if (process.platform === 'darwin') {
-  const id = process.env.CREW_SIGN_ID || '-';
-  const flags = id === '-' ? [] : ['--options', 'runtime', '--timestamp'];
-  execFileSync('codesign', ['--force', '--deep', '--sign', id, ...flags, app], { stdio: 'inherit' });
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
   execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' });
 }
 console.log(`bundle ready: ${path.relative(root, app)} (native window + bundled CLI)`);
