@@ -29,7 +29,7 @@ npm link                                                  # puts `crew` on your 
 cargo build --release --manifest-path desktop/Cargo.toml  # the window
 ```
 
-- **macOS:** Xcode with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). `npm run desktop:bundle` builds `desktop/app/Crew.app` with the native window and its TypeScript CLI; `scripts/package-macos.sh` also compiles the release and writes a versioned DMG to `dist/`. The app needs Node 24+ at runtime.
+- **macOS:** Xcode with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). Optional: `npm run desktop:bundle` builds your own `desktop/app/Crew.app` (the native window plus its TypeScript CLI) to keep in Applications or the Dock. There is no prebuilt download: you build it from source, so macOS opens it without a warning. The app needs Node 24+ at runtime.
 - **Windows:** MSVC build tools.
 - **Linux:** the X11/Wayland dev packages listed in [`.github/workflows/desktop.yml`](.github/workflows/desktop.yml), then `scripts/install-linux-desktop.sh`.
 
