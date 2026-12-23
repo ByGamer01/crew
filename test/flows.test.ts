@@ -223,3 +223,118 @@ test('a message that asks for no work is answered once, not turned into a task',
   assert.deepEqual(turnsOf(dir, result.runId).turns, ['ana@0']);
   assert.equal(turnsOf(dir, result.runId).run?.status, 'done');
 });
+
+const ALWAYS = '0,1,2,3,4,5,6,7,8,9,10,11,12';
+/** Who `from` wrote to, and what. */
+const mailFrom = (result: Awaited<ReturnType<typeof runTeam>>, from: string) =>
+  result.messages.filter((m) => m.from_name === from).map((m) => [m.to_name, m.body] as const);
+
+test('peers take over what a member leaves when its calls keep failing, and continuing tries it again', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  // ana takes the goal; from its next turn on, its plan has run out.
+  config.members[0].env = { FAKE_TAKE: '1', FAKE_FAILS: '1,2,3,4,5,6' };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config });
+
+  const { turns } = turnsOf(dir, result.runId);
+  assert.deepEqual(turns.filter((t) => t.startsWith('ana')), ['ana@0', 'ana@1', 'ana@2'], 'two failed rounds, then it is left alone');
+  assert.deepEqual(result.tasks.map((t) => [t.title, t.status]), [['add the retry guard', 'done']]);
+  assert.ok(['bruno', 'cara'].includes(result.tasks[0].assignee ?? ''), 'a teammate did it');
+
+  // Everyone hears why and what is free: the teammates in their mail, the human in the chat and the report.
+  const notes = mailFrom(result, 'ana');
+  assert.deepEqual(notes.map(([to]) => to), ['human', 'bruno', 'cara']);
+  for (const [, body] of notes) assert.match(body, /You've hit your limit · resets 9pm.*#1 add the retry guard/);
+  assert.match(readFileSync(result.reportPath, 'utf8'), /## Needs you\n\n- \*\*ana\*\*: cannot go on \(You've hit your limit/);
+
+  config.members[0].env = {};
+  const again = await runTeam({ repo: dir, goal: '', config, resume: { runId: result.runId, message: 'also log retries' } });
+  assert.equal(again.failures.length, 0);
+  assert.ok(turnsOf(dir, result.runId).turns.slice(turns.length).some((t) => t.startsWith('ana')), 'ana is called again');
+});
+
+test('in a lead run only the lead hears that a member is out, and hands its work to someone else', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  config.members[1].env = { FAKE_FAILS: ALWAYS };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+
+  assert.deepEqual(turnsOf(dir, result.runId).turns.filter((t) => t.startsWith('bruno')), ['bruno@1', 'bruno@2']);
+  assert.deepEqual(mailFrom(result, 'bruno').map(([to]) => to), ['human', 'ana']);
+  assert.deepEqual(
+    result.tasks.map((t) => [t.title, t.assignee, t.status, t.result]),
+    [
+      ['write the guard', null, 'done', 'dropped by ana: handed on'],
+      ['test the guard', 'cara', 'done', 'cara did it'],
+      ['write the guard', 'cara', 'done', 'cara did it'],
+    ],
+  );
+});
+
+test('a task handed to a member that is out stays with whoever wrote it', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  config.members[0].env = { FAKE_HEIR: 'bruno' };
+  config.members[1].env = { FAKE_FAILS: ALWAYS };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  assert.deepEqual(result.tasks.slice(2).map((t) => [t.title, t.assignee, t.status]), [['write the guard', 'ana', 'done']]);
+});
+
+test('when the lead itself is out, the rest go on as peers, with what you wrote to it too', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  config.members[0].env = { FAKE_FAILS: ALWAYS };
+  const first = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  assert.deepEqual(mailFrom(first, 'ana').map(([to]) => to), ['human', 'bruno', 'cara']);
+  // A follow-up goes to the lead alone, who is still out.
+  const again = await runTeam({ repo: dir, goal: '', config, resume: { runId: first.runId, message: 'also log retries' } });
+  assert.deepEqual(again.tasks.map((t) => [t.title, t.status, t.assignee !== 'ana']), [
+    ['add the retry guard', 'done', true],
+    ['also log retries', 'done', true],
+  ]);
+});
+
+test('a lead that runs out once the work is done ends the run and wakes nobody', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  // ana hands the work out, then runs out when it is time to review it.
+  config.members[0].env = { FAKE_FAILS: '2,3,4,5,6' };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  assert.deepEqual(turnsOf(dir, result.runId).turns.sort(), ['ana@0', 'ana@2', 'ana@3', 'bruno@1', 'cara@1']);
+  assert.deepEqual(mailFrom(result, 'ana').map(([to]) => to), ['human']);
+});
+
+test('with the lead out, the rest are woken for work that is free, not for mail alone', async () => {
+  const say = (...lines: string[]) => `printf '%s\\n' '\`\`\`crew' ${[...lines, 'done: ok'].map((l) => `'${l}'`).join(' ')} '\`\`\`'`;
+  const run = (bruno: string) => {
+    const members = [{ name: 'ana', provider: 'custom', command: 'exit 1' }, { name: 'bruno', provider: 'custom', command: bruno }];
+    return runTeam({ repo: repo(), goal: 'x', config: { members, limits: { maxTurns: 6, timeoutSeconds: 30 } }, flow: 'lead', lead: 'ana' });
+  };
+  // bruno reads the news in one round and takes the task in the next, when only the board can wake it.
+  const late = await run(`printf '%s' {prompt} | grep -q 'no new messages' && ${say('task claim 1', 'task done 1: ok')} || ${say()}`);
+  assert.equal(late.tasks[0].status, 'done');
+  // bruno closes it at once, then keeps writing to itself and to a lead that will not read it.
+  const chatty = await run(say('task done 1: ok', 'msg ana: hi', 'msg bruno: hi'));
+  assert.equal(chatty.rounds, 3, 'the board is clear, so the run ends');
+});
+
+test('failed rounds with a good call in between do not add up', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  config.members[1].env = { FAKE_FAILS: '1,4' };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  assert.equal(result.failures.length, 2);
+  assert.deepEqual(result.tasks.map((t) => [t.assignee, t.status]), [['bruno', 'done'], ['cara', 'done'], ['bruno', 'done']]);
+  assert.ok(!result.messages.some((m) => m.to_name === 'human'));
+});
+
+test('when nobody gets a call through, no task changes hands', async () => {
+  const dir = repo();
+  const config = { ...crew('ana', 'bruno', 'cara'), limits: { maxTurns: 3, timeoutSeconds: 30 } };
+  // Everyone takes work, then the connection drops.
+  for (const m of config.members) m.env = { FAKE_TAKE: '1', FAKE_FAILS: '1,2,3' };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config });
+  assert.deepEqual(result.tasks.map((t) => [t.assignee, t.status]).sort(), [['ana', 'open'], ['bruno', 'open'], ['cara', 'open']]);
+  assert.deepEqual(result.messages, []);
+  assert.equal(result.failures.length, 9, 'and everyone is still called in every round');
+});

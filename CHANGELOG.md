@@ -10,6 +10,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - In a chat, the crew picker links to *Providers and sign-in…*.
 - `promo/`: a Remotion project for the launch video (`npm run render`).
 - Stop an active run: `POST /api/stop` (202 when a run is going, 409 when not) kills the calls in flight with their process trees, starts no new round, call or check, and ends the run `stopped` instead of failed; the composer has a stop button and Ctrl-C does the same in `crew up` / `crew continue`.
+- When a member's calls fail two rounds in a row (its plan ran out, its sign-in expired), its open tasks go back on the board: the lead hands them out again, or its peers take them. The chat and the report say why, and crew does not call it again until you continue the run. If nobody's calls get through, nothing moves.
 
 ### Changed
 - No prebuilt DMG: you install crew from the terminal and build the desktop app yourself (`npm run desktop:bundle` on macOS); `scripts/package-macos.sh` is gone.

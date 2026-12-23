@@ -12,7 +12,7 @@ The wire protocol: the ` ```crew ` fenced block an agent ends its reply with, pa
 
 ## Why this shape
 
-Every member uses the same line forms to add, claim, close and hand out work and to write to anybody; the run's flow only changes what the prompt asks of each one. The block is deliberately a tiny line grammar, not JSON, because the writers are LLMs whose reliability drops with format complexity; anything unparseable is ignored loudly (the member gets muted), not guessed at (`src/run.ts:330`).
+Every member uses the same line forms to add, claim, close and hand out work and to write to anybody; the run's flow only changes what the prompt asks of each one. The block is deliberately a tiny line grammar, not JSON, because the writers are LLMs whose reliability drops with format complexity; anything unparseable is ignored loudly (the member gets muted), not guessed at (`src/run.ts:352`).
 
 ## Shape
 
@@ -26,12 +26,12 @@ Citations: `src/protocol.ts:24`, `src/protocol.ts:79`, `src/protocol.ts:69`
 ## Connected to
 
 - **owned-by:** a peer reply (the turn transcript holds the raw text).
-- **joins:** applied one-by-one against the [store](../board/store.md) in the loop's `apply` (`src/run.ts:330`); a `task add for` to someone outside the crew stays with its writer (`src/run.ts:341`).
-- **looks-like-but-is-not:** the `done:` summary is parsed and then a no-op in `apply` (`src/run.ts:330`) — it is a turn summary for humans, not a close.
+- **joins:** applied one-by-one against the [store](../board/store.md) in the loop's `apply` (`src/run.ts:349`); a `task add for` to someone outside the crew, or out of the run, stays with its writer (`src/run.ts:364`).
+- **looks-like-but-is-not:** the `done:` summary is parsed and then a no-op in `apply` (`src/run.ts:431`) — it is a turn summary for humans, not a close.
 
 ## If you change this
 
-- **Hits:** [peer-prompt](peer-prompt.md) (`PROTOCOL_RULES` must teach the same forms — `src/prompt.ts:21`), the loop's `apply` switch (`src/run.ts:330`), the README's protocol example, `test/protocol.test.ts`, `test/run.test.ts` (fixture replies).
+- **Hits:** [peer-prompt](peer-prompt.md) (`PROTOCOL_RULES` must teach the same forms — `src/prompt.ts:21`), the loop's `apply` switch (`src/run.ts:349`), the README's protocol example, `test/protocol.test.ts`, `test/run.test.ts` (fixture replies).
 - **Does not hit:** the db schema, providers, the window (it reads the db, never raw replies).
 
 ## Surfaces

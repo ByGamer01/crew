@@ -82,7 +82,8 @@ npm run desktop:smoke                            # the window's server starts an
 2. **Rounds.** Every member with work or mail gets one turn, in parallel. A turn is one CLI call. Its prompt carries the goal, the board, its own tasks, its inbox and one line per teammate on what they did last.
 3. **Protocol.** A CLI cannot call back into crew, so each reply ends with a ```` ```crew ```` block (`task claim 3`, `task done 3: ...`, `msg agy: ...`, `ask codex: ...`) that crew parses.
 4. **Check.** With `check` set, crew runs it after each round that closed tasks. A failure reopens the task for whoever closed it, with the output attached.
-5. **End.** When the board is clear, the rounds run out or the budget would be crossed, crew writes `report.md`.
+5. **Someone runs out.** When a member's calls fail two rounds in a row (its plan hit its limit, its sign-in expired), its open tasks go back on the board for the others and you are told why. `crew continue` calls it again.
+6. **End.** When the board is clear, the rounds run out or the budget would be crossed, crew writes `report.md`.
 
 Flows change who is woken when: **peers** (everyone claims work), **lead** (one member hands out work and reviews it), **relay** (each member in turn).
 
