@@ -26,7 +26,7 @@ const PROTOCOL_RULES = [
   '  task add unowned: <work for whoever wants it>',
   '  task add for <member>: <a task you hand to that teammate>',
   '  task add after #<id>: <work that can only start once that task is closed> (also with for <member> or unowned)',
-  '  task claim <id>',
+  '  task claim <id> (also with for <member>, to hand them a task nobody owns)',
   '  task done <id>: <what you changed>',
   '  task done: <what you changed> (closes the task you added just above, in this block)',
   '  task drop <id>: <why> (a duplicate or obsolete task you wrote, own, or nobody owns)',
@@ -163,7 +163,7 @@ export function peerPrompt(args: {
             kickoff
               ? '- Read the repository enough to know what this goal needs. Then hand the work out: one `task add for <member>: <task>` per piece, to whoever suits it best. Keep a piece yourself with `task add:` only when that is quicker than explaining it.'
               : '- Each `closed #<id>` in your inbox is a teammate\'s result. Check it in the repository. If it is not right, hand a follow-up with `task add for <member>: <what to fix>`; if it is right, move on.',
-            '- Work left unclaimed on the board is yours to hand out (`task add for <member>:`) or to take (`task claim <id>`). Answer whoever asked you something.',
+            '- Work left unclaimed on the board is yours to hand out (`task claim <id> for <member>`) or to take (`task claim <id>`). Answer whoever asked you something.',
             '- When the goal is met, end with `done:` and no new tasks: the run stops when the board is clear.',
             ...shared,
           ]

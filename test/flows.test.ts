@@ -257,18 +257,17 @@ test('in a lead run only the lead hears that a member is out, and hands its work
   const dir = repo();
   const config = crew('ana', 'bruno', 'cara');
   config.members[1].env = { FAKE_FAILS: ALWAYS };
-  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  const result = await runTeam({ repo: dir, goal: 'write the guard, and its test once it exists', config, flow: 'lead', lead: 'ana' });
 
-  assert.deepEqual(turnsOf(dir, result.runId).turns.filter((t) => t.startsWith('bruno')), ['bruno@1', 'bruno@2']);
+  // ana hears in round 3 and hands #1 on; the test, which waits for it, still waits until cara has done it.
+  const { turns } = turnsOf(dir, result.runId);
+  assert.deepEqual(turns.filter((t) => !t.startsWith('ana')), ['bruno@1', 'bruno@2', 'cara@4', 'cara@5']);
+  assert.ok(!turns.includes('ana@4'), 'handed on at once: ana is not called again to find it still free');
   assert.deepEqual(mailFrom(result, 'bruno').map(([to]) => to), ['human', 'ana']);
-  assert.deepEqual(
-    result.tasks.map((t) => [t.title, t.assignee, t.status, t.result]),
-    [
-      ['write the guard', null, 'done', 'dropped by ana: handed on'],
-      ['test the guard', 'cara', 'done', 'cara did it'],
-      ['write the guard', 'cara', 'done', 'cara did it'],
-    ],
-  );
+  assert.deepEqual(result.tasks.map((t) => [t.title, t.assignee, t.result]), [
+    ['write the guard', 'cara', 'cara did it'],
+    ['test the guard', 'cara', 'cara did it'],
+  ]);
 });
 
 test('a task handed to a member that is out stays with whoever wrote it', async () => {
@@ -304,7 +303,20 @@ test('a lead that runs out once the work is done ends the run and wakes nobody',
   assert.deepEqual(mailFrom(result, 'ana').map(([to]) => to), ['human']);
 });
 
-test('with the lead out, the rest are woken for work that is free, not for mail alone', async () => {
+test('what you write to a member that is out goes on the board, unless someone else got it too', async () => {
+  const dir = repo();
+  const config = crew('ana', 'bruno', 'cara');
+  config.members[0].env = { FAKE_FAILS: ALWAYS };
+  // ana is out after round 1; you write while bruno works in round 2.
+  config.members[1].env = { FAKE_YOU: '2' };
+  const result = await runTeam({ repo: dir, goal: 'add the retry guard', config, flow: 'lead', lead: 'ana' });
+  assert.deepEqual(result.tasks.map((t) => [t.title, t.status, t.assignee !== 'ana']), [
+    ['add the retry guard', 'done', true],
+    ['also log retries', 'done', true],
+  ]);
+});
+
+test('with the lead out, the rest are woken for work that is free, not for mail alone', { skip: process.platform === 'win32' }, async () => {
   const say = (...lines: string[]) => `printf '%s\\n' '\`\`\`crew' ${[...lines, 'done: ok'].map((l) => `'${l}'`).join(' ')} '\`\`\`'`;
   const run = (bruno: string) => {
     const members = [{ name: 'ana', provider: 'custom', command: 'exit 1' }, { name: 'bruno', provider: 'custom', command: bruno }];

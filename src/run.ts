@@ -345,6 +345,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     /** Tasks closed since the check last ran. */
     const closedNow: Array<{ id: number; by: MemberConfig; author: string | null }> = [];
 
+    /** Who gets a task handed to `name`: that teammate, or the giver when it is not in the crew or takes no more turns. */
+    const taker = (giver: string, name: string | null | undefined) => {
+      if (!name || name === giver) return giver;
+      if (config.members.some((m) => m.name === name) && !muted.has(name)) return name;
+      step(giver, dim(`"${name}" is not in the crew or is out of this run; the task stays with ${giver}`));
+      return giver;
+    };
+
     /** Applies a reply's directives and returns the questions it asks teammates. */
     const apply = (member: MemberConfig, text: string) => {
       const directives = parseDirectives(text);
@@ -358,11 +366,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       for (const d of directives) {
         switch (d.kind) {
           case 'task-add': {
-            let owner = d.unowned ? null : member.name;
-            if (d.for && d.for !== member.name) {
-              if (config.members.some((m) => m.name === d.for) && !muted.has(d.for)) owner = d.for;
-              else step(member.name, dim(`"${d.for}" is not in the crew or is out of this run; the task stays with ${member.name}`));
-            }
+            const owner = d.unowned ? null : taker(member.name, d.for);
             // Only a task already on this board can be waited for, which also rules out cycles.
             let after = d.after ?? null;
             if (after !== null && !store.getTask(runId, after)) {
@@ -375,11 +379,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             step(member.name, dim(owner && owner !== member.name ? `→ ${owner}: ${d.title}` : `added task${owner ? '' : ' (unowned)'}: ${d.title}`));
             break;
           }
-          case 'task-claim':
-            if (store.claimTask(runId, d.id, member.name)) step(member.name, dim(`claimed #${d.id}`));
+          case 'task-claim': {
+            const owner = taker(member.name, d.for);
+            if (store.claimTask(runId, d.id, owner)) step(member.name, dim(owner === member.name ? `claimed #${d.id}` : `→ ${owner}: #${d.id}`));
             else if (store.waitsFor(runId, d.id) !== null) step(member.name, dim(`#${d.id} waits for #${store.waitsFor(runId, d.id)}`));
             else step(member.name, dim(`could not claim #${d.id} (already taken or closed)`));
             break;
+          }
           case 'task-drop': {
             if (store.dropTask(runId, d.id, d.reason, member.name)) {
               step(member.name, dim(`dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`));
@@ -556,17 +562,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       const out = order.filter((name) => !muted.has(name) && (failedRounds.get(name)?.size ?? 0) >= MAX_FAILED_ROUNDS);
       for (const name of out) muted.add(name);
       for (const name of out) {
-        // A follow-up in a lead run reaches the lead alone: what it never read goes on the board too.
-        const unheard = name === lead ? store.unreadFor(runId, name).filter((m) => m.from_name === 'you') : [];
-        for (const m of unheard) store.addTask(runId, m.body, name);
-        store.markRead(unheard.map((m) => m.id));
         const freed = store.releaseTasks(runId, name).map((t) => `#${t.id} ${t.title}`);
         const why = failures.findLast((f) => f.member === name)?.error.split('\n').at(-1);
         const note = `cannot go on (${why}). crew does not call it again until this run is continued.${freed.length ? ` Its open tasks went back on the board: ${freed.join('; ')}.` : ''}`;
         warn(`${name} ${note}`);
         store.send(runId, name, 'human', note);
         if (led()) {
-          store.send(runId, name, lead as string, `${note} Give its work to someone else (\`task add for <member>: <task>\`, then \`task drop <id>: handed on\`) or take it (\`task claim <id>\`).`);
+          store.send(runId, name, lead as string, note);
         } else if (freed.length) {
           // Mail wakes its reader, so peers only hear of it when there is something to take.
           for (const peer of order) if (!muted.has(peer)) store.send(runId, name, peer, `${note} Take what fits you with \`task claim <id>\`.`);
@@ -636,6 +638,15 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
     for (let round = next; round < next + maxTurns; round++) {
       if (overBudget() || signal?.aborted) break;
+      // What you write to a member that is out, and to nobody else, has no reader left in this pass: it goes on the board.
+      const yours = store.messages(runId, -1).filter((m) => m.from_name === 'you');
+      for (const m of yours) {
+        // A message to everyone is stored once per reader, all under one timestamp.
+        const shared = yours.some((o) => o.id !== m.id && o.created_at === m.created_at && o.body === m.body);
+        if (m.read || shared || !muted.has(m.to_name)) continue;
+        store.addTask(runId, m.body, null);
+        store.markRead([m.id]);
+      }
       const open = store.listTasks(runId).filter((t) => t.status === 'open');
       const unclaimed = store.unclaimedTasks(runId).length;
       const waiting = (m: MemberConfig) => store.unreadFor(runId, m.name).length > 0;

@@ -54,8 +54,18 @@ if (prompt.includes('failed after #')) writeFileSync('fixed', '');
 for (const id of mine) lines.push(`task done ${id}: ${me} did it`);
 // Work nobody owns: the lead hands it on, anyone else takes it.
 for (const [, id, title] of prompt.matchAll(/^- #(\d+) \[unclaimed\] (.*)$/gm)) {
-  if (prompt.includes('the lead of a crew')) lines.push(`task drop ${id}: handed on`, `task add for ${process.env.FAKE_HEIR ?? 'cara'}: ${title}`);
-  else lines.push(`task claim ${id}`, `task done ${id}: ${me} did it`);
+  if (!prompt.includes('the lead of a crew')) lines.push(`task claim ${id}`, `task done ${id}: ${me} did it`);
+  else if (process.env.FAKE_HEIR) lines.push(`task drop ${id}: handed on`, `task add for ${process.env.FAKE_HEIR}: ${title}`);
+  else lines.push(`task claim ${id} for cara`);
+}
+// You write to ana alone, then to everyone, while this member works.
+if (process.env.FAKE_YOU === round) {
+  const { Store } = await import('../src/db.ts');
+  const store = new Store('.crew/crew.db');
+  const run = store.latestRun().id;
+  store.say(run, ['ana'], 'also log retries');
+  store.say(run, ['ana', 'bruno', 'cara'], 'no rush');
+  store.close();
 }
 if (prompt.includes('you: ')) lines.push(`msg human: ${me} read your follow-up`);
 lines.push(`done: ${me} took its turn`);

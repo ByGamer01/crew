@@ -102,6 +102,7 @@ test('the flow tells each member its part: lead, worker or relay stage', () => {
   assert.match(lead, /the lead of a crew of 2/);
   assert.match(lead, /task add for <member>/);
   assert.doesNotMatch(lead, /no leader/);
+  assert.match(peerPrompt({ ...base, round: 1, flow: { kind: 'lead', lead: 'ana' } }), /yours to hand out \(`task claim <id> for <member>`\)/);
 
   const worker = peerPrompt({ ...base, member: config.members[1], flow: { kind: 'lead', lead: 'ana' } });
   assert.match(worker, /ana leads this run/);
