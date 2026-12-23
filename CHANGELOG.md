@@ -25,6 +25,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - The composer, search and login-code fields take text from the OS text input, so dictation, the emoji picker, input methods and synthetic input type what they should instead of the base key.
 - Window-creation failures are reported and exit nonzero instead of leaving the server running without a window.
 - What each agent answers shows in the chat as its message, in earlier chats too; before, only its one-line summary did, folded in the steps.
+- A failed call shows what the CLI answered ("You've hit your limit") instead of only `exited with code 1`.
 - Empty text fields put the caret before their hint, lined up with the text, so the hint reads as a placeholder.
 - The breadcrumb above the chat leads back to it, from settings too.
 
