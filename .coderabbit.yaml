@@ -20,9 +20,9 @@ reviews:
 
   path_instructions:
     - path: "src/**"
-      instructions: "TypeScript strict. Identifiers and code comments in English; user-facing UI strings in Spanish."
+      instructions: "TypeScript strict. Identifiers, code comments and user-facing UI strings in English."
     - path: "desktop/**"
-      instructions: "Desktop app code. Identifiers in English, user-facing strings in Spanish."
+      instructions: "Desktop app code. Identifiers and user-facing strings in English."
     - path: "test/**"
       instructions: "Tests in English; keep them runnable with npm test on CI (ubuntu/windows/macos)."
     - path: "CHANGELOG.md"

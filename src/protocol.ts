@@ -24,7 +24,7 @@
 export type Directive =
   | { kind: 'msg'; to: string; taskId: number | null; body: string }
   | { kind: 'task-add'; title: string; unowned: boolean; for: string | null; after?: number }
-  | { kind: 'task-claim'; id: number }
+  | { kind: 'task-claim'; id: number; for?: string }
   /** id null: the task this member added just above, in the same block. */
   | { kind: 'task-done'; id: number | null; result: string }
   | { kind: 'task-drop'; id: number; reason: string }
@@ -40,8 +40,8 @@ const MSG = /^msg\s+([a-z0-9_-]+)(?:\s+#(\d+))?\s*:\s*(.*)$/i;
 const ADD = /^task\s+add\b\s*(?:\(?(unowned|open)\)?\s*:|:)?\s*([^:\s].*)$/i;
 // `task add for gemini: x` hands the task to that teammate.
 const ADD_FOR = /^task\s+add\s+(?:for\s+|@)([a-z0-9_-]+)\s*:\s*(.+)$/i;
-// A note after a colon is fine; loose words after the id are not a claim.
-const CLAIM = /^task\s+claim\s+#?(\d+)\s*(?::.*)?$/i;
+// `task claim 3 for gemini` hands it to that teammate. A note after a colon is fine; other loose words are not a claim.
+const CLAIM = /^task\s+claim\s+#?(\d+)(?:\s+(?:for\s+|@)([a-z0-9_-]+))?\s*(?::.*)?$/i;
 const DONE_TASK = /^task\s+(?:done\s+#?(\d+)|#?(\d+)\s+done)\b\s*:?\s*(.*)$/i;
 const DONE = /^done\s*:\s*(.*)$/i;
 // Peers add tasks at once, so a guessed id can be a teammate's: no id closes the task added just above.
@@ -143,7 +143,7 @@ function parseBlock(body: string): Directive[] {
 
     const claim = CLAIM.exec(trimmed);
     if (claim) {
-      current = { kind: 'task-claim', id: Number(claim[1]) };
+      current = { kind: 'task-claim', id: Number(claim[1]), ...(claim[2] ? { for: claim[2].toLowerCase() } : {}) };
       out.push(current);
       continue;
     }

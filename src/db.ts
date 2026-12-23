@@ -380,6 +380,13 @@ export class Store {
     this.db.prepare("update tasks set status = 'open', result = null, assignee = ? where run_id = ? and n = ?").run(assignee, runId, id);
   }
 
+  /** Takes everything a member has open off its hands, waiting tasks included, so someone else can claim it. */
+  releaseTasks(runId: string, assignee: string) {
+    return this.db
+      .prepare("update tasks set assignee = null, given = 0 where run_id = ? and assignee = ? and status = 'open' returning n as id, title")
+      .all(runId, assignee) as Array<Pick<TaskRow, 'id' | 'title'>>;
+  }
+
   /** The open task this one waits for, or null when it can be worked. */
   waitsFor(runId: string, id: number): number | null {
     const row = this.db

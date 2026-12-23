@@ -126,7 +126,12 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const treeFor = (member: MemberConfig) => worktrees.find((w) => w.member === member.name);
 
     const failures: Array<{ member: string; error: string }> = [];
+    /** Not called again in this pass: it ignored the protocol, or its calls keep failing. */
     const muted = new Set<string>();
+    /** The rounds each member has failed in since its last good call. */
+    const failedRounds = new Map<string, Set<number>>();
+    /** A lead that is out hands nothing out: the rest go on as peers. */
+    const led = () => flow === 'lead' && !muted.has(lead as string);
     /** The last recap each member saw, so a round does not repeat what it already read. */
     const seenRecap = new Map<string, Map<string, string>>();
     /** What each member's last call cost, to price the next one before starting it. */
@@ -148,7 +153,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     const lastRound = resumed ? offset + maxTurns : flow === 'relay' ? config.members.length + maxTurns - 1 : maxTurns;
     const order = config.members.map((m) => m.name);
     const viewFor = (stage?: number): FlowView =>
-      flow === 'lead' ? { kind: 'lead', lead: lead as string } : flow === 'relay' ? { kind: 'relay', order, stage } : { kind: 'peers' };
+      led() ? { kind: 'lead', lead: lead as string } : flow === 'relay' ? { kind: 'relay', order, stage } : { kind: 'peers' };
 
     const overBudget = () => budgetUsd !== null && spentUsd >= budgetUsd;
 
@@ -326,16 +331,27 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         call.error ? null : replyProse(call.text) || null,
       );
       store.bumpTurns(runId, member.name);
-      if (!call.error) succeeded++;
       if (call.error) {
         failures.push({ member: member.name, error: call.error });
+        failedRounds.set(member.name, (failedRounds.get(member.name) ?? new Set<number>()).add(round));
         warn(`${member.name}: ${call.error}`);
+      } else {
+        succeeded++;
+        failedRounds.delete(member.name);
       }
       return call;
     };
 
     /** Tasks closed since the check last ran. */
     const closedNow: Array<{ id: number; by: MemberConfig; author: string | null }> = [];
+
+    /** Who gets a task handed to `name`: that teammate, or the giver when it is not in the crew or takes no more turns. */
+    const taker = (giver: string, name: string | null | undefined) => {
+      if (!name || name === giver) return giver;
+      if (config.members.some((m) => m.name === name) && !muted.has(name)) return name;
+      step(giver, dim(`"${name}" is not in the crew or is out of this run; the task stays with ${giver}`));
+      return giver;
+    };
 
     /** Applies a reply's directives and returns the questions it asks teammates. */
     const apply = (member: MemberConfig, text: string) => {
@@ -350,11 +366,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       for (const d of directives) {
         switch (d.kind) {
           case 'task-add': {
-            let owner = d.unowned ? null : member.name;
-            if (d.for && d.for !== member.name) {
-              if (config.members.some((m) => m.name === d.for)) owner = d.for;
-              else step(member.name, dim(`"${d.for}" is not in the crew; the task stays with ${member.name}`));
-            }
+            const owner = d.unowned ? null : taker(member.name, d.for);
             // Only a task already on this board can be waited for, which also rules out cycles.
             let after = d.after ?? null;
             if (after !== null && !store.getTask(runId, after)) {
@@ -367,11 +379,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
             step(member.name, dim(owner && owner !== member.name ? `→ ${owner}: ${d.title}` : `added task${owner ? '' : ' (unowned)'}: ${d.title}`));
             break;
           }
-          case 'task-claim':
-            if (store.claimTask(runId, d.id, member.name)) step(member.name, dim(`claimed #${d.id}`));
+          case 'task-claim': {
+            const owner = taker(member.name, d.for);
+            if (store.claimTask(runId, d.id, owner)) step(member.name, dim(owner === member.name ? `claimed #${d.id}` : `→ ${owner}: #${d.id}`));
             else if (store.waitsFor(runId, d.id) !== null) step(member.name, dim(`#${d.id} waits for #${store.waitsFor(runId, d.id)}`));
             else step(member.name, dim(`could not claim #${d.id} (already taken or closed)`));
             break;
+          }
           case 'task-drop': {
             if (store.dropTask(runId, d.id, d.reason, member.name)) {
               step(member.name, dim(`dropped #${d.id}${d.reason ? `: ${d.reason}` : ''}`));
@@ -534,6 +548,34 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       store.setCheck(runId, lastCheck.passed);
     };
 
+    // One failed round can be a hiccup; waiting for a third would leave nobody time to do the work in the default four.
+    const MAX_FAILED_ROUNDS = 2;
+
+    /**
+     * A member whose calls keep failing (its plan ran out, its sign-in expired) is not called again in this
+     * pass, and its open tasks go back on the board: the lead hands them out again, or whoever wants them
+     * takes them. When nobody's calls get through, the trouble is not one member's and nothing moves.
+     */
+    const handOver = () => {
+      // A member not called yet in this pass counts as working: only calling it tells.
+      if (!config.members.some((m) => !muted.has(m.name) && !failedRounds.has(m.name))) return;
+      const out = order.filter((name) => !muted.has(name) && (failedRounds.get(name)?.size ?? 0) >= MAX_FAILED_ROUNDS);
+      for (const name of out) muted.add(name);
+      for (const name of out) {
+        const freed = store.releaseTasks(runId, name).map((t) => `#${t.id} ${t.title}`);
+        const why = failures.findLast((f) => f.member === name)?.error.split('\n').at(-1);
+        const note = `cannot go on (${why}). crew does not call it again until this run is continued.${freed.length ? ` Its open tasks went back on the board: ${freed.join('; ')}.` : ''}`;
+        warn(`${name} ${note}`);
+        store.send(runId, name, 'human', note);
+        if (led()) {
+          store.send(runId, name, lead as string, note);
+        } else if (freed.length) {
+          // Mail wakes its reader, so peers only hear of it when there is something to take.
+          for (const peer of order) if (!muted.has(peer)) store.send(runId, name, peer, `${note} Take what fits you with \`task claim <id>\`.`);
+        }
+      }
+    };
+
     const turn = async (member: MemberConfig, round: number, stage?: number) => {
       // The budget can run out, or the human can stop, between two members of the same round.
       if (signal?.aborted) return;
@@ -596,6 +638,15 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
 
     for (let round = next; round < next + maxTurns; round++) {
       if (overBudget() || signal?.aborted) break;
+      // What you write to a member that is out, and to nobody else, has no reader left in this pass: it goes on the board.
+      const yours = store.messages(runId, -1).filter((m) => m.from_name === 'you');
+      for (const m of yours) {
+        // A message to everyone is stored once per reader, all under one timestamp.
+        const shared = yours.some((o) => o.id !== m.id && o.created_at === m.created_at && o.body === m.body);
+        if (m.read || shared || !muted.has(m.to_name)) continue;
+        store.addTask(runId, m.body, null);
+        store.markRead([m.id]);
+      }
       const open = store.listTasks(runId).filter((t) => t.status === 'open');
       const unclaimed = store.unclaimedTasks(runId).length;
       const waiting = (m: MemberConfig) => store.unreadFor(runId, m.name).length > 0;
@@ -603,7 +654,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       // Mail alone does not keep a run alive: rounds exist to move the board, and
       // two peers answering each other would otherwise never stop. The exceptions:
       // a lead reviewing what came back, and a human who just wrote in.
-      const reviewing = leader && waiting(leader);
+      const reviewing = leader && led() && waiting(leader);
       const firstFollowUp = resumed && round === next;
       if (!open.length && !reviewing && !firstFollowUp) break;
 
@@ -613,12 +664,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         if (muted.has(m.name)) return false;
         if (waiting(m) || owns(m)) return true;
         // In a lead run only the lead hands out what nobody was given.
-        return unclaimed > 0 && (flow !== 'lead' || m.name === lead);
+        return unclaimed > 0 && (!led() || m.name === lead);
       });
       if (!active.length) break;
       // Every round with calls counts, the first look included; a continued run counts its own.
       rounds = round - offset + (resumed ? 0 : 1);
       await parallel(active, round);
+      handOver();
       await runCheck();
     }
 

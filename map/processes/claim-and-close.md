@@ -15,17 +15,17 @@ Input is a reply's directives; movement is one `apply` pass per turn applying ea
 
 ## Why this shape
 
-Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:352`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:361`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries.
+Ownership is enforced by guarded SQL updates, not by the agents' good behaviour: `where assignee is null` makes two simultaneous claims settle with one winner (`src/db.ts:355`), and `where … (assignee is null or assignee = ?)` makes "only the owner closes" a property of the update itself (`src/db.ts:364`). A member that closes someone else's task is told so and nothing changes — the loop never repairs, reassigns or retries. The one exception is a member that is out ([run-round](run-round.md), step 7): `releaseTasks` leaves its open tasks unowned, for others to claim (`src/db.ts:384`).
 
 ## Steps
 
-1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:334`.
-2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:341`.
-3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal — `src/run.ts:357`.
-4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:386`.
-5. `done` directive: parsed, no-op — `src/run.ts:352`.
+1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:360`.
+2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:368`.
+3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal; with `for <member>` it claims for that teammate, so unowned work is handed out without a second task and what waits for it still waits — `src/run.ts:382`.
+4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:402`.
+5. `done` directive: parsed, no-op — `src/run.ts:437`.
 
-Citations: `src/run.ts:330`, `src/db.ts:347`, `src/db.ts:358`
+Citations: `src/run.ts:357`, `src/db.ts:350`, `src/db.ts:361`
 
 ## If you change this
 

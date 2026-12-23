@@ -10,6 +10,8 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - In a chat, the crew picker links to *Providers and sign-in…*.
 - `promo/`: a Remotion project for the launch video (`npm run render`).
 - Stop an active run: `POST /api/stop` (202 when a run is going, 409 when not) kills the calls in flight with their process trees, starts no new round, call or check, and ends the run `stopped` instead of failed; the composer has a stop button and Ctrl-C does the same in `crew up` / `crew continue`.
+- When a member's calls fail two rounds in a row (its plan ran out, its sign-in expired), its open tasks go back on the board, as does what you write to it alone: the lead hands them out again, or its peers take them. The chat and the report say why, and crew does not call it again until you continue the run. If nobody's calls get through, nothing moves.
+- `task claim <id> for <member>` hands a task nobody owns to a teammate. It keeps its number, so what waits for it still waits; it is how a lead hands out unclaimed work.
 
 ### Changed
 - No prebuilt DMG: you install crew from the terminal and build the desktop app yourself (`npm run desktop:bundle` on macOS); `scripts/package-macos.sh` is gone.
@@ -25,6 +27,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - The composer, search and login-code fields take text from the OS text input, so dictation, the emoji picker, input methods and synthetic input type what they should instead of the base key.
 - Window-creation failures are reported and exit nonzero instead of leaving the server running without a window.
 - What each agent answers shows in the chat as its message, in earlier chats too; before, only its one-line summary did, folded in the steps.
+- A failed call shows what the CLI answered ("You've hit your limit") instead of only `exited with code 1`.
 - Empty text fields put the caret before their hint, lined up with the text, so the hint reads as a placeholder.
 - The breadcrumb above the chat leads back to it, from settings too.
 

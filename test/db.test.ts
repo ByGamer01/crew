@@ -211,3 +211,17 @@ test('tasks from before per-chat numbers keep theirs; a new chat starts at #1', 
   assert.equal(after.addTask('r3', 'fresh', null), 1);
   after.close();
 });
+
+test('releasing a member frees everything it has open, waiting tasks included, and nothing else', () => {
+  const s = store();
+  const closed = s.addTask('r1', 'closed', 'ana', 'bruno', true);
+  s.completeTask('r1', closed, 'did it', 'ana');
+  const given = s.addTask('r1', 'given', 'ana', 'bruno', true);
+  const waiting = s.addTask('r1', 'once that is done', 'ana', 'bruno', true, given);
+  s.addTask('r1', 'bruno keeps this', 'bruno');
+  assert.deepEqual(s.releaseTasks('r1', 'ana').map((t) => t.id), [given, waiting]);
+  // `given` goes too: whoever claims it next was not handed it by its author.
+  assert.deepEqual(s.listTasks('r1').map((t) => [t.assignee, t.given]), [['ana', 1], [null, 0], [null, 0], ['bruno', 0]]);
+  assert.equal(s.claimTask('r1', given, 'bruno'), true);
+  s.close();
+});

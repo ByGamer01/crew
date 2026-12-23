@@ -104,7 +104,7 @@ export function invoke(args: {
         ...result,
         error:
           code !== 0
-            ? err.trim().slice(-600) || `exited with code ${code}`
+            ? (err.trim() || result.text.trim()).slice(-600) || `exited with code ${code}`
             : (result.error ?? (result.text.trim() ? null : 'replied with nothing')),
         exitCode: code,
       });

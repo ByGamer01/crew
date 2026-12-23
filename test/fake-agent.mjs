@@ -7,6 +7,12 @@ const mine = [...(prompt.split('Your open tasks:')[1] ?? '').matchAll(/^- #(\d+)
 const lines = [];
 // A member a test wants to finish last.
 if (process.env.FAKE_SLOW) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+// A CLI whose plan ran out, in the rounds a test lists: it says so and exits with an error.
+const round = prompt.includes('first round') ? '0' : /Round (\d+) of/.exec(prompt)?.[1];
+if (process.env.FAKE_FAILS?.split(',').includes(round)) {
+  console.log("You've hit your limit · resets 9pm");
+  process.exit(1);
+}
 
 // Asked by a teammate: a plain answer, no block.
 if (prompt.includes('is waiting for your answer')) {
@@ -46,6 +52,21 @@ if (prompt.includes('the lead of a crew') && prompt.includes('test once it exist
 // The project's check failed after it closed a task: now it really fixes it.
 if (prompt.includes('failed after #')) writeFileSync('fixed', '');
 for (const id of mine) lines.push(`task done ${id}: ${me} did it`);
+// Work nobody owns: the lead hands it on, anyone else takes it.
+for (const [, id, title] of prompt.matchAll(/^- #(\d+) \[unclaimed\] (.*)$/gm)) {
+  if (!prompt.includes('the lead of a crew')) lines.push(`task claim ${id}`, `task done ${id}: ${me} did it`);
+  else if (process.env.FAKE_HEIR) lines.push(`task drop ${id}: handed on`, `task add for ${process.env.FAKE_HEIR}: ${title}`);
+  else lines.push(`task claim ${id} for cara`);
+}
+// You write to ana alone, then to everyone, while this member works.
+if (process.env.FAKE_YOU === round) {
+  const { Store } = await import('../src/db.ts');
+  const store = new Store('.crew/crew.db');
+  const run = store.latestRun().id;
+  store.say(run, ['ana'], 'also log retries');
+  store.say(run, ['ana', 'bruno', 'cara'], 'no rush');
+  store.close();
+}
 if (prompt.includes('you: ')) lines.push(`msg human: ${me} read your follow-up`);
 lines.push(`done: ${me} took its turn`);
 

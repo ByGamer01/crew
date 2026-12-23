@@ -50,6 +50,13 @@ test('a CLI that prints its JSON on stderr is still read', { skip: process.platf
   }
 });
 
+test('a failed call reports what the CLI said, on stderr or else on stdout', { skip: process.platform === 'win32' }, async () => {
+  const errorOf = async (command: string) => (await invoke({ member: { name: 'ana', provider: 'custom', command }, prompt: 'go', repo: tmpdir(), timeoutSeconds: 10 })).error;
+  assert.equal(await errorOf('echo "hit your limit"; exit 1'), 'hit your limit');
+  assert.equal(await errorOf('echo working; echo "not signed in" >&2; exit 1'), 'not signed in');
+  assert.equal(await errorOf('exit 3'), 'exited with code 3');
+});
+
 test('a stopped call kills its process tree and is not a failure', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'crew-stop-'));
   const marker = join(dir, 'still-running');

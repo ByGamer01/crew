@@ -45,8 +45,13 @@ test('keeps wrapped message lines in the body', () => {
 });
 
 test('does not treat a claim with extra words as a claim', () => {
-  const directives = parseDirectives(`${F}crew\ntask claim 3 please\n${F}`);
+  const directives = parseDirectives(`${F}crew\ntask claim 3 please\ntask claim 3 for the docs\n${F}`);
   assert.equal(directives.length, 0);
+});
+
+test('a task on the board can be handed to a teammate, keeping its id', () => {
+  const directives = parseDirectives(`${F}crew\ntask claim 3 for Gemini\ntask claim #4 @codex: it knows the parser\n${F}`);
+  assert.deepEqual(directives, [{ kind: 'task-claim', id: 3, for: 'gemini' }, { kind: 'task-claim', id: 4, for: 'codex' }]);
 });
 
 test('ignores empty messages and survives a reply with no protocol', () => {
