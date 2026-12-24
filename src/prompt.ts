@@ -256,7 +256,7 @@ export function peerPrompt(args: {
       planning
         ? ''
         : '- The run ends once every task on the board is closed. To check a teammate\'s work, write it down (`task add after #<id>: review <what>`) instead of promising to look later.',
-      ...(member.permission === 'full'
+      ...(member.permission === 'full' && !planning
         ? [
             '- When a command prints a wall of output, keep the script that prints only the lines that matter in `.crew/blocks/` and run it again next round instead of re-reading everything.',
           ]

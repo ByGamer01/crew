@@ -266,6 +266,8 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     // A member answering a question while its own turn runs gets a fresh
     // conversation: two calls on one CLI session at once would clobber it.
     const busy = new Set<string>();
+    /** Members whose CLI cannot be locked while planning: the human hears it once. */
+    const unlocked = new Set<string>();
     let succeeded = 0;
     const takeTurn = async (
       member: MemberConfig,
@@ -284,6 +286,14 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       // that prompt had no protocol rules, and its real turn would then skip them.
       const own = !busy.has(member.name) && !(part.startsWith('-answer') && !sessions.has(member.name));
       if (own) busy.add(member.name);
+      // Read at the call and not with the prompt, so an answer to a teammate is locked too.
+      const mode = store.getRun(runId)?.mode;
+      if (mode === 'plan' && !getProvider(member.provider)?.readOnly && !unlocked.has(member.name)) {
+        unlocked.add(member.name);
+        const note = 'can still change files while planning: its CLI has no read-only mode crew can rely on, so crew only asks it not to.';
+        warn(`${member.name} ${note}`);
+        store.send(runId, member.name, 'human', note);
+      }
       // Reserved before the first await, so the next member checked this round sees it.
       const hold = lastCost.get(member.name) ?? 0;
       pending += hold;
@@ -293,6 +303,7 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
         prompt,
         timeoutSeconds,
         session: own ? (sessions.get(member.name) ?? null) : null,
+        mode,
         signal,
       }).finally(() => {
         pending -= hold;

@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { getProvider, parseOutput, which, type Usage } from './providers.ts';
 import type { MemberConfig } from './config.ts';
+import type { RunMode } from './db.ts';
 
 /**
  * One call to one member: resolve the provider, build the invocation and run
@@ -25,6 +26,8 @@ export function invoke(args: {
   prompt: string;
   timeoutSeconds: number;
   session?: string | null;
+  /** While the run plans every member is started read-only, a `full` one too. */
+  mode?: RunMode;
   /** Aborting kills the call and its whole process tree; an already-aborted signal never spawns. */
   signal?: AbortSignal;
 }): Promise<Call> {
@@ -44,7 +47,7 @@ export function invoke(args: {
     model: args.member.model,
     repo: args.repo,
     command: args.member.command,
-    permission: args.member.permission ?? 'edits',
+    permission: args.mode === 'plan' ? 'read' : (args.member.permission ?? 'edits'),
     session: args.session ?? undefined,
     effort: args.member.effort,
     mcp: args.member.mcp,

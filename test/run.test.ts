@@ -45,6 +45,7 @@ test('two peers write the board together and each owns what it wrote', async () 
   const about = result.messages.filter((m) => m.task_id !== null);
   assert.ok(about.length > 0, 'messages should be able to hang off a task');
   assert.ok(result.messages.some((m) => m.to_name === 'human'), 'a peer can ask the human');
+  assert.ok(!result.messages.some((m) => m.body.includes('while planning')), 'nobody is warned about planning in a working run');
 
   const report = readFileSync(result.reportPath, 'utf8');
   assert.match(report, /## Board/);
@@ -306,6 +307,90 @@ test('a plan-mode run proposes without owning anything', async () => {
   assert.ok(result.tasks.every((t) => t.assignee === null), 'proposals belong to nobody');
   assert.ok(result.tasks.every((t) => t.status === 'open'), 'nothing is closed in plan mode');
   assert.ok(result.messages.some((m) => m.body.includes('retry idea') || m.body.includes('agreed')), 'peers debate in plan mode');
+
+  // A custom command can do anything, so crew cannot lock it: it says so once for each member, not every round.
+  const told = result.messages.filter((m) => m.to_name === 'human' && m.body.includes('can still change files while planning'));
+  assert.deepEqual(told.map((m) => m.from_name).sort(), ['ana', 'bruno']);
+});
+
+/** A Claude stand-in: it logs how each call was started, then `body` answers with `say`. */
+function loggingClaude(body: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-stub-'));
+  const log = join(dir, 'calls.log');
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const [prompt] = args.splice(args.indexOf('-p') + 1, 1);
+const me = process.env.CREW_MEMBER;
+const answering = prompt.includes('is waiting for your answer');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ me, answering, args }) + '\\n');
+const say = (...lines) => console.log(JSON.stringify({ result: ['\`\`\`crew', ...lines, '\`\`\`'].join('\\n'), session_id: 'main-' + me, total_cost_usd: 0, usage: {} }));
+${body}
+`,
+    { mode: 0o755 },
+  );
+  const calls = () =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { me: string; answering: boolean; args: string[] });
+  return { dir, calls };
+}
+
+/** What a call may do, by the options it was started with. */
+const startedAs = (args: string[]) => (args.includes('--dangerously-skip-permissions') ? 'full' : args[args.indexOf('--permission-mode') + 1]);
+
+test('a full member is locked while the run plans, and a live switch holds from the next round on', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-lock-'));
+  // You switch the mode while each call is running: plan, then work, then plan again.
+  const { dir, calls } = loggingClaude(`
+const next = args.includes('plan') ? 'work' : 'plan';
+require('node:child_process').execFileSync(process.execPath, [${JSON.stringify(join(import.meta.dirname, '..', 'src', 'cli.ts'))}, 'mode', next]);
+say('task add unowned: more work', 'done: looked');
+`);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    const result = await runTeam({
+      repo,
+      goal: 'plan it, then do it',
+      config: { members: [{ name: 'claude', provider: 'claude', permission: 'full' }], limits: { maxTurns: 2, timeoutSeconds: 30 } },
+      mode: 'plan',
+    });
+    assert.equal(result.failures.length, 0);
+    assert.deepEqual(calls().map((c) => startedAs(c.args)), ['plan', 'full', 'plan']);
+    assert.ok(calls()[1].args.includes('--resume'), 'its own permission comes back in the same conversation');
+    assert.ok(!result.messages.some((m) => m.to_name === 'human'), 'a CLI that can be locked needs no warning');
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('a teammate asked while the run plans is locked too', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'crew-lock-'));
+  const { dir, calls } = loggingClaude(`
+if (me === 'ana' && !answering && !prompt.includes('Answers to what you asked')) say('ask bruno: ready?', 'done: asked');
+else say('done: looked');
+`);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath ?? ''}`;
+  try {
+    await runTeam({
+      repo,
+      goal: 'talk it over',
+      config: {
+        members: [{ name: 'ana', provider: 'claude', permission: 'full' }, { name: 'bruno', provider: 'claude' }],
+        limits: { maxTurns: 1, timeoutSeconds: 30 },
+      },
+      mode: 'plan',
+    });
+    assert.ok(calls().some((c) => c.answering), 'bruno answered ana');
+    for (const call of calls()) assert.equal(startedAs(call.args), 'plan', call.me);
+  } finally {
+    process.env.PATH = previousPath;
+  }
 });
 
 test('an empty reply is a failed call, so the member is tried again instead of muted', async () => {

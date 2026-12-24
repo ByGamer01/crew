@@ -128,6 +128,8 @@ Each member is a **separate process with its own session**, as if each ran in it
 
 Agents work in your checkout. With `"permission": "full"` they can run any shell command. The prompts forbid pushes and history rewrites, but that is a request, not a sandbox. Read the diff.
 
+In **Plan** mode (the *Plan* button, or `crew up "..." --mode plan`) the crew proposes and argues, and crew starts each CLI so that it cannot change files, whatever its permission: Claude Code, Antigravity, Codex, Gemini, Qwen, Copilot, Vibe, Droid, and Grok on macOS and Linux (Ollama only ever writes text). Claude Code and Vibe still run the commands their own settings always allow. OpenCode can still write through its shell, and Hermes, OpenClaw, Kimi, Crush, Goose, Amp and custom commands have no read-only mode crew can rely on: for them it stays a request, and crew says so in the chat. Switch to Work and each member gets its permission back on the next round.
+
 ## License
 
 MIT. Ideas from [Orca](https://github.com/stablyai/orca); layout follows [T3 Code](https://github.com/pingdotgg/t3code); icons from [Lucide](https://lucide.dev).

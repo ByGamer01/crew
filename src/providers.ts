@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export type Invocation = {
   cmd: string;
@@ -11,7 +12,8 @@ export type Invocation = {
   env?: Record<string, string>;
 };
 
-export type Permission = 'edits' | 'full';
+/** crew.json says `edits` or `full`; `read` is how every member is started while the run plans. */
+export type Permission = 'read' | 'edits' | 'full';
 
 /** A command crew runs for a provider: argv, or one shell line when `shell` is set. */
 export type Command = { cmd: string; args: string[]; shell?: boolean };
@@ -67,6 +69,12 @@ export type Provider = {
    * token bill in the other providers.
    */
   resumable?: boolean;
+  /**
+   * With permission `read` the CLI itself refuses to change files, so planning is
+   * a lock and not a request. The human is told about the members without it.
+   * Claude Code and Vibe still run the commands their own settings always allow.
+   */
+  readOnly?: boolean;
   /** Effort levels the CLI accepts, cheapest first. Empty when it has none. */
   efforts?: string[];
   build(prompt: string, ctx: BuildContext): Invocation;
@@ -81,9 +89,12 @@ export const PROVIDERS: Provider[] = [
     login: { cmd: 'claude', args: ['auth', 'login'] },
     logout: { cmd: 'claude', args: ['auth', 'logout'] },
     resumable: true,
+    readOnly: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     // edits: the agent writes files without a prompt but cannot run commands,
-    // so it verifies by reading. full: it can also run the tests.
+    // so it verifies by reading. full: it can also run the tests. read: its plan
+    // mode refuses edits; the settings refuse too what it would let a classifier
+    // approve (shell commands) and take away the tool that ends the planning.
     build: (prompt, { model, permission, session, effort, mcp, userSettings }) => ({
       cmd: 'claude',
       args: [
@@ -96,7 +107,11 @@ export const PROVIDERS: Provider[] = [
         // switch leaves out their MCP servers, "userSettings": false their hooks and plugins.
         ...(mcp === false ? ['--strict-mcp-config'] : []),
         ...(userSettings === false ? ['--setting-sources', 'project,local'] : []),
-        ...(permission === 'full' ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
+        ...(permission === 'read'
+          ? ['--permission-mode', 'plan', '--settings', '{"useAutoModeDuringPlan":false,"permissions":{"denyInsteadOfPrompting":true}}']
+          : permission === 'full'
+            ? ['--dangerously-skip-permissions']
+            : ['--permission-mode', 'acceptEdits']),
         ...(model ? ['--model', model] : []),
         ...(effort ? ['--effort', effort] : []),
         '--output-format',
@@ -112,13 +127,20 @@ export const PROVIDERS: Provider[] = [
     login: { cmd: 'agy', args: ['login', '--no-browser'] },
     logout: { cmd: 'agy', args: ['logout'] },
     resumable: true,
+    readOnly: true,
     efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    // read: its own plan mode only adds an instruction, and headless it approves
+    // its own plan. A deny rule wins in every mode.
     build: (prompt, { model, permission, session, effort }) => ({
       cmd: 'agy',
       args: [
         '--print',
         prompt,
-        ...(permission === 'full' ? ['--mode', 'auto', '--dangerously-skip-permissions'] : ['--mode', 'accept-edits']),
+        ...(permission === 'read'
+          ? ['--settings', '{"agentMode":"","permissions":{"deny":["write_file(*)","command(*)"]}}']
+          : permission === 'full'
+            ? ['--mode', 'auto', '--dangerously-skip-permissions']
+            : ['--mode', 'accept-edits']),
         ...(model ? ['--model', model] : []),
         ...(session ? ['--conversation', session] : []),
         ...(effort ? ['--effort', effort] : []),
@@ -134,13 +156,18 @@ export const PROVIDERS: Provider[] = [
     install: 'npm i -g @openai/codex',
     login: { cmd: 'codex', args: ['login'] },
     logout: { cmd: 'codex', args: ['logout'] },
+    readOnly: true,
     build: (prompt, { model, permission }) => ({
       cmd: 'codex',
       args: [
         'exec',
         '--skip-git-repo-check',
-        // `codex exec` is read-only by default: edits needs the workspace sandbox.
-        ...(permission === 'full' ? ['--dangerously-bypass-approvals-and-sandbox'] : permission === 'edits' ? ['--sandbox', 'workspace-write'] : []),
+        // edits needs the workspace sandbox. read never asks: a reviewer in the user's config could approve a way out.
+        ...(permission === 'read'
+          ? ['--sandbox', 'read-only', '-c', 'approval_policy=never']
+          : permission === 'full'
+            ? ['--dangerously-bypass-approvals-and-sandbox']
+            : ['--sandbox', 'workspace-write']),
         ...(model ? ['--model', model] : []),
         prompt,
       ],
@@ -151,6 +178,8 @@ export const PROVIDERS: Provider[] = [
     label: 'Ollama',
     bin: 'ollama',
     install: 'https://ollama.com/download',
+    // It has no tools: whatever the permission, it only prints text.
+    readOnly: true,
     build: (prompt, { model }) => ({
       cmd: 'ollama',
       args: ['run', model ?? 'qwen3:4b'],
@@ -165,6 +194,7 @@ export const PROVIDERS: Provider[] = [
     bin: 'claude',
     install: 'needs Claude Code and OPENROUTER_API_KEY in your environment',
     resumable: true,
+    readOnly: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     build: (prompt, ctx) => ({
       ...PROVIDERS[0].build(prompt, ctx),
@@ -183,9 +213,15 @@ export const PROVIDERS: Provider[] = [
     login: { cmd: 'opencode', args: ['auth', 'login'] },
     loginInTerminal: true,
     // shortcut: --auto approves edits and commands alike; no edits-only switch is documented.
+    // read: its plan agent refuses edits but still runs shell commands, so it is not `readOnly`.
     build: (prompt, { model, permission }) => ({
       cmd: 'opencode',
-      args: ['run', prompt, ...(permission === 'full' ? ['--auto'] : []), ...(model ? ['--model', model] : [])],
+      args: [
+        'run',
+        prompt,
+        ...(permission === 'read' ? ['--agent', 'plan'] : permission === 'full' ? ['--auto'] : []),
+        ...(model ? ['--model', model] : []),
+      ],
     }),
   },
   {
@@ -222,9 +258,21 @@ export const PROVIDERS: Provider[] = [
     // Sign-in is a menu inside the CLI ("Sign in with Google").
     login: { cmd: 'gemini', args: [] },
     loginInTerminal: true,
+    readOnly: true,
+    // read: never `--approval-mode plan`, which headless ends in YOLO; see gemini-plan.toml.
     build: (prompt, { model, permission }) => ({
       cmd: 'gemini',
-      args: ['-p', prompt, '--approval-mode', permission === 'full' ? 'yolo' : 'auto_edit', ...(model ? ['-m', model] : []), '-o', 'json'],
+      args: [
+        '-p',
+        prompt,
+        '--approval-mode',
+        ...(permission === 'read'
+          ? ['default', '--admin-policy', fileURLToPath(new URL('./gemini-plan.toml', import.meta.url))]
+          : [permission === 'full' ? 'yolo' : 'auto_edit']),
+        ...(model ? ['-m', model] : []),
+        '-o',
+        'json',
+      ],
     }),
   },
   {
@@ -237,6 +285,7 @@ export const PROVIDERS: Provider[] = [
     loginInTerminal: true,
     logout: { cmd: 'vibe', args: ['logout'] },
     resumable: true,
+    readOnly: true,
     efforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
     build: (prompt, { model, permission, session, effort }) => ({
       cmd: 'vibe',
@@ -247,7 +296,8 @@ export const PROVIDERS: Provider[] = [
         // --trust: headless Vibe refuses a folder it was never asked about, and crew already chose it.
         '--trust',
         '--approval-policy',
-        permission === 'full' ? 'auto-approve' : 'accept-edits',
+        // ask: with nobody to answer, whatever needs approval is denied.
+        permission === 'read' ? 'ask' : permission === 'full' ? 'auto-approve' : 'accept-edits',
         ...(model ? ['--model', model] : []),
         ...(effort ? ['--thinking', effort] : []),
         '--output',
@@ -264,6 +314,7 @@ export const PROVIDERS: Provider[] = [
     login: { cmd: 'qwen', args: [] },
     loginInTerminal: true,
     resumable: true,
+    readOnly: true,
     build: (prompt, { model, permission, session }) => ({
       cmd: 'qwen',
       args: [
@@ -271,7 +322,7 @@ export const PROVIDERS: Provider[] = [
         '-p',
         prompt,
         '--approval-mode',
-        permission === 'full' ? 'yolo' : 'auto-edit',
+        permission === 'read' ? 'plan' : permission === 'full' ? 'yolo' : 'auto-edit',
         ...(model ? ['-m', model] : []),
         '-o',
         'json',
@@ -285,7 +336,7 @@ export const PROVIDERS: Provider[] = [
     install: 'npm install -g @moonshot-ai/kimi-code',
     login: { cmd: 'kimi', args: ['login'] },
     loginInTerminal: true,
-    // -p already approves edits and commands.
+    // -p already approves edits and commands, and refuses --plan.
     build: (prompt, { model }) => ({ cmd: 'kimi', args: ['-p', prompt, ...(model ? ['-m', model] : [])] }),
   },
   {
@@ -295,6 +346,7 @@ export const PROVIDERS: Provider[] = [
     install: 'npm install -g @github/copilot',
     login: { cmd: 'copilot', args: ['login'] },
     loginInTerminal: true,
+    readOnly: true,
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     build: (prompt, { model, permission, effort }) => ({
       cmd: 'copilot',
@@ -304,6 +356,8 @@ export const PROVIDERS: Provider[] = [
         '-s',
         '--no-ask-user',
         ...(permission === 'full' ? ['--allow-all'] : ['--allow-all-paths']),
+        // Its plan mode lets through what it cannot classify; a denied tool stays denied.
+        ...(permission === 'read' ? ['--deny-tool=write,shell'] : []),
         ...(model ? [`--model=${model}`] : []),
         ...(effort ? [`--effort=${effort}`] : []),
       ],
@@ -316,8 +370,13 @@ export const PROVIDERS: Provider[] = [
     install: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash',
     login: { cmd: 'grok', args: ['login'] },
     loginInTerminal: true,
+    // Its sandbox is Seatbelt or Landlock: Windows has neither.
+    readOnly: process.platform !== 'win32',
     // shortcut: --always-approve covers commands too; no edits-only switch is documented.
-    build: (prompt, { model }) => ({ cmd: 'grok', args: ['-p', prompt, '--always-approve', ...(model ? ['-m', model] : [])] }),
+    build: (prompt, { model, permission }) => ({
+      cmd: 'grok',
+      args: ['-p', prompt, '--always-approve', ...(permission === 'read' ? ['--sandbox', 'read-only'] : []), ...(model ? ['-m', model] : [])],
+    }),
   },
   {
     id: 'crush',
@@ -367,15 +426,15 @@ export const PROVIDERS: Provider[] = [
     login: { cmd: 'droid', args: [] },
     loginInTerminal: true,
     resumable: true,
+    readOnly: true,
     efforts: ['off', 'low', 'medium', 'high'],
-    // --auto low edits files; high also runs any command.
+    // Without --auto it only reads; low edits files; high also runs any command.
     build: (prompt, { model, permission, session, effort }) => ({
       cmd: 'droid',
       args: [
         'exec',
         prompt,
-        '--auto',
-        permission === 'full' ? 'high' : 'low',
+        ...(permission === 'read' ? [] : ['--auto', permission === 'full' ? 'high' : 'low']),
         ...(session ? ['-s', session] : []),
         ...(model ? ['-m', model] : []),
         ...(effort ? ['-r', effort] : []),
@@ -466,7 +525,7 @@ export function parseOutput(providerId: string, stdout: string): ParsedOutput {
     const denied = Array.isArray(json.denied_actions)
       ? (json.denied_actions as { display_name?: unknown }[]).map((d) => String(d.display_name ?? 'a tool'))
       : [];
-    const error = !json.response.trim() && denied.length ? `needed ${denied.join(', ')}, which this seat may not use (permission "edits")` : undefined;
+    const error = !json.response.trim() && denied.length ? `needed ${denied.join(', ')}, which this seat may not use (permission "edits", or the run is planning)` : undefined;
     return { text: json.response, session: nonEmpty(json.conversation_id), usage: usageFrom(json.usage, cost), error };
   }
   if (providerId === 'gemini' && typeof json.response === 'string') {

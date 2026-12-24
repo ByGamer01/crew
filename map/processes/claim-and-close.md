@@ -19,13 +19,13 @@ Ownership is enforced by guarded SQL updates, not by the agents' good behaviour:
 
 ## Steps
 
-1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:360`.
-2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:368`.
-3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal; with `for <member>` it claims for that teammate, so unowned work is handed out without a second task and what waits for it still waits — `src/run.ts:382`.
-4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:402`.
-5. `done` directive: parsed, no-op — `src/run.ts:437`.
+1. `apply` parses the reply; zero directives mute the member for the run — `src/run.ts:371`.
+2. `task-add`: unowned flag decides `assignee` (null vs the member); the row is created open — `src/run.ts:379`.
+3. `task-claim`: `claimTask` — false means already taken or closed, logged, not fatal; with `for <member>` it claims for that teammate, so unowned work is handed out without a second task and what waits for it still waits — `src/run.ts:393`.
+4. `task-done`: unknown id → "does not exist"; otherwise `completeTask` with the member's result — `src/run.ts:413`.
+5. `done` directive: parsed, no-op — `src/run.ts:448`.
 
-Citations: `src/run.ts:357`, `src/db.ts:350`, `src/db.ts:361`
+Citations: `src/run.ts:368`, `src/db.ts:350`, `src/db.ts:361`
 
 ## If you change this
 
