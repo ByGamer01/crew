@@ -8,7 +8,7 @@ entity: src/prompt.ts
 
 # Peer prompt
 
-What every member sees each round, built by `peerPrompt`: identity, the shared goal, the team, the board, the member's own open tasks, the inbox, instructions, and the protocol rules. The same shape for everybody; the run's **flow** (`FlowView`: peers, lead, relay stage) picks the opening line and the instructions — a lead is told to hand work out and review what comes back, a worker to do what it was given and answer its lead, a relay stage to do its part and hand over — and the **mode** (`plan` or `work`) swaps them for propose-and-debate lines. A mode switch is announced in the next prompt (`modeChanged`).
+What every member sees each round, built by `peerPrompt`: identity, the shared goal, the team, the board, the member's own open tasks, the inbox, instructions, and the protocol rules. The same shape for everybody; the run's **flow** (`FlowView`: peers, lead, relay stage) picks the opening line and the instructions — a lead is told to hand work out and review what comes back, a worker to do what it was given and answer its lead, a relay stage to do its part and hand over — and the **mode** (`plan` or `work`) swaps them for propose-and-debate lines. A mode switch is announced in the next prompt (`modeChanged`), and already with the answers to a question if it came meanwhile (`src/run.ts:494`).
 
 ## Why this shape
 
@@ -17,11 +17,11 @@ The prompt is the product's social contract in text: who decides the work, stay 
 ## Shape
 
 - `FlowView`: `{kind:'peers'}`, `{kind:'lead', lead}`, `{kind:'relay', order, stage?}` — `src/prompt.ts:12`.
-- `peerPrompt` args: config, goal, member, board, inbox, mine, round, maxTurns, mode, modeChanged, flow — `src/prompt.ts:85`; the flow's opening line and stage line — `src/prompt.ts:128`; its instructions — `src/prompt.ts:163`.
+- `peerPrompt` args: config, goal, member, board, inbox, mine, round, maxTurns, mode, modeChanged, flow — `src/prompt.ts:91`; the flow's opening line and stage line — `src/prompt.ts:134`; its instructions — `src/prompt.ts:169`.
 - `PROTOCOL_RULES`: the line forms, "exactly one block", "never invent ids" — `src/prompt.ts:21`.
 - Renders: `renderBoard` (`src/prompt.ts:48`), `renderInbox` (`src/prompt.ts:68`), `renderTeam` (`src/prompt.ts:75`).
 
-Citations: `src/prompt.ts:85`, `src/prompt.ts:21`, `src/prompt.ts:289`
+Citations: `src/prompt.ts:91`, `src/prompt.ts:21`, `src/prompt.ts:289`
 
 ## Connected to
 

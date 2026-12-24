@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Store, type RunMode, type UsageTotals } from './db.ts';
 import { parseDirectives, replyProse } from './protocol.ts';
 import { resolveFlow, type MemberConfig, type RunOptions } from './config.ts';
-import { peerPrompt, renderBoard, renderInbox, type FlowView } from './prompt.ts';
+import { modeSwitched, peerPrompt, renderBoard, renderInbox, type FlowView } from './prompt.ts';
 import { invoke, runShell, type Call } from './invoke.ts';
 import { describeUsage, getProvider } from './providers.ts';
 import { buildReport } from './report.ts';
@@ -266,8 +266,6 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
     // A member answering a question while its own turn runs gets a fresh
     // conversation: two calls on one CLI session at once would clobber it.
     const busy = new Set<string>();
-    /** Members whose CLI cannot be locked while planning: the human hears it once. */
-    const unlocked = new Set<string>();
     let succeeded = 0;
     const takeTurn = async (
       member: MemberConfig,
@@ -288,11 +286,13 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       if (own) busy.add(member.name);
       // Read at the call and not with the prompt, so an answer to a teammate is locked too.
       const mode = store.getRun(runId)?.mode;
-      if (mode === 'plan' && !getProvider(member.provider)?.readOnly && !unlocked.has(member.name)) {
-        unlocked.add(member.name);
+      if (mode === 'plan' && !getProvider(member.provider)?.readOnly) {
         const note = 'can still change files while planning: its CLI has no read-only mode crew can rely on, so crew only asks it not to.';
-        warn(`${member.name} ${note}`);
-        store.send(runId, member.name, 'human', note);
+        // Once per chat: a run you go on with keeps its messages.
+        if (!store.questionsForHuman(runId).some((m) => m.from_name === member.name && m.body === note)) {
+          warn(`${member.name} ${note}`);
+          store.send(runId, member.name, 'human', note);
+        }
       }
       // Reserved before the first await, so the next member checked this round sees it.
       const hold = lastCost.get(member.name) ?? 0;
@@ -489,7 +489,10 @@ export async function runTeam(options: RunOptions): Promise<RunResult> {
       }
       if (signal?.aborted) return;
       if (overBudget() || wouldOverspend(asker)) return;
-      const replies = `Answers to what you asked:\n${answers.map((a) => `- ${a.to}: ${a.text}`).join('\n')}\n\nGo on with your turn using them, then end with exactly one crew block. You cannot ask again this round.`;
+      // You may have switched the mode while the answers came; the prompt it goes on from still asks for the old one.
+      const mode = (store.getRun(runId)?.mode ?? 'work') as RunMode;
+      const switched = mode === lastModeSent.get(asker.name) ? '' : `\n\n${modeSwitched[mode]}`;
+      const replies = `Answers to what you asked:\n${answers.map((a) => `- ${a.to}: ${a.text}`).join('\n')}${switched}\n\nGo on with your turn using them, then end with exactly one crew block. You cannot ask again this round.`;
       // A CLI that cannot resume does not remember its first call, so it gets that prompt again.
       // Nor does one still busy answering a teammate: that call gets a fresh conversation.
       const resumes = sessions.has(asker.name) && getProvider(asker.provider)?.resumable === true && !busy.has(asker.name);

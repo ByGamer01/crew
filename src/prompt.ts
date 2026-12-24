@@ -76,6 +76,12 @@ export function renderTeam(config: Config, self: string) {
     .join(', ');
 }
 
+/** What a member hears when the human switches the mode in the middle of its conversation. */
+export const modeSwitched: Record<RunMode, string> = {
+  plan: 'The human switched this run to PLANNING mode: stop executing. Analyse, propose and critique — nobody edits files while planning.',
+  work: 'The human switched this run to WORK mode: the planning phase is over. The board is now the plan: claim the work you understand best and execute it. Proposals you disagreed with can still be challenged in a message.',
+};
+
 export function peerPrompt(args: {
   config: Config;
   goal: string;
@@ -198,13 +204,7 @@ export function peerPrompt(args: {
         ]
       : []),
     where,
-    ...(args.modeChanged
-      ? [
-          planning
-            ? 'The human switched this run to PLANNING mode: stop executing. Analyse, propose and critique — nobody edits files while planning.'
-            : 'The human switched this run to WORK mode: the planning phase is over. The board is now the plan: claim the work you understand best and execute it. Proposals you disagreed with can still be challenged in a message.',
-        ]
-      : []),
+    ...(args.modeChanged ? [modeSwitched[mode]] : []),
     `Shared board:\n${board}`,
     ...(planning
       ? []

@@ -18,16 +18,16 @@ Each agent CLI has its own print-mode, permission, model and effort flags, so th
 
 - Claude Code calls load the user's own MCP servers and settings like every other CLI; `"mcp": false` adds `--strict-mcp-config` and `"userSettings": false` `--setting-sources project,local` — `src/providers.ts:108`.
 
-- `PROVIDERS` (`src/providers.ts:83`): `claude`, `agy`, `codex`, `ollama`, `mistral` (Vibe, run in a real crew), then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:190`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
+- `PROVIDERS` (`src/providers.ts:83`): `claude`, `agy`, `codex`, `ollama`, `mistral` (Vibe, run in a real crew), then the ones taken from each CLI's docs and not yet run in a real crew: `openrouter` (Claude Code pointed at OpenRouter with `OPENROUTER_API_KEY` from the environment — `src/providers.ts:192`), `opencode`, `hermes`, `openclaw`, `gemini`, `qwen`, `kimi`, `copilot`, `grok`, `crush`, `goose`, `amp`, `droid`; `custom` last.
 - An `Invocation` may carry `env` the CLI needs (Goose's approval mode, OpenRouter's base URL); the member's own `env` wins over it (`src/invoke.ts:67`).
-- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:509`).
-- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:625`), `allProviders` = built-ins then the user's (`src/providers.ts:661`), `saveUserProvider` validates the id and the run line (`src/providers.ts:666`).
+- `parseOutput` turns each CLI's JSON into reply text, session id and usage; a CLI without JSON is read as plain text (`src/providers.ts:511`).
+- User providers: `userProvidersPath` (`CREW_HOME` overrides it, for tests — `src/providers.ts:627`), `allProviders` = built-ins then the user's (`src/providers.ts:663`), `saveUserProvider` validates the id and the run line (`src/providers.ts:668`).
 - Sign-in status is each CLI's own status command, one probe per id (`PROBES`, `src/auth.ts:88`); a CLI with no documented probe shows as installed, status unknown. Sign-ins that ask with menus or hidden input open a terminal window (`openInTerminal`, `src/auth.ts:175`).
 - `permission`: `edits` (default) writes files but runs no commands; `full` may also run them. CLIs that document no edits-only switch say so in a `shortcut:` comment.
-- `read` is the third one, never in crew.json: `src/invoke.ts:50` gives it to every member while the run plans, a `full` one too. A CLI marked `readOnly` (`src/providers.ts:77`) then refuses to change files itself; about the others the loop tells the human once (`src/run.ts:291`). Headless, the plan modes of Gemini and Antigravity approve their own plan, so `read` uses a policy file (`src/gemini-plan.toml`) and deny rules instead.
-- `which` walks `PATH` (`src/providers.ts:580`); `installed` powers `crew doctor` (`src/providers.ts:604`).
+- `read` is the third one, never in crew.json: `src/invoke.ts:50` gives it to every member while the run plans, a `full` one too. A CLI marked `readOnly` (`src/providers.ts:77`) then refuses to change files itself, except through what the user's own settings always allow; about the others the loop tells the human once per chat (`src/run.ts:289`). Headless, the plan modes of Gemini and Antigravity approve their own plan, so `read` uses a policy file (`src/gemini-plan.toml`) and deny rules instead, which also stop the tools of MCP servers the user trusts.
+- `which` walks `PATH` (`src/providers.ts:582`); `installed` powers `crew doctor` (`src/providers.ts:606`).
 
-Citations: `src/providers.ts:83`, `src/providers.ts:661`, `src/auth.ts:88`
+Citations: `src/providers.ts:83`, `src/providers.ts:663`, `src/auth.ts:88`
 
 ## Connected to
 

@@ -18,9 +18,9 @@ The transcript is the audit trail that makes "nobody grades their own" checkable
 
 - Table: `run_id`, `member`, `n` (round), `exit_code`, `error`, `summary` (its `done:` line), `reply` (what it said to people, before its crew block — `replyProse`, `src/protocol.ts:53`; the chat shows it as the member's message), `started_at`, `ended_at` — `src/db.ts:159`; written by `recordTurn` (`src/db.ts:445`).
 - File: `<member>-<round, 0-padded>.md` with `## prompt` and `## reply` fenced sections plus an `error:` line when the call failed — `saveTurn`, `src/run.ts:243`.
-- Both are written by `takeTurn` after every call, success or failure — `src/run.ts:272`.
+- Both are written by `takeTurn` after every call, success or failure — `src/run.ts:270`.
 
-Citations: `src/db.ts:159`, `src/run.ts:243`, `src/run.ts:272`
+Citations: `src/db.ts:159`, `src/run.ts:243`, `src/run.ts:270`
 
 ## Connected to
 

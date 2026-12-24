@@ -72,7 +72,7 @@ export type Provider = {
   /**
    * With permission `read` the CLI itself refuses to change files, so planning is
    * a lock and not a request. The human is told about the members without it.
-   * Claude Code and Vibe still run the commands their own settings always allow.
+   * What the user's own settings always allow (a command, an MCP server) may still run.
    */
   readOnly?: boolean;
   /** Effort levels the CLI accepts, cheapest first. Empty when it has none. */
@@ -131,13 +131,15 @@ export const PROVIDERS: Provider[] = [
     efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
     // read: its own plan mode only adds an instruction, and headless it approves
     // its own plan. A deny rule wins in every mode.
+    // shortcut: undocumented whether these add to the user's own deny rules or
+    // replace them for the call; send theirs along if they turn out to be lost.
     build: (prompt, { model, permission, session, effort }) => ({
       cmd: 'agy',
       args: [
         '--print',
         prompt,
         ...(permission === 'read'
-          ? ['--settings', '{"agentMode":"","permissions":{"deny":["write_file(*)","command(*)"]}}']
+          ? ['--settings', '{"agentMode":"","permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}']
           : permission === 'full'
             ? ['--mode', 'auto', '--dangerously-skip-permissions']
             : ['--mode', 'accept-edits']),

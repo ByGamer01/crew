@@ -1,6 +1,14 @@
 # Handed to Gemini CLI only while crew plans (src/providers.ts). Headless, Gemini approves its own way out
 # of plan mode and goes on in YOLO, so the way in and out is shut along with the tools that write.
+# shortcut: Gemini ignores this file where an administrator already sets its policies; tell the human if crew runs there.
 [[rule]]
 toolName = ["write_file", "replace", "run_shell_command", "enter_plan_mode", "exit_plan_mode"]
+decision = "deny"
+priority = 999
+
+# A server the user trusts runs its tools without asking, and any of them may write.
+[[rule]]
+toolName = "*"
+mcpName = "*"
 decision = "deny"
 priority = 999

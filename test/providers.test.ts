@@ -164,7 +164,7 @@ test('planning starts a CLI with its read-only option, and working never does', 
   const option: Record<string, string> = {
     claude: '--permission-mode plan',
     openrouter: '--permission-mode plan',
-    agy: '"deny":["write_file(*)","command(*)"]',
+    agy: '"deny":["write_file(*)","command(*)","mcp(*)"]',
     codex: '--sandbox read-only -c approval_policy=never',
     gemini: '--approval-mode default --admin-policy',
     mistral: '--approval-policy ask',
@@ -188,7 +188,7 @@ test('planning starts a CLI with its read-only option, and working never does', 
   const claude = args('claude', 'read');
   assert.deepEqual(JSON.parse(claude[claude.indexOf('--settings') + 1]), { useAutoModeDuringPlan: false, permissions: { denyInsteadOfPrompting: true } });
   const agy = args('agy', 'read');
-  assert.deepEqual(JSON.parse(agy[agy.indexOf('--settings') + 1]).permissions.deny, ['write_file(*)', 'command(*)']);
+  assert.deepEqual(JSON.parse(agy[agy.indexOf('--settings') + 1]).permissions.deny, ['write_file(*)', 'command(*)', 'mcp(*)']);
 });
 
 test("Gemini's own plan mode is never used: headless it ends in YOLO, so a policy shuts the way into it", () => {
@@ -197,6 +197,8 @@ test("Gemini's own plan mode is never used: headless it ends in YOLO, so a polic
   const policy = readFileSync(args[args.indexOf('--admin-policy') + 1], 'utf8');
   assert.match(policy, /decision = "deny"/);
   for (const tool of ['write_file', 'replace', 'run_shell_command', 'enter_plan_mode', 'exit_plan_mode']) assert.ok(policy.includes(`"${tool}"`), tool);
+  // The tools of a server the user trusts run without asking, whatever they are called.
+  assert.match(policy, /toolName = "\*"\nmcpName = "\*"\ndecision = "deny"/);
 });
 
 test('the CLIs crew cannot lock while planning are known, so the human can be told', () => {
