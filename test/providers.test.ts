@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeUsage, getProvider, parseOutput } from '../src/providers.ts';
+import { PROVIDERS, describeUsage, getProvider, parseOutput, type Permission } from '../src/providers.ts';
 import { runTeam } from '../src/run.ts';
 
 // The CLIs answer with their own JSON shape; the crew reads text, session and
@@ -158,4 +158,51 @@ test('Mistral Vibe runs headless in the chosen folder, resumes its session and m
   const full = vibe.build('go', { repo: '.', permission: 'full' }).args;
   assert.equal(full[full.indexOf('--approval-policy') + 1], 'auto-approve');
   assert.ok(!full.includes('--resume'));
+});
+
+test('planning starts a CLI with its read-only option, and working never does', () => {
+  const option: Record<string, string> = {
+    claude: '--permission-mode plan',
+    openrouter: '--permission-mode plan',
+    agy: '"deny":["write_file(*)","command(*)","mcp(*)"]',
+    codex: '--sandbox read-only -c approval_policy=never',
+    gemini: '--approval-mode default --admin-policy',
+    mistral: '--approval-policy ask',
+    qwen: '--approval-mode plan',
+    copilot: '--deny-tool=write,shell',
+    grok: '--sandbox read-only',
+    opencode: '--agent plan',
+  };
+  const args = (id: string, permission: Permission) => getProvider(id)!.build('go', { repo: '.', permission }).args;
+  for (const [id, readOnly] of Object.entries(option)) {
+    const read = args(id, 'read').join(' ');
+    assert.ok(read.includes(readOnly), `${id}: ${read}`);
+    assert.doesNotMatch(read, /accept-?edits|auto[_-]edit|yolo|skip-permissions|bypass|workspace-write|auto-approve|--allow-all( |$)/i, `${id} keeps nothing that lets it edit`);
+    for (const permission of ['edits', 'full'] as const) assert.ok(!args(id, permission).join(' ').includes(readOnly), `${id} works with its own permission`);
+  }
+  // Droid only reads until it is told how far it may go.
+  assert.ok(!args('droid', 'read').includes('--auto'));
+  assert.equal(args('droid', 'edits')[args('droid', 'edits').indexOf('--auto') + 1], 'low');
+
+  // Claude's plan mode alone lets a classifier approve shell commands, and a hook approve the plan and start editing.
+  const claude = args('claude', 'read');
+  assert.deepEqual(JSON.parse(claude[claude.indexOf('--settings') + 1]), { useAutoModeDuringPlan: false, permissions: { denyInsteadOfPrompting: true } });
+  const agy = args('agy', 'read');
+  assert.deepEqual(JSON.parse(agy[agy.indexOf('--settings') + 1]).permissions.deny, ['write_file(*)', 'command(*)', 'mcp(*)']);
+});
+
+test("Gemini's own plan mode is never used: headless it ends in YOLO, so a policy shuts the way into it", () => {
+  const args = getProvider('gemini')!.build('go', { repo: '.', permission: 'read' }).args;
+  assert.equal(args[args.indexOf('--approval-mode') + 1], 'default');
+  const policy = readFileSync(args[args.indexOf('--admin-policy') + 1], 'utf8');
+  assert.match(policy, /decision = "deny"/);
+  for (const tool of ['write_file', 'replace', 'run_shell_command', 'enter_plan_mode', 'exit_plan_mode']) assert.ok(policy.includes(`"${tool}"`), tool);
+  // The tools of a server the user trusts run without asking, whatever they are called.
+  assert.match(policy, /toolName = "\*"\nmcpName = "\*"\ndecision = "deny"/);
+});
+
+test('the CLIs crew cannot lock while planning are known, so the human can be told', () => {
+  // Grok's sandbox exists on macOS and Linux only.
+  const unlocked = PROVIDERS.filter((p) => !p.readOnly && p.id !== 'grok').map((p) => p.id);
+  assert.deepEqual(unlocked, ['opencode', 'hermes', 'openclaw', 'kimi', 'crush', 'goose', 'amp', 'custom']);
 });

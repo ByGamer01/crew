@@ -14,6 +14,7 @@ What changed in crew, newest first. The format follows [Keep a Changelog](https:
 - `task claim <id> for <member>` hands a task nobody owns to a teammate. It keeps its number, so what waits for it still waits; it is how a lead hands out unclaimed work.
 
 ### Changed
+- Plan mode is a lock and no longer a request: while the crew plans, each CLI that can be started read-only is, even for a member with *Full access*; what your own CLI settings always allow may still run. A switch counts from each member's next call, in the same session, and in Work everyone gets their own permission back. The chat says which members crew cannot lock (OpenCode, Hermes, OpenClaw, Kimi, Crush, Goose, Amp and custom commands).
 - No prebuilt DMG: you install crew from the terminal and build the desktop app yourself (`npm run desktop:bundle` on macOS); `scripts/package-macos.sh` is gone.
 - The macOS bundle includes the TypeScript CLI and package metadata instead of reading `src/cli.ts` from the checkout that compiled it.
 - Every CLI loads your own setup by default; Claude Code now keeps your MCP servers too (`"mcp": false` leaves them out).

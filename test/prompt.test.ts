@@ -51,6 +51,8 @@ test('only a member that can run commands is told to keep a reusable script', ()
   const runner = peerPrompt({ ...base, member: { name: 'ana', provider: 'claude', permission: 'full' } });
   assert.match(runner, /\.crew\/blocks\//);
   assert.doesNotMatch(peerPrompt(base), /\.crew\/blocks\//);
+  // Planning it cannot write a file, script included.
+  assert.doesNotMatch(peerPrompt({ ...base, member: { name: 'ana', provider: 'claude', permission: 'full' }, mode: 'plan' }), /\.crew\/blocks\//);
 });
 
 test('the board folds old closed tasks instead of growing forever', () => {
